@@ -42,7 +42,6 @@ export const composerZh: Record<string, string> = {
   'composer.addOnQuota': '资源包',
   'composer.never': '不过期',
   'composer.monthly': '月度',
-  'composer.days': '天',
 }
 
 export const composerEn: Record<string, string> = {
@@ -60,7 +59,6 @@ export const composerEn: Record<string, string> = {
   'composer.addOnQuota': 'Add-on',
   'composer.never': 'never expires',
   'composer.monthly': 'monthly',
-  'composer.days': ' days',
 }
 
 /**
@@ -103,20 +101,19 @@ interface ComposerAccount {
   active?: boolean
   total?: number
   plan?: string
-  packages?: Array<{ packageName?: string; nameKey?: string; remain?: number; validDays?: number; monthly?: boolean; neverExpires?: boolean; roundExpiresAtMs?: number; expiresAtMs?: number }>
+  packages?: Array<{ packageName?: string; nameKey?: string; remain?: number; monthly?: boolean; neverExpires?: boolean; expiresAtMs?: number }>
 }
 
 function packageText(pack: NonNullable<ComposerAccount['packages']>[number], t: (key: string) => string): string {
   const name = pack.packageName || t(pack.nameKey === 'credits.planQuota' ? 'composer.planQuota'
     : pack.nameKey === 'credits.addOnQuota' ? 'composer.addOnQuota' : 'composer.balance')
-  const at = typeof pack.roundExpiresAtMs === 'number' ? pack.roundExpiresAtMs : pack.expiresAtMs
+  const at = pack.expiresAtMs
   let when = ''
   if (typeof at === 'number' && at > Date.now()) {
     const date = new Date(at)
     when = (date.getMonth() + 1) + '/' + date.getDate()
   } else if (pack.neverExpires === true) when = t('composer.never')
   else if (pack.monthly === true) when = t('composer.monthly')
-  else if (typeof pack.validDays === 'number') when = pack.validDays + t('composer.days')
   const remain = typeof pack.remain === 'number' ? formatCredits(pack.remain) : '—'
   return name + ' ' + remain + (when === '' ? '' : ' · ' + when)
 }
@@ -238,22 +235,24 @@ const PANEL_MAX_HEIGHT = 320
  * Uses the roomier side of the trigger and caps the height to that space so
  * the account list stays reachable in a short window.
  *
- * Right-aligned by pinning `right`, not by a width this code would have to
- * guess: the stylesheet sizes the box to its contents, so a two-column table of
- * account and balance costs what it needs. A left edge plus a fixed width could
- * only be right-aligned by knowing that width here, and the fixed 360px box it
- * produced sat around rows that never filled it.
- *
- * The cap counts the column the right anchor already took, so the box stops at
- * the window's left edge. Subtracting only the margin let a wide box hang past
- * that edge whenever the trigger sat away from the right one.
+ * Keep the trigger's right alignment while leaving room for the account table.
+ * A theme can move the trigger to the left when the sidebar collapses; shift
+ * the popup right there instead of squeezing it into the trigger's left margin.
  */
 function positionStyle(rect: DOMRect): React.CSSProperties {
-  const above = Math.max(0, rect.top - PANEL_MARGIN * 2)
-  const below = Math.max(0, window.innerHeight - rect.bottom - PANEL_MARGIN * 2)
+  // Viewport measurements include CSS zoom; the body portal's style values do not.
+  // Computed zoom may be "normal"; only html and body are ancestors of the portal.
+  const zoom = (Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1)
+    * (Number.parseFloat(getComputedStyle(document.body).zoom) || 1)
+  const viewportWidth = window.innerWidth / zoom
+  const top = rect.top / zoom
+  const bottom = rect.bottom / zoom
+  const above = Math.max(0, top - PANEL_MARGIN * 2)
+  const below = Math.max(0, window.innerHeight / zoom - bottom - PANEL_MARGIN * 2)
   const opensAbove = above >= below
-  const right = Math.max(PANEL_MARGIN, window.innerWidth - rect.right)
-  const width = Math.max(0, Math.min(PANEL_MAX_WIDTH, window.innerWidth - right - PANEL_MARGIN))
+  const right = Math.max(PANEL_MARGIN, Math.min((window.innerWidth - rect.right) / zoom,
+    viewportWidth - PANEL_MAX_WIDTH - PANEL_MARGIN))
+  const width = Math.max(0, Math.min(PANEL_MAX_WIDTH, viewportWidth - right - PANEL_MARGIN))
   // The floor is clamped the same way the cap is, so a window too narrow for it
   // narrows the box instead of pushing it off the edge.
   const floor = Math.min(PANEL_MIN_WIDTH, width)
@@ -261,7 +260,7 @@ function positionStyle(rect: DOMRect): React.CSSProperties {
     right: right + 'px',
     minWidth: floor + 'px',
     maxWidth: width + 'px',
-    top: (opensAbove ? rect.top - PANEL_MARGIN : rect.bottom + PANEL_MARGIN) + 'px',
+    top: (opensAbove ? top - PANEL_MARGIN : bottom + PANEL_MARGIN) + 'px',
     maxHeight: Math.min(PANEL_MAX_HEIGHT, opensAbove ? above : below),
     transform: opensAbove ? 'translateY(-100%)' : undefined,
   }

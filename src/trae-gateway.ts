@@ -175,11 +175,7 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
             const read = await clientFor(credential).fetchModels(
               AbortSignal.any([shutdown.signal, AbortSignal.timeout(MODELS_TIMEOUT_MS)]),
             )
-            // A partial read is merged into what is already known rather than
-            // replacing it. The function that failed is one that would have
-            // listed models, and the ones only it lists are absent from this
-            // answer - keeping them callable is the difference between a
-            // degraded roster and a model that answers 404 for a full TTL.
+            // Keep cached parameters for failed detail reads within the current roster.
             cachedModels = read.partial ? mergeTraeDirectory(cachedModels, read.models, read.failedFunctions) : read.models
             catalogAt = Date.now()
             catalogFailedAt = 0

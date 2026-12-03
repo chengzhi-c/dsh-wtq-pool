@@ -298,7 +298,7 @@ test('a locked tier is not a failure', async (t) => {
 })
 
 /**
- * A growth run started after a service stop still collects.
+ * A growth run started after a plugin reload still collects.
  *
  * The stop aborts the pass that was in flight. The run that starts afterwards is
  * a different pass and used to inherit that dead signal: every account broke out
@@ -306,14 +306,15 @@ test('a locked tier is not a failure', async (t) => {
  * finished run, so the card reported "0 tier(s), +0" for a pass that never
  * asked the upstream anything.
  */
-test('a growth run started after a service stop still collects', async (t) => {
+test('a growth run started after a plugin reload still collects', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-growth-'))
   const { plugin, spent } = await loadPlugin(t, temporary, {
     streak: STREAK, chances: 1,
   })
-  const { startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { startRegisteredService } = require('../src/pi-compat.ts')
   try {
-    await stopRegisteredService()
+    await plugin.onUnload()
+    await plugin.onLoad()
     await startRegisteredService()
     const answer = await plugin.onPanelInvoke('xd.growthRun')
     assert.equal(answer.growth.detail.accounts, 1, 'the run still reached its account')
@@ -416,7 +417,7 @@ test('a check-in aimed at an unknown source is refused', async (t) => {
   const { plugin } = await loadPlugin(t, temporary, { streak: STREAK, chances: 0 })
   try {
     await assert.rejects(plugin.onPanelInvoke('xd.checkinAll', { source: 'nobody' }),
-      /source must be workbuddy, trae or qoder/,
+      /source must be workbuddy or trae/,
       'a name no worker answers is an invalid request, not an empty pass')
     const state = await plugin.onPanelInvoke('xd.state')
     assert.equal(state.autoCheckin.last ?? null, null,

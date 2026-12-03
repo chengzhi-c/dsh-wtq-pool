@@ -89,10 +89,31 @@ test('an account that failed its refresh this request is skipped, not retried', 
   assert.ok(first !== undefined && second !== undefined, 'the fixture must hold two accounts')
 
   const skipped = new Set([first.id])
-  assert.equal((await pool.acquire(undefined, 'cn', undefined, skipped)).id, second.id,
+  assert.equal((await pool.acquire(undefined, 'cn', skipped)).id, second.id,
     'a failed refresh must hand the turn to the next account instead of repeating itself')
-  assert.equal(await pool.acquire(undefined, 'cn', undefined, new Set([first.id, second.id])), undefined,
+  assert.equal(await pool.acquire(undefined, 'cn', new Set([first.id, second.id])), undefined,
     'when every account has been tried the request ends instead of looping')
+})
+
+test('a manual selection walks down the roster and wraps after unavailable accounts', async () => {
+  const dir = scratch('preferred-wrap')
+  writeSignIn(dir, 'workbuddy-first', '90000000121')
+  writeSignIn(dir, 'workbuddy-second', '90000000122')
+  writeSignIn(dir, 'workbuddy-third', '90000000123')
+  for (const distribution of ['priority', 'round-robin', 'expiry']) {
+    const pool = poolOf([dir], { distribution })
+    const [first, second, third] = await pool.scan()
+    pool.prefer(second.id, 'cn')
+    assert.equal((await pool.acquire(undefined, 'cn')).id, second.id, distribution)
+    assert.equal((await pool.acquire(undefined, 'cn', new Set([second.id]))).id, third.id, distribution)
+    assert.equal((await pool.acquire(undefined, 'cn', new Set([second.id, third.id]))).id, first.id, distribution)
+    pool.penalize(second.id, Date.now() + 60_000)
+    const available = pool.available(Date.now(), undefined, 'cn')
+    assert.equal(pool.preview(available, 'cn').id, third.id, distribution)
+    assert.equal((await pool.acquire(undefined, 'cn')).id, third.id, distribution)
+    pool.penalize(third.id, Date.now() + 60_000)
+    assert.equal((await pool.acquire(undefined, 'cn')).id, first.id, distribution)
+  }
 })
 
 test('a balance read releases a spent hold and leaves a dead session held', async () => {

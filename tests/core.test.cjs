@@ -464,23 +464,16 @@ test('an error body past the size limit is cancelled', async () => {
   assert.equal(cancelled, true, 'the oversized error body must be released')
 })
 
-/**
- * A nested acknowledgement must not blank the envelope's own business code.
- *
- * `{"code":10605,"details":{"code":0}}` is one refusal: the inner `0` is the
- * upstream acknowledging the container, not a new code. Taking it lost the
- * outer 10605, and the unnamed refusal was answered 502 instead of rotating or
- * cooling on the code's own meaning. A code inside a message string is still
- * the refusal the envelope wrapped, so that descent keeps working.
- */
 test('a container acknowledgement does not blank an envelope business code', () => {
   const { unwrapFailure } = require('../src/qoder-sse.ts')
-  assert.equal(unwrapFailure({ code: 10605, details: { code: 0, reqId: 1 } }).code, '10605',
-    'the outer business code survives the nested acknowledgement')
-  assert.equal(unwrapFailure({ code: 0, details: { code: 10605 } }).code, '10605',
-    'a refusal carried in a container is still read when the envelope only acknowledges')
-  assert.equal(unwrapFailure({ code: 0, message: '{"code":10605}' }).code, '10605',
-    'a code inside a message string is still read')
+  for (const [frame, code] of [
+    [{ code: 10605, details: { code: 0, reqId: 1 } }, '10605'],
+    [{ errorCode: '110', details: { code: 0, reqId: 1 } }, '110'],
+    [{ code: 0, details: { code: 10605 } }, '10605'],
+    [{ code: 0, message: '{"code":10605}' }, '10605'],
+    [{ code: '10605', message: '{"retryAfterSeconds":30}' }, '10605'],
+    [{ code: 0 }, ''],
+  ]) assert.equal(unwrapFailure(frame).code, code, JSON.stringify(frame))
 })
 
 test('a nested message does not overwrite the envelope\'s actionable sentence', () => {
@@ -563,62 +556,47 @@ for (const source of ['qoder', 'trae']) {
   })
 }
 
-/**
- * A Qoder turn whose upstream leaves the socket open must still end.
- *
- * Qoder finishes a turn by leaving the connection open: the finish chunk and the
- * usage frame arrive and then nothing, with no `[DONE]` and no close. A relay
- * that waited for the upstream to end left the client on a turn that was already
- * over - measured against the live gateway at seven minutes with no terminal
- * frame. The finish chunk now ends the turn the way Trae's finish frame already
- * did, with a short window for the trailing usage frame.
- */
 test('a Qoder turn ends for the client when the upstream holds the socket open', async () => {
   const { QoderUpstreamClient } = require('../src/qoder-client.ts')
   const { openQoderResponse } = require('../src/qoder-shim.ts')
-  const encoder = new TextEncoder()
-  const relay = async (frames) => {
+  for (const withUsage of [true, false]) {
+    let controller, cancelled = false, timer
     const upstream = new ReadableStream({
-      start(controller) { for (const frame of frames) controller.enqueue(encoder.encode(frame)) },
+      start(next) {
+        controller = next
+        next.enqueue(encoder.encode('data: {"choices":[{"delta":{"role":"assistant","content":"PONG"}}]}\n\n'))
+        next.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"-WTQ"},"finish_reason":"stop"}]}\n\n'))
+        if (withUsage) next.enqueue(encoder.encode('data: {"choices":[],"usage":{"total_tokens":42}}\n\n'))
+      },
+      cancel() { cancelled = true },
     })
     const client = new QoderUpstreamClient({
-      region: 'cn',
-      credential: async () => ({ userID: 'fixture', token: 'fixture-token' }),
-      fetchImpl: async () => new Response(upstream, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+      region: 'cn', credential: async () => ({ userID: 'fixture', token: 'fixture-token' }),
+      fetchImpl: async () => new Response(upstream, { headers: { 'content-type': 'text/event-stream' } }),
     })
-    const result = await client.chatStream('{"model":"qfmodel","messages":[{"role":"user","content":"hi"}]}', 'qfmodel')
-    assert.equal(result.ok, true, 'the fixture turn must be accepted')
-    return openQoderResponse(result.response, 'qfmodel')
+    const read = (async () => {
+      const result = await client.chatStream('{"model":"qfmodel","messages":[{"role":"user","content":"hi"}]}', 'qfmodel')
+      assert.equal(result.ok, true)
+      return (await openQoderResponse(result.response, 'qfmodel')).text()
+    })()
+    try {
+      const body = await Promise.race([
+        read,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('finished Qoder turn stayed open')), 5000) }),
+      ])
+      assert.match(body, /PONG/)
+      assert.match(body, /-WTQ/)
+      if (withUsage) assert.match(body, /"total_tokens":42/)
+      assert.match(body, /"finish_reason":"stop"/)
+      assert.equal((body.match(/data: \[DONE\]/g) || []).length, 1)
+      assert.doesNotMatch(body, /upstream_error/)
+      assert.equal(cancelled, true, 'the finished upstream must be released')
+    } finally {
+      clearTimeout(timer)
+      if (!cancelled) controller.close()
+      await read.catch(() => {})
+    }
   }
-  const read = async (frames) => {
-    const answer = await relay(frames)
-    return Promise.race([
-      answer.text().then((text) => ({ text })),
-      new Promise((resolve) => { setTimeout(() => resolve({ timeout: true }), 5000) }),
-    ])
-  }
-
-  const complete = await read([
-    'data: {"choices":[{"delta":{"role":"assistant","content":"PONG"}}]}\n\n',
-    'data: {"choices":[{"delta":{"content":"-WTQ-PI"},"finish_reason":"stop"}]}\n\n',
-    'data: {"choices":[],"usage":{"total_tokens":42}}\n\n',
-  ])
-  assert.equal(complete.timeout, undefined, 'the client must not be left waiting on an open upstream')
-  assert.match(complete.text, /PONG/, 'the answer reaches the client')
-  assert.match(complete.text, /WTQ-PI/, 'the whole answer reaches the client')
-  assert.match(complete.text, /"total_tokens":42/, 'the trailing usage frame is relayed, not dropped')
-  assert.match(complete.text, /"finish_reason":"stop"/, 'the turn reports its finish reason')
-  assert.match(complete.text, /data: \[DONE\]/, 'the turn ends the way a client can finish on')
-  assert.doesNotMatch(complete.text, /upstream_error/, 'a completed turn is not reported as a failure')
-
-  // The same turn without a usage frame: the grace window ends it, still cleanly.
-  const withoutUsage = await read([
-    'data: {"choices":[{"delta":{"role":"assistant","content":"PONG"}}]}\n\n',
-    'data: {"choices":[{"delta":{"content":"-WTQ-PI"},"finish_reason":"stop"}]}\n\n',
-  ])
-  assert.equal(withoutUsage.timeout, undefined, 'a turn with nothing trailing still ends')
-  assert.match(withoutUsage.text, /data: \[DONE\]/, 'and still ends with the terminal marker')
-  assert.doesNotMatch(withoutUsage.text, /upstream_error/, 'and is not reported as a failure either')
 })
 
 test('a role-only Qoder frame does not commit a refusal that follows it', async () => {
@@ -715,42 +693,6 @@ test('a finished Qoder turn does not wait for the socket to close', async () => 
 })
 
 /**
- * A Qoder check-in answers with a JSON document, and the whole of it decides
- * whether the claim reads as granted or failed.
- *
- * The success body must not go through the bounded error-body helper, which
- * stops at 300 bytes: a real claim answer is longer than that, so it would
- * arrive truncated, fail to parse, and read as failed while the upstream had
- * already granted the reward - its own `grantId` is in that body.
- */
-test('a Qoder claim answer longer than the error-body cap is read whole', async () => {
-  const { QoderUpstreamClient } = require('../src/qoder-client.ts')
-  const client = (fetchImpl) => new QoderUpstreamClient({
-    region: 'cn',
-    credential: async () => ({ userID: 'fixture', token: 'fixture-token' }),
-    fetchImpl,
-  })
-  const answer = { grantId: 'grant-1', campaignId: 'daily', reward: { amount: 100, unit: 'credit' }, note: 'x'.repeat(400) }
-  const granted = await client(async () => new Response(JSON.stringify(answer), {
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-  })).claimCampaign('daily')
-  assert.equal(granted.grantId, 'grant-1', 'the answer is not truncated at the error-body cap')
-  assert.equal(granted.reward.amount, 100, 'and the granted amount is readable from it')
-
-  await assert.rejects(
-    () => client(async () => new Response('not json at all', { status: 200 })).claimCampaign('daily'),
-    /not valid JSON/,
-    'a success body that is not JSON still says so',
-  )
-  await assert.rejects(
-    () => client(async () => new Response('upstream is down', { status: 503 })).claimCampaign('daily'),
-    /HTTP 503/,
-    'a failed claim still reports the upstream status',
-  )
-})
-
-/**
  * The roster's provenance decides what may be said about a saved selection:
  * only a roster the vendor answered with can retire a model id.
  *
@@ -795,62 +737,6 @@ test('a Trae check-in answer with no `enable` field is read as enabled', async (
   assert.equal(off.enable, false, 'an explicit `false` is still off')
   const numeric = await client({ code: 0, enable: 1 }).fetchCheckinStatus()
   assert.equal(numeric.enable, true, 'a numeric flag is read the same way')
-})
-
-/**
- * A granted Qoder claim is reported as granted even when it names no status.
- *
- * The receipt is the proof: a payout answers with a `grantId` and the amount it
- * paid. Reading only a status whitelist reported a claim the upstream had
- * granted as "skipped", and a 200 carrying a business error was reported the
- * same way - the user was told there was nothing to collect in both cases.
- */
-test('a Qoder claim answer is read from its receipt, and a refusal is one', () => {
-  const { qoderNormalizeClaimResult } = require('../src/qoder-client.ts')
-  const granted = qoderNormalizeClaimResult({ grantId: 'grant-1', reward: { amount: 100, unit: 'credit' } })
-  assert.equal(granted.claimed, true, 'a receipt with a grantId is a payout')
-  assert.equal(granted.amount, 100, 'and the paid amount is read from it')
-  const replayed = qoderNormalizeClaimResult({ replayed: true, grantId: 'grant-1' })
-  assert.equal(replayed.claimed, true, 'a replay is a success too')
-  assert.equal(replayed.amount, undefined, 'a replay paid nothing, so it names no amount')
-  const refused = qoderNormalizeClaimResult({ code: 4001, msg: 'the round is closed' })
-  assert.equal(refused.claimed, false)
-  assert.equal(refused.reason, 'the round is closed', 'a business error is a refusal, not "nothing to collect"')
-  const plain = qoderNormalizeClaimResult({ code: 0, status: 'CLAIMED', benefit: { amount: 50 } })
-  assert.equal(plain.claimed, true, 'the status whitelist still works')
-  assert.equal(plain.reason, undefined, 'a granted claim names no refusal')
-})
-
-/**
- * A collected round must not hide a later claimable one.
- *
- * The campaign list can carry a promotion beside the daily round. Reading the
- * first open CLAIM_BENEFIT entry regardless of its status picked the collected
- * promotion, so the card said today was done and no claim id was returned: the
- * click had nothing to send while a claimable round was right there.
- */
-test('a collected Qoder round does not hide a later claimable one', () => {
-  const { qoderClaimableCampaignIdOf, qoderCheckinStateFrom } = require('../src/qoder-client.ts')
-  const now = 1_800_000_000_000
-  const at = Math.floor(now / 1000)
-  const round = (id, claimStatus) => ({
-    campaignId: id,
-    actionType: 'CLAIM_BENEFIT',
-    claimStatus,
-    startAt: at - 60,
-    endAt: at + 3600,
-    benefit: { kind: 'CREDITS', amount: 100, validity: { mode: 'RELATIVE_DAYS', days: 30 } },
-  })
-  const mixed = { campaigns: [round('collected', 'CLAIMED'), round('today', 'CLAIMABLE')] }
-  assert.equal(qoderClaimableCampaignIdOf(mixed, now), 'today',
-    'the claim id is the uncollected round, not the first open one')
-  const state = qoderCheckinStateFrom(mixed, now)
-  assert.equal(state.active, true, 'the card still offers the claim')
-  assert.equal(state.todayCheckedIn, false, 'and does not report the day as already collected')
-
-  const collectedOnly = qoderCheckinStateFrom({ campaigns: [round('collected', 'CLAIMED')] }, now)
-  assert.equal(collectedOnly.active, true, 'a day with only a collected round keeps its card')
-  assert.equal(collectedOnly.todayCheckedIn, true, 'and still reports it as collected')
 })
 
 /** A value that names no hour must not normalise to midnight. */

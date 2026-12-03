@@ -1599,7 +1599,7 @@ async function writeArchivedCredentials(
 }
 
 /** How the pool chooses which account serves the next request. */
-export type AccountDistribution = 'priority' | 'round-robin' | 'expiry' | 'sticky'
+export type AccountDistribution = 'priority' | 'round-robin' | 'expiry'
 
 /** The condition behind a pool-decided hold. */
 export type PoolHoldReason = 'spent' | 'session' | 'restricted'
@@ -1660,6 +1660,7 @@ export interface AccountPoolOptions {
   logger?: { info?(...args: unknown[]): void; warn(...args: unknown[]): void; error?(...args: unknown[]): void }
   /** Override the directories scanned (tests). */
   authDirs?: readonly string[]
+  regions?: readonly WorkBuddyRegion[]
   /**
    * Supplies the directory the pool may write its own credential archive into.
    *
@@ -1684,9 +1685,6 @@ export interface AccountPoolOptions {
    *   spend spreads evenly.
    * - `expiry`: the account whose one-off credit pack expires soonest.
    *   Monthly packs are ignored. No expiry data falls back to priority.
-   * - `sticky`: one conversation stays on one account; the next new
-   *   conversation takes the next account. The upstream prompt cache is
-   *   per account, so changing accounts mid-conversation discards it.
    */
   distribution?: AccountDistribution
 }
@@ -1698,6 +1696,7 @@ export interface AccountPoolOptions {
 export class WorkBuddyAccountPool {
   private readonly logger: AccountPoolOptions['logger']
   private authDirs: readonly string[]
+  private regions: readonly WorkBuddyRegion[]
   private cooldownMs: number
   private readonly client: TokenRefresher | undefined
   private accounts: WorkBuddyAccount[] = []
@@ -1722,17 +1721,6 @@ export class WorkBuddyAccountPool {
    * would then point at an account that already had its turn.
    */
   private lastServed = new Map<string, string>()
-  /** Sticky mode: conversation key → account id. Content stays out of memory. */
-  private sticky = new Map<string, string>()
-  /**
-   * Account id → the order in which it last served. A readout only: the composer
-   * shows the account a sticky conversation is on, and that account is the one
-   * that just answered. A counter rather than a clock, because two acquires can
-   * land in the same millisecond. Not persisted; after a restart the rotation
-   * starts over.
-   */
-  private servedOrder = new Map<string, number>()
-  private servedCount = 0
   private lastScanAtMs = 0
   private preferredIds = new Map<WorkBuddyRegion | undefined, string>()
   /**
@@ -1851,6 +1839,7 @@ export class WorkBuddyAccountPool {
   constructor(options: AccountPoolOptions = {}) {
     this.logger = options.logger
     this.authDirs = options.authDirs ?? candidateAuthDirs()
+    this.regions = options.regions === undefined ? ['cn', 'global'] : [...options.regions]
     this.dataPath = options.dataPath
     this.cooldownMs = options.cooldownMs ?? 60_000
     // A zero, negative or non-finite window is not a cooldown, and the escalating
@@ -1877,6 +1866,7 @@ export class WorkBuddyAccountPool {
    */
   applyConfig(options: {
     authDirs?: readonly string[]
+    regions?: readonly WorkBuddyRegion[]
     cooldownMs?: number
     distribution?: AccountDistribution
     /** Account ids switched off on the panel; the set is replaced wholesale. */
@@ -1885,6 +1875,20 @@ export class WorkBuddyAccountPool {
     creditReserves?: Readonly<Record<string, number>>
   }): boolean {
     let emptied = false
+    if (options.regions !== undefined && (options.regions.length !== this.regions.length
+      || options.regions.some(region => !this.regions.includes(region)))) {
+      this.scanAbort.abort()
+      this.scanAbort = new AbortController()
+      this.scanInflight = undefined
+      this.scanDirs = []
+      this.regions = [...options.regions]
+      this.accounts = this.accounts.filter(account => this.regions.includes(regionOf(account.credential.domain)))
+      for (const id of this.refreshInflight.keys()) {
+        if (!this.accounts.some(account => account.id === id)) this.refreshInflight.delete(id)
+      }
+      this.lastScanAtMs = 0
+      emptied = true
+    }
     if (options.authDirs !== undefined && options.authDirs.length > 0) {
       // Pointed somewhere else entirely, so nothing already in the pool can
       // still be valid: `scan()` seeds from the accounts it holds, which is what
@@ -2656,6 +2660,7 @@ export class WorkBuddyAccountPool {
 
   /** Scan the auth directories and merge newly discovered accounts. */
   async scan(): Promise<WorkBuddyAccount[]> {
+    if (this.regions.length === 0) return this.accounts
     // The chat path calls this whenever the pool is empty, and without the guard
     // every concurrent request started its own walk of the auth directories,
     // each with its own at-rest key fetch. The walk in flight is reused only
@@ -2775,7 +2780,8 @@ export class WorkBuddyAccountPool {
     } catch (error: unknown) {
       if (!signal?.aborted) this.logger?.warn?.(`${LOG_PREFIX}: could not read or prune the credential archive: ${String(error)}`)
     }
-    return [...stored.values()].filter(credential => homes.has(this.homeOf(credential)))
+    return [...stored.values()].filter(credential => homes.has(this.homeOf(credential))
+      && this.regions.includes(regionOf(credential.domain)))
   }
 
   /** The auth directory a credential was read from. */
@@ -2813,9 +2819,14 @@ export class WorkBuddyAccountPool {
       }
       readableDirs.add(resolve(dir))
       for (const file of read.files) {
+        const name = basename(file).toLowerCase()
+        if (name === WORKBUDDY_LIVE_FILENAME && !this.regions.includes('cn')) continue
+        if (name === WORKBUDDY_GLOBAL_LIVE_FILENAME && !this.regions.includes('global')) continue
         const credentialRead = await readCredential(file)
         if (signal.aborted) return this.accounts
-        if (credentialRead.kind === 'credential') found.push(credentialRead.credential)
+        if (credentialRead.kind === 'credential') {
+          if (this.regions.includes(regionOf(credentialRead.credential.domain))) found.push(credentialRead.credential)
+        }
         else if (credentialRead.kind === 'sealed') {
           sealedDirs.add(resolve(dir))
           const resolvedFile = resolve(file)
@@ -3341,11 +3352,10 @@ export class WorkBuddyAccountPool {
    *   spreads evenly across every account.
    * - **expiry**: the account whose credit pack expires soonest goes first, so
    *   nothing is wasted on the day it lapses.
-   * - **sticky**: one account per conversation, for as long as it keeps working.
    *
-   * In every mode an explicit user selection (`prefer`) heads the list, a cooling
-   * account is skipped for that model only, and an unrecognised setting falls back
-   * to priority.
+   * In every mode an explicit user selection (`prefer`) starts a cycle through
+   * roster order. Unavailable accounts are skipped and the end wraps to the start.
+   * An unrecognised setting falls back to priority.
    *
    * Scans on first use, and rescans when every known account is cooling down: a
    * fresh desktop login is the usual way out of an exhausted pool.
@@ -3353,7 +3363,6 @@ export class WorkBuddyAccountPool {
   async acquire(
     modelId?: string,
     region?: WorkBuddyRegion,
-    conversationKey?: string,
     excludeIds?: ReadonlySet<string>,
   ): Promise<WorkBuddyAccount | undefined> {
     const signal = this.scanAbort.signal
@@ -3372,10 +3381,9 @@ export class WorkBuddyAccountPool {
     if (pool.length === 0) return undefined
 
     // A manual choice overrides automatic distribution, but never cooldowns.
-    const preferredId = this.preferredIdFor(region)
     const remaining = new Set(pool.map(account => account.id))
     while (remaining.size > 0) {
-      const account = pool.find(item => item.id === preferredId) ?? this.pick(pool, conversationKey, region)
+      const account = this.pickPreferred(pool, region) ?? this.pick(pool, region)
       if (account === undefined) return undefined
       remaining.delete(account.id)
       await this.ensureFresh(account)
@@ -3383,7 +3391,6 @@ export class WorkBuddyAccountPool {
       // Every refresh can race a disable, removal or cooldown, including a fallback's.
       const eligible = eligibleNow()
       if (eligible.includes(account)) {
-        this.servedOrder.set(account.id, ++this.servedCount)
         return account
       }
       pool = eligible.filter(item => remaining.has(item.id))
@@ -3391,35 +3398,14 @@ export class WorkBuddyAccountPool {
     return undefined
   }
 
-  private pick(pool: WorkBuddyAccount[], conversationKey?: string, region?: WorkBuddyRegion): WorkBuddyAccount | undefined {
+  private pickPreferred(pool: readonly WorkBuddyAccount[], region?: WorkBuddyRegion): WorkBuddyAccount | undefined {
+    const preferredId = this.preferredIdFor(region)
+    if (preferredId === undefined || !this.accounts.some(account => account.id === preferredId)) return undefined
+    return pool.find(account => account.id === preferredId) ?? this.successor(pool, preferredId)
+  }
+
+  private pick(pool: WorkBuddyAccount[], region?: WorkBuddyRegion): WorkBuddyAccount | undefined {
     if (this.distribution === 'expiry') return this.pickByExpiry(pool)
-    if (this.distribution === 'sticky' && conversationKey !== undefined) {
-      const bound = this.sticky.get(conversationKey)
-      const kept = bound === undefined ? undefined : pool.find(account => account.id === bound)
-      if (kept !== undefined) {
-        // Reinsert on every hit, so the 200-key cap evicts the conversation
-        // that has gone longest without a request rather than the oldest one
-        // still in use - which would have moved a live conversation to a new
-        // account mid-thread.
-        this.sticky.delete(conversationKey)
-        this.sticky.set(conversationKey, kept.id)
-        return kept
-      }
-      const account = this.successor(pool, this.lastServedFor(region))
-      if (account === undefined) return undefined
-      // Reinsert a rebound conversation too: `set` on an existing key keeps its
-      // old position, so a conversation that just moved to a new account would
-      // still be evicted as the oldest entry.
-      this.sticky.delete(conversationKey)
-      this.sticky.set(conversationKey, account.id)
-      this.setLastServed(region, account.id)
-      while (this.sticky.size > 200) {
-        const oldest = this.sticky.keys().next().value
-        if (oldest === undefined) break
-        this.sticky.delete(oldest)
-      }
-      return account
-    }
     const account = this.distribution === 'round-robin' ? this.successor(pool, this.lastServedFor(region)) : pool[0]
     if (account !== undefined && this.distribution === 'round-robin') this.setLastServed(region, account.id)
     return account
@@ -3459,43 +3445,14 @@ export class WorkBuddyAccountPool {
     return pickSoonestExpiry(pool, this.creditExpiries, Date.now())
   }
 
-  /**
-   * Next account the panel may name as "next up". Does not move the rotation.
-   *
-   * Sticky has no single next account - it is per conversation - so it names
-   * nothing rather than pointing at a guess. The composer readout uses
-   * `readoutPreview`, which can name the account that served last instead.
-   */
+  /** Next account for the panel and composer, without advancing the rotation. */
   preview(eligible: readonly WorkBuddyAccount[], region?: WorkBuddyRegion): WorkBuddyAccount | undefined {
     if (eligible.length === 0) return undefined
+    const preferred = this.pickPreferred(eligible, region)
+    if (preferred !== undefined) return preferred
     if (this.distribution === 'expiry') return this.pickByExpiry(eligible)
-    if (this.distribution === 'priority') return eligible[0]
-    if (this.distribution === 'round-robin') return this.successor(eligible, this.lastServedFor(region))
-    return undefined
+    return this.distribution === 'round-robin' ? this.successor(eligible, this.lastServedFor(region)) : eligible[0]
   }
-
-  /**
-   * The account the composer readout names. Does not move the rotation.
-   *
-   * Round-robin names the account the next request takes. Sticky names the one
-   * that served most recently, because the current conversation is most likely
-   * on it; before the first turn the rotation stands in.
-   */
-  readoutPreview(eligible: readonly WorkBuddyAccount[], region?: WorkBuddyRegion): WorkBuddyAccount | undefined {
-    if (eligible.length === 0) return undefined
-    if (this.distribution !== 'sticky') return this.preview(eligible, region)
-    let latest: WorkBuddyAccount | undefined
-    let latestAt = -1
-    for (const account of eligible) {
-      const servedAt = this.servedOrder.get(account.id) ?? -1
-      if (servedAt > latestAt) {
-        latest = account
-        latestAt = servedAt
-      }
-    }
-    return latest ?? this.successor(eligible, this.lastServedFor(region))
-  }
-
 
   /** Prefer one billing account per gateway; undefined restores automatic use. */
   prefer(accountId: string | undefined, region?: WorkBuddyRegion): void {

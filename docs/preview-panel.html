@@ -42,7 +42,7 @@
             return Promise.resolve({ state: copy(data.state), claimed: 0 });
           }
           if (channel === "xd.sourceCheckin") {
-            // One Trae/Qoder account's own claim. The panel announces from
+            // One Trae account's own claim. The panel announces from
             // `result.outcome`, so the answer carries a real outcome; a missing
             // one reads as "already collected today" on every row.
             return Promise.resolve({ state: copy(data.state), result: { outcome: "claimed" } });

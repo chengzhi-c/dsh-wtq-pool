@@ -540,6 +540,12 @@ test('a deleted account is not remembered as switched off when it is added again
   installPi({
     getSettings: () => ({ ...saved }),
     setSettings: (patch) => { Object.assign(saved, patch) },
+    setCreditReserve: async (ids, reserve) => {
+      saved.creditReserves = { ...saved.creditReserves }
+      for (const id of ids) delete saved.creditReserves[id]
+      if (reserve > 0) saved.creditReserves[ids[0]] = reserve
+      return saved.creditReserves
+    },
     getDataPath: () => directory,
     declareProviders: () => ({ ok: true, changed: true }),
   })
@@ -577,7 +583,9 @@ test('a deleted account is not remembered as switched off when it is added again
     // The user switches it off and pins a credit floor to it, then deletes it.
     await plugin.onPanelInvoke('xd.setAccountState', { region: 'cn', accountId: id, state: 'disabled' })
     await plugin.onPanelInvoke('xd.setCreditReserve', { region: 'cn', accountId: id, reserve: 500 })
+    saved.preferredAccountIds = { cn: id }
     const deleted = await plugin.onPanelInvoke('xd.setAccountState', { region: 'cn', accountId: id, state: 'deleted' })
+    assert.equal(saved.preferredAccountIds.cn, undefined, 'deletion reads the latest host preference before clearing it')
     assert.ok(!deleted.accounts.some((account) => account.id === id), 'the account must be gone from the document')
 
     // Signing the same account in again hands back the same id.

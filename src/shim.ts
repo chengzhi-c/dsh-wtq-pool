@@ -15,7 +15,6 @@
  * @module dsh-wtq-pool/shim
  */
 
-import { createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { POOL_HOLD_MS, type WorkBuddyAccount, type WorkBuddyAccountPool } from './accounts'
 import type { WorkBuddyCatalog, WorkBuddyModelInfo } from './catalog'
@@ -193,26 +192,6 @@ function classifyEnvelopeCode(code: string | undefined, text: string): UpstreamE
 }
 
 
-/** Stable key for one conversation: a hash of its first user message. */
-function conversationKeyOf(raw: string): string | undefined {
-  try {
-    const parsed = JSON.parse(raw) as { messages?: unknown }
-    if (!Array.isArray(parsed.messages)) return undefined
-    for (const entry of parsed.messages) {
-      if (typeof entry !== 'object' || entry === null) continue
-      const message = entry as Record<string, unknown>
-      if (message['role'] !== 'user') continue
-      const content = typeof message['content'] === 'string'
-        ? message['content']
-        : JSON.stringify(message['content'] ?? '')
-      return createHash('sha256').update(content).digest('hex').slice(0, 32)
-    }
-  } catch {
-    return undefined
-  }
-  return undefined
-}
-
 /**
  * The upstream a sign-in's chat traffic goes to.
  *
@@ -330,14 +309,12 @@ function declaredEffortOf(catalog: WorkBuddyCatalog, modelId: string): string | 
  * The roster a request may target: the user's selection, else the whole catalog.
  *
  * A switch that turned every model off leaves `visible()` empty while the models
- * are still callable, so the full roster is the fallback. Read through `typeof`
- * rather than calling directly: this runs inside a live request, and a catalog
- * object that cannot answer must not turn a chat completion into a 500.
+ * are still callable, so the full roster is the fallback.
  */
 function rosterFor(catalog: WorkBuddyCatalog): readonly WorkBuddyModelInfo[] {
-  const visible = typeof catalog.visible === 'function' ? catalog.visible() : []
+  const visible = catalog.visible()
   if (visible.length > 0) return visible
-  return typeof catalog.current === 'function' ? catalog.current() : []
+  return catalog.current()
 }
 
 /** The same body with `reasoning_effort` filled in, when it names no effort yet. */
@@ -541,15 +518,6 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
 
     const raw = (await readRequestBody(req)).toString('utf8')
     const prepared = client.prepareChatBody(raw)
-    // The region belongs in the key: both gateways share one pool and one
-    // sticky map, and a conversation's first message can be identical across
-    // two regions, so a shared key let one region's binding decide the other's
-    // account.
-    const conversationHash = conversationKeyOf(raw)
-    const conversationKey = conversationHash === undefined || region === undefined
-      ? conversationHash
-      : `${region}\n${conversationHash}`
-
     // The request's target model. The upstream rate limit is per-model ("可切换
     // 其他模型继续使用"), so cooldowns are keyed by (account, model): a 429 on
     // `hy4-preview` only cools that model on the account, never the whole one.
@@ -653,7 +621,7 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
 
     // First acquisition discovers a cold pool before its size sets retry limits.
     if (controller.signal.aborted) return
-    const firstAccount = await pool.acquire(modelId, region, conversationKey, skipped)
+    const firstAccount = await pool.acquire(modelId, region, skipped)
     const poolSize = pool.list(region).length
     const maxAttempts = Math.max(8, poolSize * 2 + 2)
     const maxEmptyStreams = emptyStreamAttemptsFor(poolSize)
@@ -664,8 +632,8 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
         : retryAccountId !== undefined
           ? pool.available(Date.now(), modelId, region)
             .find((candidate: { id: string }) => candidate.id === retryAccountId)
-            ?? await pool.acquire(modelId, region, conversationKey, skipped)
-          : await pool.acquire(modelId, region, conversationKey, skipped)
+            ?? await pool.acquire(modelId, region, skipped)
+          : await pool.acquire(modelId, region, skipped)
       retryAccountId = undefined
       if (account === undefined) {
         // Distinguish "never signed in" from "every account was tried and

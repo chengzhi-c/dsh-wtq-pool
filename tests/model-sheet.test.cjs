@@ -109,6 +109,17 @@ function loadPanel(id = 'glm-5.3') {
   return { context, roster, model, advanced, drawn: roster.children[0] }
 }
 
+test('the model row displays membership eligibility beside its rate', () => {
+  const { context, model } = loadPanel()
+  model.multiplier = 0.08
+  model.requiredPlans = ['Pro', 'Pro+', 'Ultra']
+  const row = context.modelListRow(model, { [model.id]: true })
+  const tags = row.children[0].children.find(child => child.className === 'row-tags')
+  assert.equal(tags.children.length, 2)
+  assert.equal(tags.children[1].textContent, 'tag.membership')
+  assert.equal(tags.children[1].title, 'Pro / Pro+ / Ultra')
+})
+
 test('the sheet button toggles the editor and its roster mark', () => {
   const { context, model, advanced, drawn } = loadPanel()
   assert.equal(drawn.classList.contains('is-editing'), false, 'a closed sheet is not marked')

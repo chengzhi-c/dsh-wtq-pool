@@ -101,8 +101,6 @@ var EN = {
   "source.quotaUnknown": "usage unavailable",
   "source.checkedIn": "Checked in today",
   "source.claimable": "Available today",
-  "source.campaignUnknown": "Unable to load check-in state",
-  "source.claimableAt": "Can claim after {time} Beijing time",
   "source.deviceCheckedIn": "This device checked in today",
   "badge.next": "next up",
   "badge.cooling": "cooling",
@@ -149,8 +147,6 @@ var EN = {
   "credits.monthly": "monthly",
   "credits.refreshAt": "refreshes {time}",
   "credits.expiresAt": "expires {date}",
-  "credits.validDays": "valid {days} days after claiming",
-  "credits.roundExpires": "this round expires {date}",
   "credits.noExpiry": "No expiry",
   "credits.expiringSoon": "{amount} credits expire within 3 days",
   "credits.planQuota": "Plan credits",
@@ -207,15 +203,26 @@ var EN = {
   "models.reload": "The model list changed. Reload the plugin to synchronize it.",
   "models.addressDrift": "The published address differs from the address bound in this run. Reload the plugin.",
   "dist.title": "Account usage",
+  "list.title": "Sort accounts",
+  "list.default": "Default",
+  "list.token": "Token",
+  "list.credits": "Credits",
+  "list.name": "Name",
+  "list.tokenAsc": "Token expiry ascending; switch to descending",
+  "list.tokenDesc": "Token expiry descending; switch to ascending",
+  "list.creditsDesc": "Credits descending; switch to ascending",
+  "list.creditsAsc": "Credits ascending; switch to descending",
+  "list.nameAsc": "Name ascending; switch to descending",
+  "list.nameDesc": "Name descending; switch to ascending",
+  "list.expand": "Expand all",
+  "list.collapse": "Collapse all",
   "dist.priority": "Priority",
   "dist.roundRobin": "Round-robin",
-  "dist.sticky": "Per conversation",
   "dist.expiry": "Expiring credits first",
-  "dist.hintPriority": "Use one account until its credits are exhausted, then switch.",
+  "dist.hintPriority": "Start at the selected account, switch downward when unavailable, then wrap to the top.",
   "dist.hintRoundRobin": "Distribute requests across all accounts.",
-  "dist.hintSticky": "Keep each conversation on one account. New conversations use the next account.",
   "dist.hintExpiry": "Use credits near expiry first.",
-  "dist.hintSourcePriority": "Keep using one account. A selected account remains in use.",
+  "dist.hintSourcePriority": "Start at the selected account, switch downward when unavailable, then wrap to the top.",
   "dist.hintSourceRoundRobin": "Distribute each request across accounts. A selected account takes priority.",
   "dist.hintSourceExpiry": "Use credits near expiry first. A selected account takes priority.",
   "auto.title": "Daily check-in",
@@ -234,13 +241,12 @@ var EN = {
   "auto.neverRun": "No runs yet",
   "auto.rowWorkbuddy": "WorkBuddy",
   "auto.rowTravel": "Travel",
-  "auto.rowQoder": "Qoder",
   "auto.rowTrae": "Trae",
   "auto.rowCounts": "{label}: collected {claimed} · skipped {skipped} · failed {failed}",
   "auto.rowGrowth": "Growth: streak tiers {streak} · draws {lottery} · failed {failed}",
   "auto.rowKeepAlive": "Token keep-alive {when}: {refreshed} refreshed · {fresh} already fresh · {failed} failed · {noToken} with no refresh token",
   "auto.rowTravelCounts": "{label}: {departed} sent · {claimed} claimed",
-  "auto.hint": "Collects WorkBuddy, Trae and Qoder check-in rewards and WorkBuddy streak rewards. Streak rewards may consume make-up cards and lottery draws. Cat travel is available for domestic accounts only. Claimed slots are skipped; missed slots are collected during a later run that day.",
+  "auto.hint": "Collects WorkBuddy and Trae check-in rewards and WorkBuddy streak rewards. Streak rewards may consume make-up cards and lottery draws. Cat travel is available for domestic accounts only. Claimed slots are skipped; missed slots are collected during a later run that day.",
   "keepAlive.runNow": "Refresh now",
   "keepAlive.running": "Refreshing…",
   "keepAlive.label": "Refresh sign-ins",
@@ -323,6 +329,7 @@ var EN = {
   "err.stale": "The plugin was reloaded. Refresh to load the current state.",
   "tag.free": "Free",
   "tag.rate": "x{rate}",
+  "tag.membership": "Membership required",
   "state.loading": "Loading…",
   "state.refreshing": "Checking…",
   "probe.pending": "Reading…",
@@ -407,10 +414,8 @@ var ZH = {
   "source.checkedIn": "今日已签到",
   "source.claimable": "今日可签到",
   "source.noAccounts": "未找到本机登录",
-  "source.campaignUnknown": "无法读取签到状态",
   "source.deviceCheckedIn": "本机今日已签到",
   "badge.next": "下一个",
-  "source.claimableAt": "北京时间 {time} 后可签到",
   "badge.cooling": "冷却中",
   "badge.revoked": "需重新登录",
   "badge.healthy": "可用",
@@ -455,8 +460,6 @@ var ZH = {
   "credits.monthly": "月包",
   "credits.refreshAt": "{time} 刷新",
   "credits.expiresAt": "{date} 过期",
-  "credits.validDays": "领取后 {days} 天有效",
-  "credits.roundExpires": "本轮 {date} 过期",
   "credits.noExpiry": "不过期",
   "credits.expiringSoon": "{amount} 积分将在 3 天内过期",
   "credits.planQuota": "套餐内积分",
@@ -510,15 +513,26 @@ var ZH = {
   "models.reload": "模型列表已变化。请重新加载插件以同步。",
   "models.addressDrift": "对外公布的地址与本次运行绑定的地址不一致。请重新加载插件。",
   "dist.title": "账号使用方式",
+  "list.title": "账号排序",
+  "list.default": "默认",
+  "list.token": "令牌",
+  "list.credits": "积分",
+  "list.name": "名称",
+  "list.tokenAsc": "令牌到期正序，切换为倒序",
+  "list.tokenDesc": "令牌到期倒序，切换为正序",
+  "list.creditsDesc": "积分倒序，切换为正序",
+  "list.creditsAsc": "积分正序，切换为倒序",
+  "list.nameAsc": "名称正序，切换为倒序",
+  "list.nameDesc": "名称倒序，切换为正序",
+  "list.expand": "全部展开",
+  "list.collapse": "全部折叠",
   "dist.priority": "优先使用",
   "dist.roundRobin": "轮流使用",
-  "dist.sticky": "同一对话固定",
   "dist.expiry": "优先使用临期积分",
-  "dist.hintPriority": "优先耗尽单个账号积分，再切换账号。",
+  "dist.hintPriority": "从选中账号向下使用，不可用时切换，末尾接回顶部。",
   "dist.hintRoundRobin": "将请求分配到各个账号。",
-  "dist.hintSticky": "同一对话固定使用一个账号；新对话使用下一个账号。",
   "dist.hintExpiry": "优先消耗即将到期的一次性积分。",
-  "dist.hintSourcePriority": "持续使用同一账号；已选账号优先。",
+  "dist.hintSourcePriority": "从选中账号向下使用，不可用时切换，末尾接回顶部。",
   "dist.hintSourceRoundRobin": "将请求分配到各账号；已选账号优先。",
   "dist.hintSourceExpiry": "优先使用临期积分；已选账号优先。",
   "auto.title": "自动签到",
@@ -540,12 +554,11 @@ var ZH = {
   "auto.neverRun": "暂无运行记录",
   "auto.rowWorkbuddy": "WorkBuddy",
   "auto.rowTravel": "猫猫旅行",
-  "auto.rowQoder": "Qoder",
   "auto.rowTrae": "Trae",
   "auto.rowCounts": "{label}：领取 {claimed} · 跳过 {skipped} · 失败 {failed}",
   "auto.rowGrowth": "成长：连登 {streak} 档 · 抽奖 {lottery} 次 · 失败 {failed} 次",
   "auto.rowTravelCounts": "{label}：派出 {departed} · 领奖 {claimed}",
-  "auto.hint": "按设定时间领取 WorkBuddy、Trae、Qoder 签到奖励及 WorkBuddy 连登奖励。连登奖励可能消耗补签卡和抽奖次数；猫猫旅行仅限国内账号。已领取的时段会跳过，遗漏的时段将在当天后续运行中补领。",
+  "auto.hint": "按设定时间领取 WorkBuddy、Trae 签到奖励及 WorkBuddy 连登奖励。连登奖励可能消耗补签卡和抽奖次数；猫猫旅行仅限国内账号。已领取的时段会跳过，遗漏的时段将在当天后续运行中补领。",
   "auto.rowKeepAlive": "令牌保活 {when}：刷新 {refreshed} 个 · 已是最新 {fresh} 个 · 失败 {failed} 个 · 无刷新令牌 {noToken} 个",
   "keepAlive.runNow": "立即刷新",
   "keepAlive.running": "刷新中…",
@@ -626,6 +639,7 @@ var ZH = {
   "err.stale": "插件已重新加载。请刷新以获取当前数据。",
   "tag.free": "免费",
   "tag.rate": "x{rate}",
+  "tag.membership": "需会员",
   "state.loading": "加载中…",
   "state.refreshing": "检测中…",
   "probe.pending": "读取中…",
@@ -661,10 +675,20 @@ function iconLabel(node, label) {
   node.title = label;
 }
 
-function helpNote(label, text) {
+function helpNote(label, text, id) {
   var details = el("details", "help-note");
   var trigger = el("summary", "ic-info");
   iconLabel(trigger, label);
+  if (id) {
+    trigger.id = id;
+    details.open = openAccountNotes.has(id);
+    trigger.addEventListener("click", function (event) {
+      event.preventDefault();
+      details.open = !details.open;
+      if (details.open) openAccountNotes.add(id);
+      else openAccountNotes.delete(id);
+    });
+  }
   details.appendChild(trigger);
   details.appendChild(el("p", "help-content", text));
   return details;
@@ -688,22 +712,6 @@ function formatStamp(iso) {
   return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
 }
 
-function formatRelative(iso) {
-  if (!iso) return "";
-  var d = new Date(iso).getTime();
-  if (!Number.isFinite(d)) return "";
-  var ms = d - Date.now();
-  if (!Number.isFinite(ms)) return "";
-  // Through the tables: a bare "42 min" inside a translated sentence read as two
-  // languages in one line. The caller handles the past case itself, so this is
-  // only ever asked about a future instant.
-  var mins = Math.ceil(ms / 60000);
-  var hours = Math.round(mins / 60);
-  if (hours < 1) return t("time.minutes", { count: mins });
-  if (hours < 48) return t("time.hours", { count: hours });
-  return t("time.days", { count: Math.round(hours / 24) });
-}
-
 function formatDayStamp(ms) {
   var d = new Date(ms);
   if (Number.isNaN(d.getTime())) return "";
@@ -714,27 +722,20 @@ function formatDayStamp(ms) {
   return d.getFullYear() === now.getFullYear() ? text : d.getFullYear() + "-" + text;
 }
 
-function minutesUntil(iso) {
-  if (!iso) return null;
-  var d = new Date(iso).getTime();
-  if (!Number.isFinite(d)) return null;
-  return Math.round((d - Date.now()) / 60000);
+function tokenExpiryMs(value) {
+  return value ? new Date(value).getTime() : NaN;
 }
 
-/**
- * The token line under an account's name.
- *
- * An expiry already in the past is not "expires in 0 min" — the token is dead,
- * and saying it will expire in no time at all sends the user looking for a
- * countdown that never arrives. Clamping the sign away is what produced that
- * wording, so a past date gets its own branch.
- */
-function tokenChip(iso) {
-  var mins = minutesUntil(iso);
-  if (mins === null) return el("span", null, t("acct.noExpiry"));
-  if (mins < 0) return el("span", "finding-fail", t("source.expired"));
-  if (mins <= 10) return el("span", "finding-fail", t("acct.tokenExpiring", { min: mins }));
-  return el("span", null, t("acct.token", { time: formatRelative(iso) }));
+function tokenChip(expiry) {
+  var remaining = tokenExpiryMs(expiry) - Date.now();
+  if (!Number.isFinite(remaining)) return el("span", null, t("acct.noExpiry"));
+  if (remaining <= 0) return el("span", "finding-fail", t("source.expired"));
+  var minutes = Math.ceil(remaining / 60000);
+  if (minutes <= 10) return el("span", "finding-fail", t("acct.tokenExpiring", { min: minutes }));
+  var hours = Math.round(minutes / 60);
+  var time = minutes < 60 ? t("time.minutes", { count: minutes })
+    : hours < 48 ? t("time.hours", { count: hours }) : t("time.days", { count: Math.round(hours / 24) });
+  return el("span", null, t("acct.token", { time: time }));
 }
 
 /**
@@ -748,16 +749,10 @@ function tagOf(model) {
   else if (typeof model.multiplier === "number") {
     out.push({ text: t("tag.rate", { rate: model.multiplier.toFixed(2) }), tone: "" });
   }
+  if (model.requiredPlans && model.requiredPlans.length > 0) {
+    out.push({ text: t("tag.membership"), tone: "", title: model.requiredPlans.join(" / ") });
+  }
   return out;
-}
-
-/** "08:00" for a clock hour, which is how a window edge reads to a person. */
-function clockHour(hour) {
-  var value = Math.round(Number(hour));
-  if (!Number.isFinite(value)) return "";
-  // 24 is a valid end-of-day edge.
-  value = Math.max(0, Math.min(24, value));
-  return (value < 10 ? "0" : "") + value + ":00";
 }
 
 /**
@@ -880,6 +875,15 @@ var doctorResult = null;
 var autoHoursDraft = null;
 /** Account ids whose credit package list the user opened. Absent = collapsed. */
 var openCredits = {};
+var openAccounts = new Set();
+var openAccountNotes = new Set();
+var ACCOUNT_SORTS = ["default", "tokenAsc", "tokenDesc", "creditsDesc", "creditsAsc", "nameAsc", "nameDesc"];
+var ACCOUNT_SORT_KEY = "wtq-pool.account-sort";
+var accountSort = "default";
+try {
+  var savedSort = window.localStorage.getItem(ACCOUNT_SORT_KEY);
+  if (ACCOUNT_SORTS.includes(savedSort)) accountSort = savedSort;
+} catch { /* An embedded panel can have storage disabled. */ }
 /** The warning the header banner is currently showing, so it can be cleared. */
 var headerWarning = "";
 var reserveDrafts = {};
@@ -1161,11 +1165,11 @@ function sourcePreferredPicker(source, region, accounts) {
     picker.appendChild(missing);
   }
   picker.value = preferred;
-  picker.disabled = busy !== null || accounts.length === 0;
+  picker.disabled = busy !== null || (accounts.length === 0 && preferred === "");
   picker.addEventListener("change", function () { setPreferredSourceAccount(source, region, picker.value); });
   card.appendChild(label);
   card.appendChild(picker);
-  card.appendChild(distributionControl(source));
+  card.appendChild(distributionControl(source, accounts));
   return card;
 }
 
@@ -1309,26 +1313,90 @@ function sourceGroupHead(source, titleKey, count, claimable, busyHere, offerChec
   return head;
 }
 
-/**
- * Whether an account has a check-in surface worth drawing.
- *
- * An account whose upstream answer carries no round and no opening hour has
- * nothing to show: a disabled button and a "no check-in" line read as a broken
- * control, so the card has no check-in at all. `campaignsUnavailable` keeps the
- * surface for a failed read, which is a state to report rather than to hide.
- */
+/** Whether the account has an active or collected check-in. */
 function checkinOffered(checkin) {
   return checkin !== undefined && checkin !== null
-    && (checkin.active === true || checkin.todayCheckedIn === true
-      || typeof checkin.opensAtHour === "number" || checkin.campaignsUnavailable === true);
+    && (checkin.active === true || checkin.todayCheckedIn === true);
+}
+
+function accountBalance(account) {
+  return (account.credits || account.usage?.credits)?.total;
+}
+
+function sortedAccounts(accounts, order) {
+  if (order === "default") return accounts;
+  var direction = order.endsWith("Desc") ? -1 : 1;
+  if (order.startsWith("name")) {
+    var collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
+    return accounts.slice().sort(function (a, b) { return direction * collator.compare(a.label, b.label); });
+  }
+  var valueOf = order.startsWith("token") ? function (account) { return tokenExpiryMs(account.expiresAt); } : accountBalance;
+  return accounts.slice().sort(function (a, b) {
+    var left = valueOf(a), right = valueOf(b);
+    if (!Number.isFinite(left)) return Number.isFinite(right) ? 1 : 0;
+    if (!Number.isFinite(right)) return -1;
+    return direction * (left - right);
+  });
+}
+
+function setFoldLabel(button, expanded) {
+  button.textContent = t(expanded ? "list.collapse" : "list.expand");
+  button.setAttribute("aria-expanded", String(expanded));
+}
+
+function setAccountOpen(card, open) {
+  card.open = open;
+  if (open) openAccounts.add(card.dataset.accountKey);
+  else openAccounts.delete(card.dataset.accountKey);
+}
+
+function accountDisclosure(source, account, status) {
+  var key = sourceCheckinKey(source, account);
+  var card = el("details", "card account" + (account.disabled || account.expired ? " card-off" : ""));
+  card.dataset.accountKey = key;
+  card.open = openAccounts.has(key);
+  var summary = el("summary", "account-summary");
+  summary.id = "account-summary-" + key;
+  var name = el("span", "acct-label", account.label);
+  name.title = account.label;
+  summary.appendChild(name);
+  if (account.active || account.preferred || state?.[source]?.preferred?.[account.region] === account.id) {
+    summary.appendChild(el("span", "badge next", t(account.active ? "badge.next" : "badge.preferred")));
+  }
+  summary.appendChild(status);
+  if (!account.expired) {
+    var token = tokenChip(account.expiresAt);
+    token.classList.add("acct-token");
+    token.title = token.textContent;
+    summary.appendChild(token);
+  }
+  var balance = accountBalance(account);
+  var plan = account.usage?.plan?.name;
+  var hasBalance = Number.isFinite(balance);
+  var showPlan = !hasBalance && !!plan;
+  var quota = el("span", "acct-balance" + (showPlan ? "" : " ic-coins"));
+  var unit = t(showPlan ? "source.planTitle" : "credits.title");
+  var value = hasBalance ? formatCredits(balance) : plan || "—";
+  quota.title = unit + " " + value;
+  quota.append(el("span", "sr-only", unit + " "), el("span", null, value));
+  summary.appendChild(quota);
+  card.appendChild(summary);
+  summary.addEventListener("click", function (event) {
+    // A poll can rebuild this row before the browser delivers its queued toggle event.
+    event.preventDefault();
+    setAccountOpen(card, !card.open);
+    var group = card.closest(".source-group");
+    setFoldLabel(group.querySelector(".account-fold"), !group.querySelector("details.account:not([open])"));
+  });
+  return card;
 }
 
 /** One non-pool account card: its own quota figure and today's check-in. */
 function sourceAccountCard(account, kind) {
-  var card = el("div", "card account" + (account.expired ? " card-off" : ""));
-
+  var status = el("span", "badge " + (account.expired ? "off" : "ok"),
+    account.expired ? t("source.expired") : t("badge.healthy"));
+  var card = accountDisclosure(kind, account, status);
   var head = el("div", "card-head");
-  head.appendChild(el("span", "acct-label", account.label));
   if (account.email) head.appendChild(el("span", "muted", account.email));
   // Which app this sign-in came from: one Trae account keeps a copy in every
   // app it was signed into, and the scanner folds them into a single row.
@@ -1336,14 +1404,7 @@ function sourceAccountCard(account, kind) {
   head.appendChild(el("span", "region-tag", kind === "trae"
     ? (account.region === "ai" ? t("region.global") : t("region.cn"))
     : (account.region === "global" ? t("region.global") : t("region.cn"))));
-  head.appendChild(el("span", "badge " + (account.expired ? "off" : "ok"),
-    account.expired ? t("source.expired") : t("badge.healthy")));
   card.appendChild(head);
-
-  var meta = el("div", "model-meta");
-  // Not beside a badge that already says the token is expired.
-  if (account.expired !== true) meta.appendChild(tokenChip(account.expiresAt));
-  card.appendChild(meta);
 
   // Quota reads like the pool's own card and is drawn by the same code: every
   // credit pool is a row with its own expiry, which is the only place the
@@ -1371,7 +1432,7 @@ function sourceAccountCard(account, kind) {
   }
 
   var checkin = account.checkin;
-  if (checkinOffered(checkin)) {
+  if (kind === "trae" && checkinOffered(checkin)) {
     var row = el("div", "checkin");
     row.appendChild(el("span", "card-title", t("checkin.title")));
     // Trae allows one check-in per device per day, so an account can be unclaimed
@@ -1379,18 +1440,10 @@ function sourceAccountCard(account, kind) {
     // say so instead of offering a click the upstream will refuse (9095).
     var doneToday = checkin.todayCheckedIn === true;
     var deviceDone = doneToday !== true && checkin.deviceCheckedIn === true;
-    // The opening hour comes from the campaign list's own start, so the card
-    // names it rather than claiming there is no check-in at all.
-    var opensLabel = doneToday || deviceDone || typeof checkin.opensAtHour !== "number"
-      ? ""
-      : t("source.claimableAt", { time: clockHour(checkin.opensAtHour) });
-    var badgeClass = "badge " + (doneToday ? "free" : deviceDone || opensLabel !== "" ? "next" : checkin.active ? "next" : "off");
+    var badgeClass = "badge " + (doneToday ? "free" : "next");
     row.appendChild(el("span", badgeClass, doneToday
       ? t("source.checkedIn")
-      : deviceDone ? t("source.deviceCheckedIn")
-        : opensLabel !== "" ? opensLabel
-          : checkin.campaignsUnavailable === true ? t("source.campaignUnknown")
-            : t("source.claimable")));
+      : deviceDone ? t("source.deviceCheckedIn") : t("source.claimable")));
     if (!doneToday && checkin.active && checkin.amount > 0) {
       row.appendChild(el("span", "muted", checkin.amount + " "
         + (checkin.unit === undefined || checkin.unit === "credits" ? t("credits.keepUnit") : checkin.unit)));
@@ -1399,17 +1452,16 @@ function sourceAccountCard(account, kind) {
     // the head stays the one-click path for every account of this source.
     var busyHere = checkinBusy === sourceCheckinKey(kind, account);
     var idleLabel = doneToday ? t("btn.checkinDone")
-      : deviceDone ? t("source.deviceCheckedIn")
-        : opensLabel !== "" ? opensLabel
-          : t("btn.checkin");
+      : deviceDone ? t("source.deviceCheckedIn") : t("btn.checkin");
     var checkedIn = doneToday || deviceDone;
     var claim = el("button", "small " + (checkedIn ? "ic-check" : "primary ic-calendar") + (busyHere ? " is-busy" : ""),
       busyHere ? t("checkin.claiming") : idleLabel);
     if (checkedIn) iconLabel(claim, idleLabel);
     claim.type = "button";
+    claim.id = "checkin-" + sourceCheckinKey(kind, account);
     claim.setAttribute("aria-label", (busyHere ? t("checkin.claiming") : idleLabel) + ": " + account.label);
     claim.disabled = busyHere || checkinBusy !== null || busy !== null
-      || checkin.active !== true || doneToday || deviceDone || opensLabel !== ""
+      || checkin.active !== true || doneToday || deviceDone
       || account.expired === true;
     claim.addEventListener("click", function () { claimSourceCheckin(kind, account); });
     row.appendChild(claim);
@@ -1491,16 +1543,11 @@ function modelPage() {
   };
 }
 
-/**
- * Per-source strings and rules for the two non-pool sections.
- *
- * Trae and Qoder differ only in their wording and in which regions have a daily
- * check-in, so they share one renderer instead of two copies kept in step.
- */
+/** Per-source strings for the non-pool sections. */
 var SOURCE_SECTIONS = {
-  trae: { title: "trae.title", off: "trae.off", checkinRegions: ["cn"],
+  trae: { title: "trae.title", off: "trae.off",
     note: "source.traeSlots", checkinNote: "source.traeCheckin" },
-  qoder: { title: "qoder.title", off: "qoder.off", checkinRegions: ["cn", "global"],
+  qoder: { title: "qoder.title", off: "qoder.off",
     note: "source.qoderSlots" },
 };
 
@@ -1519,7 +1566,7 @@ function renderSourceStrip(source) {
   var regions = SOURCE_REGIONS[source];
   var on = sourceOn(source);
   var claimable = accounts.filter(function (account) {
-    return !account.expired && section.checkinRegions.indexOf(account.region) >= 0 && account.checkin
+    return source === "trae" && !account.expired && account.region === "cn" && account.checkin
       && account.checkin.active === true && account.checkin.todayCheckedIn !== true
       // A device that already claimed today leaves the other accounts nothing
       // to collect, so they must not be counted here either - the single
@@ -1531,7 +1578,7 @@ function renderSourceStrip(source) {
   // The source-wide button follows the accounts of the region on screen: it
   // appears where one of them has a check-in surface, and stays off a region
   // whose accounts carry none, where it would read as an action on nothing.
-  var offerCheckin = accounts.some(function (account) {
+  var offerCheckin = source === "trae" && accounts.some(function (account) {
     return account.region === region && checkinOffered(account.checkin);
   });
   host.appendChild(sourceGroupHead(source, section.title, accounts.length, on ? claimable : 0,
@@ -1545,7 +1592,7 @@ function renderSourceStrip(source) {
   }
   host.appendChild(sourceRegionNav(source, regions, accounts));
   var rules = section.note ? t(section.note) : "";
-  if (section.checkinNote && section.checkinRegions.indexOf(region) >= 0) rules += "\n" + t(section.checkinNote);
+  if (section.checkinNote && region === "cn") rules += "\n" + t(section.checkinNote);
   if (rules) host.firstChild.appendChild(helpNote(t(section.title), rules));
   if (regionParked(source, region)) {
     host.appendChild(parkedRegionBlock(source, region));
@@ -1553,7 +1600,7 @@ function renderSourceStrip(source) {
     return;
   }
 
-  var mine = accounts.filter(function (account) { return account.region === region; });
+  var mine = sortedAccounts(accounts.filter(function (account) { return account.region === region; }), accountSort);
   // Which account serves this region: the pool has the same control, so a source
   // with more than one sign-in in a region is not stuck with the first one.
   host.appendChild(sourcePreferredPicker(source, region, mine));
@@ -1705,7 +1752,7 @@ function sourceCheckinKey(source, account) {
 }
 
 /**
- * Collect one Trae/Qoder account's reward.
+ * Collect one Trae account's reward.
  *
  * The row names the account (source, region, ID); the plugin re-reads the
  * account's own status before claiming, so a second click cannot collect twice.
@@ -1744,23 +1791,18 @@ function claimSourceCheckin(source, account) {
  * The account-usage control of one source, built into that source's account
  * picker so the two choices sit together: which account serves this region,
  * and how requests spread while that choice is automatic.
- *
- * WorkBuddy's pool offers four modes; a Trae/Qoder gateway only reads an
- * ordered credential list, so those two offer the modes their ordering can
- * honour.
  */
-function distributionControl(source) {
+function distributionControl(source, accounts) {
   var block = el("div", "dist-inline");
-  block.appendChild(el("div", "field-label", t("dist.title")));
+  var usage = el("div");
+  usage.appendChild(el("div", "field-label", t("dist.title")));
   var workbuddy = source === "workbuddy";
-  var modes = workbuddy
-    ? [["priority", "dist.priority"], ["round-robin", "dist.roundRobin"], ["expiry", "dist.expiry"], ["sticky", "dist.sticky"]]
-    : [["priority", "dist.priority"], ["round-robin", "dist.roundRobin"], ["expiry", "dist.expiry"]];
+  var modes = [["priority", "dist.priority"], ["round-robin", "dist.roundRobin"], ["expiry", "dist.expiry"]];
   var current = (workbuddy
     ? (state && state.distribution)
     : (state && state[source] && state[source].distribution)) || "priority";
   var hintKeys = workbuddy
-    ? { "round-robin": "dist.hintRoundRobin", expiry: "dist.hintExpiry", sticky: "dist.hintSticky" }
+    ? { "round-robin": "dist.hintRoundRobin", expiry: "dist.hintExpiry" }
     : { "round-robin": "dist.hintSourceRoundRobin", expiry: "dist.hintSourceExpiry" };
   var seg = el("div", "seg");
   modes.forEach(function (pair) {
@@ -1773,8 +1815,59 @@ function distributionControl(source) {
     button.addEventListener("click", function () { setDistribution(source, pair[0]); });
     seg.appendChild(button);
   });
-  block.appendChild(seg);
+  usage.appendChild(seg);
+  block.appendChild(usage);
 
+  var tools = el("div", "list-tools");
+  var sort = el("select", "select account-sort");
+  sort.id = "account-sort-" + source;
+  var label = el("label", "field-label", t("list.title"));
+  label.htmlFor = sort.id;
+  ["default", "token", "credits", "name"].forEach(function (order) {
+    var option = el("option", null, t("list." + order));
+    option.value = order;
+    sort.appendChild(option);
+  });
+  var descending = accountSort.endsWith("Desc");
+  sort.value = accountSort.replace(/Asc$|Desc$/, "");
+  sort.addEventListener("change", function () {
+    accountSort = sort.value === "default" ? "default" : sort.value + (descending ? "Desc" : "Asc");
+    try { window.localStorage.setItem(ACCOUNT_SORT_KEY, accountSort); } catch { /* Session state still applies. */ }
+    render();
+  });
+  var direction = el("button", "small icon-only account-sort-direction");
+  direction.type = "button";
+  direction.id = "account-sort-direction-" + source;
+  direction.disabled = accountSort === "default";
+  direction.title = t("list." + accountSort);
+  direction.setAttribute("aria-label", direction.title);
+  var icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("viewBox", "0 0 16 16");
+  icon.setAttribute("aria-hidden", "true");
+  var lines = document.createElementNS(icon.namespaceURI, "path");
+  lines.setAttribute("d", descending ? "M2 3h6M2 6h4M2 9h2M12 3v10m-2-2 2 2 2-2" : "M2 3h2M2 6h4M2 9h6M12 13V3m-2 2 2-2 2 2");
+  icon.appendChild(lines);
+  direction.appendChild(icon);
+  direction.addEventListener("click", function () {
+    accountSort = sort.value + (descending ? "Asc" : "Desc");
+    try { window.localStorage.setItem(ACCOUNT_SORT_KEY, accountSort); } catch { /* Session state still applies. */ }
+    render();
+  });
+  var fold = el("button", "small account-fold");
+  fold.type = "button";
+  fold.id = "account-fold-" + source;
+  fold.disabled = accounts.length === 0;
+  setFoldLabel(fold, accounts.length > 0 && accounts.every(function (account) {
+    return openAccounts.has(sourceCheckinKey(source, account));
+  }));
+  fold.addEventListener("click", function () {
+    var cards = fold.closest(".source-group").querySelectorAll("details.account");
+    var open = Array.from(cards).some(function (card) { return !card.open; });
+    cards.forEach(function (card) { setAccountOpen(card, open); });
+    setFoldLabel(fold, open);
+  });
+  tools.append(label, sort, direction, fold);
+  block.appendChild(tools);
   return block;
 }
 
@@ -1892,7 +1985,7 @@ function autoNoteRows(auto) {
   if (!last) return [{ text: t("auto.neverRun"), tone: "" }];
   // Opening stub: sources have not answered yet. A finished "0 accounts" row
   // here is what "run now" painted and then never replaced.
-  if (last.pending === true && last.travel == null && last.qoder == null && last.trae == null) {
+  if (last.pending === true && last.travel == null && last.trae == null) {
     return [{ text: t("auto.running"), tone: "" }];
   }
   var slot = String(last.slot).replace("T", " ");
@@ -1902,7 +1995,6 @@ function autoNoteRows(auto) {
   // The head count is every source's claimed accounts, matching the rows
   // below; `last.claimed` alone is WorkBuddy's share and read as a total.
   var claimedTotal = (Number(last.claimed) || 0)
-    + (last.qoder ? Number(last.qoder.claimed) || 0 : 0)
     + (last.trae ? Number(last.trae.claimed) || 0 : 0);
   rows.push({
     text: t(last.manual === true ? "auto.lastManual" : "auto.lastAuto",
@@ -1956,7 +2048,6 @@ function autoNoteRows(auto) {
       tone: failed > 0 ? "fail" : streakTiers > 0 || lottery > 0 ? "ok" : "",
     });
   }
-  push(t("auto.rowQoder"), last.qoder);
   push(t("auto.rowTrae"), last.trae);
   return rows;
 }
@@ -2555,7 +2646,7 @@ function paintAccounts(host) {
     host.firstChild.setAttribute("aria-busy", "true");
     return;
   }
-  var accounts = accountsOf(activeRegion);
+  var accounts = sortedAccounts(accountsOf(activeRegion), accountSort);
   // A parked region has no accounts to show: it says so, and offers its switch.
   if (activeRegion !== "" && regionParked("workbuddy", activeRegion)) {
     host.appendChild(parkedRegionBlock("workbuddy", activeRegion));
@@ -2594,7 +2685,7 @@ function paintAccounts(host) {
   picker.addEventListener("change", function () { setPreferredAccount(picker.value); });
   choice.appendChild(label);
   choice.appendChild(picker);
-  choice.appendChild(distributionControl("workbuddy"));
+  choice.appendChild(distributionControl("workbuddy", accounts));
   host.appendChild(choice);
   if (accounts.length === 0) {
     var empty = el("div", "empty");
@@ -2657,19 +2748,11 @@ function accountCard(account) {
   // Listed but out of rotation: the app overwrote this account's sign-in with
   // the next one, so the card stays readable but says why it is not picked.
   var archived = account.archived === true;
-  var card = el("div", "card account" + (off ? " card-off" : ""));
-
+  var status = el("span", "badge " + (off ? "off" : refused ? "dead" : restricted || account.cooling ? "cool" : "ok"),
+    off ? t("acct.off") : refused ? t("badge.revoked") : restricted ? t("badge.restricted") : account.cooling ? t("badge.cooling") : t("badge.healthy"));
+  var card = accountDisclosure("workbuddy", account, status);
   var head = el("div", "card-head");
-  head.appendChild(el("span", "acct-label", account.label));
   head.appendChild(el("span", "region-tag", regionLabel(account.region, true)));
-  if (account.active) {
-    head.appendChild(el("span", "badge next", t("badge.next")));
-  }
-  if (account.preferred && !account.active) head.appendChild(el("span", "badge next", t("badge.preferred")));
-  // An archived account keeps serving, so its badge reports the same health as
-  // any other; the note below the head says where its sign-in now comes from.
-  head.appendChild(el("span", "badge " + (off ? "off" : refused ? "dead" : restricted || account.cooling ? "cool" : "ok"),
-    off ? t("acct.off") : refused ? t("badge.revoked") : restricted ? t("badge.restricted") : account.cooling ? t("badge.cooling") : t("badge.healthy")));
 
   // "Not right now" and "not mine any more" are different decisions, so they
   // stay separate controls: a switch the user flips, and a plain remove button.
@@ -2774,13 +2857,11 @@ function accountCard(account) {
   head.appendChild(controls);
   card.appendChild(head);
 
-  if (archived) head.appendChild(helpNote(t("risk.title"), t("acct.archivedHint")));
+  if (archived) head.appendChild(helpNote(t("risk.title"), t("acct.archivedHint"), "archive-note-" + account.id));
   if (refused) card.appendChild(el("div", "acct-alert hint finding-fail", t("acct.signInRefused")));
   if (restricted) card.appendChild(el("div", "acct-alert hint finding-fail", t("acct.restrictedHint")));
 
   var meta = el("div", "model-meta");
-  // Not beside a badge that already says the token is expired.
-  if (account.expired !== true) meta.appendChild(tokenChip(account.expiresAt));
   if (account.cooling && account.cooldownUntil) {
     // A hold is not a rate limit: it names the moment the pool stops waiting,
     // not a window the upstream set.
@@ -2794,7 +2875,7 @@ function accountCard(account) {
       meta.appendChild(el("span", "finding-fail", t("acct.modelCool", { model: mc.modelId, time: formatStamp(mc.until) })));
     });
   }
-  card.appendChild(meta);
+  if (meta.childElementCount) card.appendChild(meta);
 
   // A cold cache on the fast path: the main process has not read this
   // account's billing data yet, so say so instead of showing nothing.
@@ -2845,6 +2926,7 @@ function creditsBlock(credits, key, options) {
 
   var head = el("button", "credits-head");
   head.type = "button";
+  head.id = "credits-" + key;
   head.setAttribute("aria-expanded", open ? "true" : "false");
   head.title = open ? t("credits.collapse") : t("credits.expand");
   head.appendChild(el("span", "card-title", t("credits.title")));
@@ -2856,9 +2938,7 @@ function creditsBlock(credits, key, options) {
     : null;
   for (var packageIndex = 0; packageIndex < packages.length; packageIndex += 1) {
     var pack = packages[packageIndex];
-    var packExpiry = [pack.roundExpiresAtMs, pack.expiresAtMs].find(function (value) {
-      return typeof value === "number" && value > Date.now();
-    });
+    var packExpiry = typeof pack.expiresAtMs === "number" && pack.expiresAtMs > Date.now() ? pack.expiresAtMs : null;
     if (packExpiry && (nearestExpiry === null || packExpiry < nearestExpiry)) nearestExpiry = packExpiry;
   }
   if (nearestExpiry !== null) {
@@ -2921,6 +3001,7 @@ function reserveRow(account) {
   input.step = "1";
   input.className = "reserve-input";
   input.id = "reserve-" + account.id;
+  label.htmlFor = input.id;
   input.value = reserveDrafts[account.id] === undefined ? String(saved) : reserveDrafts[account.id];
   input.setAttribute("aria-label", t("credits.keepAtLeast"));
   input.disabled = busy !== null;
@@ -2949,7 +3030,7 @@ function reserveRow(account) {
   wrap.appendChild(input);
   wrap.appendChild(unit);
   wrap.appendChild(button);
-  wrap.appendChild(helpNote(t("credits.keepAtLeast"), t("credits.keepHint")));
+  wrap.appendChild(helpNote(t("credits.keepAtLeast"), t("credits.keepHint"), "reserve-note-" + account.id));
   return wrap;
 }
 
@@ -2972,34 +3053,8 @@ function packRow(pack) {
  */
 var PACK_SOON_MS = 3 * 24 * 60 * 60 * 1000;
 
-/**
- * The deadline that matters for one package.
- *
- * A monthly pack never expires — it refills — so its cycle rollover is the
- * date worth showing; a one-off pack gets its expiry, flagged while it is
- * inside the three-day window the summary counts. Some pools state a rule
- * instead of a date ("valid N days after the claim"), and one says it never
- * expires at all; both are answers, so neither renders as a blank.
- *
- * A pool the upstream only reports as a sum still gets a date when the newest
- * round that fed it states one: the check-in pool is a pile of rounds, each
- * living a fixed number of days from its own claim, and the latest round's
- * date is the only one the API answers for. It is labelled as that round's, so
- * the row never claims the whole pool dies on that day.
- */
+/** The package expiry or renewal date reported by the upstream. */
 function packWhen(pack) {
-  if (typeof pack.roundExpiresAtMs === "number" && pack.roundExpiresAtMs > 0) {
-    // Only a round that is still live can be "soon". Without the lower bound an
-    // expiry already in the past rendered as expiring, permanently, so a row
-    // nobody can spend kept its warning badge.
-    var roundSoon = pack.roundExpiresAtMs > Date.now()
-      && pack.roundExpiresAtMs - Date.now() < PACK_SOON_MS;
-    return el("span", roundSoon ? "pack-when pack-soon" : "pack-when",
-      t("credits.roundExpires", { date: formatDayStamp(pack.roundExpiresAtMs) }));
-  }
-  if (typeof pack.validDays === "number" && pack.validDays > 0) {
-    return el("span", "pack-when", t("credits.validDays", { days: pack.validDays }));
-  }
   if (pack.monthly === true) {
     if (typeof pack.refreshAtMs !== "number" || pack.refreshAtMs <= 0) {
       return el("span", "pack-when", t("credits.monthly"));
@@ -3049,6 +3104,7 @@ function checkinBlock(account) {
   var button = el("button", "small " + (checkin.todayCheckedIn ? "ic-check" : "primary ic-calendar") + (busyHere ? " is-busy" : ""), busyHere ? t("checkin.claiming") : idleLabel);
   if (checkin.todayCheckedIn) iconLabel(button, idleLabel);
   button.type = "button";
+  button.id = "checkin-" + sourceCheckinKey("workbuddy", account);
   button.setAttribute("aria-label", (busyHere ? t("checkin.claiming") : idleLabel) + ": " + account.label);
   // A whole-pool claim is in flight: this account is covered by it, so the
   // per-account button must not fire a second claim.
@@ -3093,7 +3149,7 @@ function placeOf(host) {
 function controlRecord(node, host) {
   var kind = node.tagName === "INPUT" ? "input"
     : node.tagName === "SELECT" ? "select"
-      : node.tagName === "BUTTON" ? "button" : null;
+      : node.tagName === "BUTTON" ? "button" : node.tagName === "SUMMARY" ? "summary" : null;
   if (!kind) return null;
   var group = host.querySelectorAll(kind);
   // A whole-panel render changes how many buttons exist, so an index recorded
@@ -3124,6 +3180,7 @@ function locateControl(host, place) {
     for (var at = 0; at < group.length; at += 1) {
       if (group[at].id === place.id) return group[at];
     }
+    return null;
   }
   if (group.length === place.total) return group[place.at] || null;
   if (place.label === "") return null;
@@ -3159,7 +3216,7 @@ function restorePlace(host, keep) {
  */
 function controlUnder(node) {
   while (node && node !== document.body) {
-    if (node.tagName === "BUTTON" || node.tagName === "INPUT" || node.tagName === "SELECT") return node;
+    if (node.tagName === "BUTTON" || node.tagName === "INPUT" || node.tagName === "SELECT" || node.tagName === "SUMMARY") return node;
     node = node.parentNode;
   }
   return null;
@@ -3384,7 +3441,12 @@ function modelListRow(model, published) {
   if (chips.length > 0) {
     var chipHost = el("span", "row-tags");
     chips.forEach(function (chip) {
-      chipHost.appendChild(el("span", "badge " + chip.tone, chip.text));
+      var badge = el("span", "badge " + chip.tone, chip.text);
+      if (chip.title) {
+        badge.title = chip.title;
+        badge.appendChild(el("span", "sr-only", " (" + chip.title + ")"));
+      }
+      chipHost.appendChild(badge);
     });
     label.appendChild(chipHost);
   }
@@ -4311,7 +4373,7 @@ function render() {
   // stays where it was instead of being pulled onto that button by the next poll.
   if (lastPressed !== null && document.activeElement === document.body) {
     var back = locateControl(document.body, lastPressed);
-    if (back && back.disabled === false && back.focus) {
+    if (back && !back.disabled && back.focus) {
       back.focus({ preventScroll: true });
       lastPressed = null;
     }

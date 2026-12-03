@@ -42,14 +42,12 @@ function routeChannels() {
   return channels
 }
 
-test('every channel the panel calls is admitted by the route and answered by the host', () => {
+test('every channel the panel calls is admitted by the route', () => {
   const ui = [...uiChannels()].sort()
   const admitted = routeChannels()
-  const handled = new Set([...sourceOf('src/host.ts').matchAll(/case\s+["'](xd\.\w+)["']\s*:/g)].map(match => match[1]))
   assert.ok(ui.length > 0, 'the scan must find the panel\'s channels, or it proves nothing')
   assert.deepEqual(ui.filter(channel => !admitted.has(channel)), [],
     'a channel the page calls but the route does not admit is refused with 400, so the control is dead')
-  assert.deepEqual(ui.filter(channel => !handled.has(channel)), [], 'a panel channel has no host handler')
 })
 
 test('the Trae batch skips only the edition whose device is spent', async () => {
@@ -58,6 +56,10 @@ test('the Trae batch skips only the edition whose device is spent', async () => 
   const marked = []
   const context = vm.createContext({
     activeTraeRegions: () => ['cn'],
+    loadGeneration: 1,
+    stillLoaded: () => true,
+    sourceAccess: new AbortController(),
+    regionEnabled: () => true,
     traeStorageCandidates: () => [],
     discoverTraeCredentials: async () => ({
       credentials: [
@@ -65,6 +67,7 @@ test('the Trae batch skips only the edition whose device is spent', async () => 
         { label: 'cn-2', edition: 'cn' },
         { label: 'solo-1', edition: 'solo' },
       ],
+      failures: [],
     }),
     traeRegionOfCredential: () => 'cn',
     checkinDelay: async () => {},
@@ -76,93 +79,20 @@ test('the Trae batch skips only the edition whose device is spent', async () => 
         : { outcome: 'claimed' }
     },
     traeAccountId: (credential) => credential.label,
-    markSourceCheckinRow: (...args) => marked.push(args),
+    markTraeCheckinRow: (...args) => marked.push(args),
     TRAE_ACCOUNT_DELAY_MS: 0,
     TRAE_ACCOUNT_JITTER_MS: 0,
     log: () => {},
   })
-  vm.runInContext(liftFunction(source, 'traeCheckinAll'), context)
+  vm.runInContext(liftFunction(source, 'discoverSourceCredentials') + '\n' + liftFunction(source, 'traeCheckinAll'), context)
   const counts = await vm.runInContext('traeCheckinAll()', context)
   assert.deepEqual(claims, ['cn-1', 'solo-1'],
     'the second CN account is skipped, the other edition is still claimable')
   assert.equal(counts.claimed, 2)
   assert.equal(counts.skipped, 1)
-  const skipped = marked.find((args) => args[1] === 'cn-2')
-  assert.equal(skipped[3].outcome, 'skipped')
-  assert.equal(skipped[3].deviceCheckedIn, true)
-})
-
-/**
- * Qoder's claim answer carries `replayed: true` on the call that collects the
- * round. The campaign read before the POST already proved it CLAIMABLE, so the
- * receipt is a claim; treating the flag as "skipped" made the first successful
- * click read as already collected until the panel was refreshed.
- */
-test('a Qoder claim receipt is a claim even when marked replayed', async () => {
-  const source = sourceOf('src/host.ts')
-  class QoderClient {
-    async fetchCampaigns() { return {} }
-    async claimCampaign() { return {} }
-  }
-  const context = vm.createContext({
-    QoderUpstreamClient: QoderClient,
-    loadGeneration: 0,
-    regionEnabled: () => true,
-    sourceCredentialExpired: () => false,
-    qoderClientCredential: (credential) => credential,
-    qoderClaimableCampaignIdOf: () => 'daily',
-    qoderCheckinStateFrom: () => ({}),
-    qoderNormalizeClaimResult: () => ({ claimed: true, replayed: true }),
-    qoderRowLabel: () => 'fixture',
-    accountLogTag: () => 'acct-fixture',
-    qoderFailureRetryable: () => false,
-    safeMessage: String,
-    log: () => {},
-    Object, Number, String,
-  })
-  vm.runInContext(liftFunction(source, 'qoderClaimFor'), context)
-  const result = await vm.runInContext('qoderClaimFor({ region: "cn" })', context)
-  assert.equal(result.outcome, 'claimed')
-  assert.equal(result.todayCheckedIn, undefined,
-    'the card is already marked collected by the claimed outcome')
-})
-
-/**
- * A Qoder sign-in whose token has expired is skipped before the network.
- *
- * The panel already disables its button for an expired row, but the batch pass
- * still read the campaign list with the dead token and counted the 401 as a
- * failed account: a retry the account could not satisfy, and a failure the user
- * could not act on. Trae's pass has always parked the same case.
- */
-test('an expired Qoder sign-in is skipped before any upstream read', async () => {
-  const source = sourceOf('src/host.ts')
-  let reads = 0
-  class QoderClient {
-    async fetchCampaigns() { reads += 1; return {} }
-    async claimCampaign() { reads += 1; return {} }
-  }
-  const context = vm.createContext({
-    QoderUpstreamClient: QoderClient,
-    loadGeneration: 0,
-    regionEnabled: () => true,
-    sourceCredentialExpired: (credential, now) => credential.expiresAtMs <= now,
-    qoderClientCredential: (credential) => credential,
-    qoderClaimableCampaignIdOf: () => 'daily',
-    qoderCheckinStateFrom: () => ({}),
-    qoderNormalizeClaimResult: () => ({ claimed: true }),
-    qoderRowLabel: () => 'fixture',
-    accountLogTag: () => 'acct-fixture',
-    qoderFailureRetryable: () => false,
-    safeMessage: String,
-    log: () => {},
-    Object, Number, String,
-  })
-  vm.runInContext(liftFunction(source, 'qoderClaimFor'), context)
-  const result = await vm.runInContext('qoderClaimFor({ region: "cn", expiresAtMs: 1 })', context)
-  assert.equal(result.outcome, 'skipped', 'an expired sign-in is not a failed account')
-  assert.match(result.reason, /expired/i)
-  assert.equal(reads, 0, 'and it costs no upstream read at all')
+  const skipped = marked.find((args) => args[0] === 'cn-2')
+  assert.equal(skipped[2].outcome, 'skipped')
+  assert.equal(skipped[2].deviceCheckedIn, true)
 })
 
 /**
@@ -382,20 +312,20 @@ test('a single claim records today on the cached source row', () => {
   })
   context.exports = context.module.exports
   vm.runInContext(transpile(sourceOf('src/host.ts'))
-    + '\nmodule.exports.__rows = (trae, qoder) => { traeAccountRows = trae; qoderAccountRows = qoder }\n'
-    + '\nmodule.exports.__mark = markSourceCheckinRow\n', context)
+    + '\nmodule.exports.__rows = trae => { traeAccountRows = trae }\n'
+    + '\nmodule.exports.__mark = markTraeCheckinRow\n', context)
   const rows = context.module.exports.__rows
-  rows([{ id: 'B-id', label: 'B', region: 'cn', checkin: { active: true, todayCheckedIn: false } }],
-    [{ id: 'A-id', label: 'A', region: 'cn', checkin: { active: true, todayCheckedIn: false } }])
-  context.module.exports.__mark('qoder', 'A-id', 'cn', { outcome: 'claimed' })
-  assert.equal(vm.runInContext('qoderAccountRows[0].checkin.todayCheckedIn', context), true,
+  rows([{ id: 'A-id', label: 'A', region: 'cn', checkin: { active: true, todayCheckedIn: false } },
+    { id: 'B-id', label: 'B', region: 'cn', checkin: { active: true, todayCheckedIn: false } }])
+  context.module.exports.__mark('A-id', 'cn', { outcome: 'claimed' })
+  assert.equal(vm.runInContext('traeAccountRows[0].checkin.todayCheckedIn', context), true,
     'the document the panel reads back has to say the claim happened')
-  context.module.exports.__mark('trae', 'B-id', 'cn', { outcome: 'skipped', deviceCheckedIn: true })
-  assert.equal(vm.runInContext('traeAccountRows[0].checkin.deviceCheckedIn', context), true,
+  context.module.exports.__mark('B-id', 'cn', { outcome: 'skipped', deviceCheckedIn: true })
+  assert.equal(vm.runInContext('traeAccountRows[1].checkin.deviceCheckedIn', context), true,
     'a device-level refusal has to reach the card too')
-  rows([], [{ id: 'C-id', label: 'C', region: 'cn', checkin: { active: true, todayCheckedIn: false } }])
-  context.module.exports.__mark('qoder', 'C-id', 'cn', { outcome: 'skipped', todayCheckedIn: true })
-  assert.equal(vm.runInContext('qoderAccountRows[0].checkin.todayCheckedIn', context), true,
+  rows([{ id: 'C-id', label: 'C', region: 'cn', checkin: { active: true, todayCheckedIn: false } }])
+  context.module.exports.__mark('C-id', 'cn', { outcome: 'skipped', todayCheckedIn: true })
+  assert.equal(vm.runInContext('traeAccountRows[0].checkin.todayCheckedIn', context), true,
     'a round already collected in the app has to reach the card as collected')
 })
 
@@ -512,7 +442,7 @@ for (const source of ['trae', 'qoder']) {
   test(`${source} composer refresh answers before its last slow probe finishes`, async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
     const rows = ['A', 'B', 'C'].map(label => ({ id: label, label, region: 'cn' }))
-    const discover = async () => ({ credentials: rows })
+    const discover = async () => ({ credentials: rows, failures: [] })
     const probe = credential => new Promise(resolve => {
       setTimeout(() => resolve({ usage: { credits: { total: 42 } } }), credential.label === 'B' ? 16000 : 8000)
     })

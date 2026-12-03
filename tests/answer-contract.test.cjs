@@ -165,93 +165,31 @@ test('a stream that ends without [DONE] still carries a finish chunk', async () 
   }
 })
 
-test('a 200 envelope with an account-level code cools the account instead of one 502', async () => {
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => ({
-      ok: true,
-      response: new Response(JSON.stringify({ code: 6004, msg: '频率限制' }), {
-        status: 200, headers: { 'content-type': 'application/json', 'retry-after': '120' },
+for (const { name, envelope, retryAfter, resetAfter, minimumWait } of [
+  { name: 'header wait', envelope: { code: 6004, msg: '频率限制' }, retryAfter: '120', minimumWait: 100_000 },
+  { name: 'body reset', envelope: { code: 6004, msg: '频率限制' }, resetAfter: 300_000, minimumWait: 200_000 },
+  { name: 'longer header wait', envelope: { code: 6004, msg: '频率限制' }, retryAfter: '120', resetAfter: 1_000, minimumWait: 100_000 },
+  { name: 'prose-only limit', envelope: { msg: '频率限制，请稍后再试' }, minimumWait: 0 },
+]) {
+  test('a 200 rate-limit envelope applies its ' + name, async () => {
+    const client = {
+      prepareChatBody: (raw) => JSON.parse(raw),
+      chatStream: async () => ({
+        ok: true,
+        response: new Response(JSON.stringify({
+          ...envelope, ...resetAfter === undefined ? {} : { resetAt: Date.now() + resetAfter },
+        }), { headers: { 'content-type': 'application/json', ...retryAfter === undefined ? {} : { 'retry-after': retryAfter } } }),
       }),
-    }),
-  }
-  const shim = await workbuddyShim({ client, models: ['hy3'] })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 429, 'the envelope is the rate limit it says it is')
-    const [account] = shim.pool.list()
-    assert.ok(account.modelCooldowns['hy3'] > Date.now() + 100_000,
-      'the envelope header wait must outrank the default cooldown')
-  } finally {
-    await shim.close()
-  }
-})
-
-test('a 200 envelope reset is honoured without a Retry-After header', async () => {
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => ({
-      ok: true,
-      response: new Response(JSON.stringify({
-        code: 6004, msg: '频率限制', resetAt: Date.now() + 300_000,
-      }), { status: 200, headers: { 'content-type': 'application/json' } }),
-    }),
-  }
-  const shim = await workbuddyShim({ client, models: ['hy3'] })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 429)
-    const [account] = shim.pool.list()
-    assert.ok(account.modelCooldowns['hy3'] > Date.now() + 200_000,
-      'the structured reset in the envelope must outrank the default cooldown')
-  } finally {
-    await shim.close()
-  }
-})
-
-test('a shorter body reset does not undercut a longer Retry-After', async () => {
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => ({
-      ok: true,
-      response: new Response(JSON.stringify({ code: 6004, msg: '频率限制', resetAt: Date.now() + 1_000 }), {
-        status: 200,
-        headers: { 'content-type': 'application/json', 'retry-after': '120' },
-      }),
-    }),
-  }
-  const shim = await workbuddyShim({ client, models: ['hy3'] })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 429)
-    const [account] = shim.pool.list()
-    assert.ok(account.modelCooldowns['hy3'] > Date.now() + 100_000,
-      'the longer header wait must keep the account out for its full window')
-  } finally {
-    await shim.close()
-  }
-})
-
-test('a prose-only 200 rate limit cools instead of answering 502', async () => {
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => ({
-      ok: true,
-      response: new Response(JSON.stringify({ msg: '频率限制，请稍后再试' }), {
-        status: 200, headers: { 'content-type': 'application/json' },
-      }),
-    }),
-  }
-  const shim = await workbuddyShim({ client, models: ['hy3'] })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 429, 'a limit sentence without a code is still a limit')
-    const [account] = shim.pool.list()
-    assert.ok(account.modelCooldowns['hy3'] > Date.now(), 'and it cools the account')
-  } finally {
-    await shim.close()
-  }
-})
+    }
+    const shim = await workbuddyShim({ client, models: ['hy3'] })
+    try {
+      assert.equal((await shim.turn()).status, 429)
+      assert.ok(shim.pool.list()[0].modelCooldowns.hy3 > Date.now() + minimumWait, name)
+    } finally {
+      await shim.close()
+    }
+  })
+}
 
 test('a transport failure does not cool the account it failed on', async () => {
   const calls = []
@@ -860,7 +798,7 @@ test('a Trae 4001 that arrives inside the stream still hands the turn over', asy
         if (name === 'solo_agent_remote') return new Response(JSON.stringify({ config_info_list: [row('contested', 256_000, 16_000)] }), { status: 200, headers: { 'content-type': 'application/json' } })
         return new Response(JSON.stringify({ config_info_list: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
       }
-      if (target.includes('/model')) return new Response(JSON.stringify({ data: { list: [] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+      if (target.includes('/model')) return Response.json({ data: { list: [{ function: 'solo_agent', models: [{ name: 'contested', config_source: 1 }] }] } })
       const body = JSON.parse(String(init?.body ?? '{}'))
       attempts.push(body.function)
       if (body.function === 'solo_agent_remote') {

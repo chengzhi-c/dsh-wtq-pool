@@ -378,7 +378,7 @@ export async function readQoderCredential(
  * chat path. `resetQoderCredentialCache()` clears it for a rescan.
  */
 const DISCOVERY_TTL_MS = 30_000
-let discoveryCache: { at: number; value: { credentials: QoderCredential[]; failures: QoderCredentialFailure[] } } | undefined
+let discoveryCache: { scope: string; at: number; value: { credentials: QoderCredential[]; failures: QoderCredentialFailure[] } } | undefined
 let discoveryReadSequence = 0
 
 /**
@@ -400,21 +400,24 @@ export function resetQoderCredentialCache(): void {
  */
 export async function discoverQoderCredentials(
   candidates?: readonly QoderStorageCandidate[],
+  regions?: readonly QoderRegion[],
 ): Promise<{ credentials: QoderCredential[]; failures: QoderCredentialFailure[] }> {
   // Only the default candidate set is cached: a caller that names its own
   // files is asking about those files, not about the machine.
   const cacheable = candidates === undefined
-  if (cacheable && discoveryCache !== undefined && Date.now() - discoveryCache.at < DISCOVERY_TTL_MS) {
+  const scope = regions?.join(',') ?? 'all'
+  if (cacheable && discoveryCache?.scope === scope && Date.now() - discoveryCache.at < DISCOVERY_TTL_MS) {
     const cached = discoveryCache.value
     return { credentials: [...cached.credentials], failures: [...cached.failures] }
   }
   const sequence = cacheable ? ++discoveryReadSequence : discoveryReadSequence
-  const value = await readQoderCredentials(candidates ?? qoderStorageCandidates())
+  const slots = candidates ?? qoderStorageCandidates()
+  const value = await readQoderCredentials(regions ? slots.filter(slot => regions.includes(slot.region)) : slots)
   // An empty answer is not cached: the expensive half of this read only runs
   // when the app's own files are there, so a machine with no sign-in retries
   // for free, while a read that failed under load retries on the next request
   // instead of sticking for the whole TTL.
-  if (cacheable && sequence === discoveryReadSequence && value.credentials.length > 0) discoveryCache = { at: Date.now(), value }
+  if (cacheable && sequence === discoveryReadSequence && value.credentials.length > 0) discoveryCache = { scope, at: Date.now(), value }
   return { credentials: [...value.credentials], failures: [...value.failures] }
 }
 

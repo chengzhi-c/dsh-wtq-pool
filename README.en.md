@@ -80,7 +80,7 @@ Files in `signins/` contain usable access and refresh tokens; protect them as ac
 
 **Account pool** manages sign-ins and account status. **Models** controls published models and display options. **Connection check** reports gateways, catalogues, addresses and host registration. **Growth centre** manages WorkBuddy rewards.
 
-Automatic check-in is off by default, runs at 09:00 Beijing time and can be changed in the panel. Check-in and **Run now** may use make-up cards or lottery draws. Domestic Trae allows one check-in per device each day; Qoder commonly opens at 10:00 Beijing time.
+Automatic check-in supports WorkBuddy and domestic Trae, is off by default, runs at 09:00 Beijing time and can be changed in the panel. Check-in and **Run now** may use make-up cards or lottery draws. Domestic Trae allows one check-in per device each day.
 
 **Refresh now** renews plugin-managed sign-ins issued at least six hours ago or expiring within five minutes; the desktop app renews sign-ins it manages.
 
@@ -88,7 +88,8 @@ Expand an account in the growth centre to see this month’s login status. Green
 
 ## Features
 
-- Account distribution: priority, round robin, expiring credits first and WorkBuddy conversation stickiness.
+- Sort accounts by token expiry, credit balance or name in either direction. Select a row for details, or expand and collapse the entire region at once.
+- Account distribution: priority, round robin and expiring credits first. Priority starts at the selected account, proceeds downward and wraps to the top.
 - Composer credits show the current account's balance. Click the balance to switch accounts.
 - Each model group publishes up to 64 models; catalogues refresh on demand and gateways return SSE `chat.completion.chunk` responses.
 
@@ -153,6 +154,8 @@ pnpm test
 ```
 
 `src/` contains plugin logic, `renderer/` the plain JavaScript panel and `lib/` the `tsdown` build shipped in the package. Rebuild `lib/` after changing `src/`. `typecheck` excludes `src/host.ts`; `typecheck:client` checks the client code. Tests use Node's built-in runner and run offline.
+
+To test concurrent credit reserve edits and restart recovery in a temporary profile, point `WTQ_DSH_RUNTIME` at the DSH runtime directory containing `package.json`. Run `node --expose-internals --test tests/native-credit-reserves.test.cjs` with the Node binary bundled with DSH.
 
 ## Credits
 

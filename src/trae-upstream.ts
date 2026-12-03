@@ -59,15 +59,12 @@ const REGION_GATEWAYS: Readonly<Record<TraeRegion, TraeRegionGateways>> = {
 
 /** Default chat function; the directory may stamp a more specific owner. */
 const TRAE_SOLO_FUNCTION = 'solo_work_lite'
+const TRAE_MODEL_FUNCTION = 'solo_agent'
 
-/**
- * `llm_utils_chat` functions to union per region, in priority order.
- * A model is only callable through the function that lists it, so the roster
- * is the union and the first function to name a `config_name` wins.
- */
+/** Detail functions provide serving variants; the current model directory owns membership. */
 const TRAE_DIRECTORY_FUNCTIONS: Readonly<Record<TraeRegion, readonly string[]>> = {
-  cn: ['solo_work_remote', TRAE_SOLO_FUNCTION, 'solo_agent_remote', 'chat_v3', 'solo_coder'],
-  ai: ['solo_work_remote', TRAE_SOLO_FUNCTION, 'solo_agent_remote', 'chat_v3'],
+  cn: ['solo_work_remote', TRAE_SOLO_FUNCTION, 'solo_agent_remote', 'chat_v3', 'solo_coder', TRAE_MODEL_FUNCTION],
+  ai: ['solo_work_remote', TRAE_SOLO_FUNCTION, 'solo_agent_remote', 'chat_v3', TRAE_MODEL_FUNCTION],
 }
 
 const TRAE_SOLO_CHAT_PATH = '/api/agent/v3/llm_utils_chat'
@@ -131,6 +128,7 @@ export interface TraeSoloModel {
   supportsImages?: boolean
   /** Effective (post-discount) credit multiplier, as the Trae IDE shows it. */
   creditMultiplier?: number
+  requiredPlans?: string[]
   /** The directory function that listed this config (replayed when calling it). */
   function?: string
   /**
@@ -141,22 +139,11 @@ export interface TraeSoloModel {
   variants?: readonly TraeSoloVariant[]
 }
 
-/**
- * One directory read: the roster, and whether a function failed on the way.
- *
- * `partial` is what tells the caller the roster is not a complete statement of
- * what the machine can call. Without it a single timed-out function read as a
- * model that no longer exists.
- */
+/** The current roster, with serving details that may be incomplete. */
 export interface TraeDirectoryRead {
   models: TraeSoloModel[]
   partial: boolean
-  /**
-   * The functions that did not answer. Their previous answer is still folded in -
-   * the models only they list stay callable - but the answers that did arrive are
-   * ranked ahead of them, so a function that has stopped being served stops being
-   * the first choice.
-   */
+  /** Failed detail functions may retain cached parameters for models still in the roster. */
   failedFunctions: string[]
 }
 
@@ -243,26 +230,39 @@ function parseTraeReasoningCapability(value: unknown): TraeReasoningCapability |
   return { supported, ...resolvedDefault === undefined ? {} : { defaultEffort: resolvedDefault } }
 }
 
-/**
- * Reasoning tables from a remote `/models` payload, keyed by model `name`.
- * The first group to name an id wins; the groups agree on these facts.
- */
-function collectTraeRemoteReasoning(groups: readonly unknown[]): Map<string, TraeReasoningCapability> {
-  const byId = new Map<string, TraeReasoningCapability>()
+/** Read the built-in SOLO agent roster in the upstream's order. */
+function collectTraeRemoteModels(groups: readonly unknown[]): TraeSoloModel[] {
+  const byId = new Map<string, TraeSoloModel>()
   for (const group of groups) {
     if (typeof group !== 'object' || group === null) continue
-    const models = (group as Record<string, unknown>)['models']
+    const entry = group as Record<string, unknown>
+    if (entry['function'] !== TRAE_MODEL_FUNCTION) continue
+    const models = entry['models']
     if (!Array.isArray(models)) continue
     for (const raw of models) {
       if (typeof raw !== 'object' || raw === null) continue
       const record = raw as Record<string, unknown>
       const id = typeof record['name'] === 'string' ? record['name'] : ''
-      if (id === '' || byId.has(id)) continue
-      const reasoning = parseTraeReasoningCapability(record)
-      if (reasoning !== undefined) byId.set(id, reasoning)
+      if (id === '' || record['config_source'] !== 1 || byId.has(id)) continue
+      const context = typeof record['context_window_tokens'] === 'object' && record['context_window_tokens'] !== null
+        ? record['context_window_tokens'] as Record<string, unknown> : {}
+      const variant: TraeSoloVariant = {
+        function: TRAE_MODEL_FUNCTION,
+        contextWindow: finitePositive(context['dev']),
+        maxContextWindow: finitePositive(context['max']),
+      }
+      byId.set(id, {
+        id,
+        name: typeof record['display_name'] === 'string' && record['display_name'] !== '' ? record['display_name'] : id,
+        reasoning: parseTraeReasoningCapability(record),
+        supportsImages: record['multimodal'] === true,
+        ...wireModelFeatures(record['features']),
+        ...variant,
+        variants: [variant],
+      })
     }
   }
-  return byId
+  return [...byId.values()]
 }
 
 /**
@@ -425,26 +425,32 @@ function finitePositive(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 }
 
-/**
- * Read the effective credit multiplier from a `get_detail_param` row.
- * The rate the Trae IDE renders lives in `display_contact_config` — a string
- * holding a second JSON document — and its `consumption_rate.data.rate` is
- * already the post-discount value. Rows without the field keep no multiplier.
- */
+const TRAE_MEMBER_PLANS: Readonly<Record<number, string>> = {
+  1: 'Pro', 2: 'Pro+', 3: 'Ultra', 4: 'Pro', 5: 'Lite', 100: 'Express',
+}
 
-function wireCreditMultiplier(config: Record<string, unknown>): number | undefined {
-  const raw = config['display_contact_config']
-  if (typeof raw !== 'string' || raw === '') return undefined
+/** Both directories encode display features as JSON; the current roster owns price and eligibility. */
+function wireModelFeatures(raw: unknown): Pick<TraeSoloModel, 'creditMultiplier' | 'requiredPlans'> {
+  if (typeof raw !== 'string' || raw === '') return {}
   let parsed: unknown
-  try { parsed = JSON.parse(raw) } catch { return undefined }
-  if (typeof parsed !== 'object' || parsed === null) return undefined
-  const consumption = (parsed as Record<string, unknown>)['consumption_rate']
-  if (typeof consumption !== 'object' || consumption === null) return undefined
-  const entry = consumption as Record<string, unknown>
-  if (entry['enable'] !== true) return undefined
-  const data = entry['data']
-  if (typeof data !== 'object' || data === null) return undefined
-  return finitePositive((data as Record<string, unknown>)['rate'])
+  try { parsed = JSON.parse(raw) } catch { return {} }
+  if (typeof parsed !== 'object' || parsed === null) return {}
+  const features = parsed as {
+    consumption_rate?: { enable?: unknown; data?: { rate?: unknown } }
+    access?: { data?: { identity_list?: unknown } }
+  }
+  const result: Pick<TraeSoloModel, 'creditMultiplier' | 'requiredPlans'> = {}
+  const rate = features.consumption_rate?.data?.rate
+  if (features.consumption_rate?.enable === true && typeof rate === 'number' && Number.isFinite(rate) && rate >= 0) {
+    result.creditMultiplier = rate
+  }
+  const identities = features.access?.data?.identity_list
+  if (Array.isArray(identities) && identities.length > 0 && !identities.includes(0)) {
+    const plans = identities.filter((id): id is number => typeof id === 'number' && Object.hasOwn(TRAE_MEMBER_PLANS, id))
+      .map(id => TRAE_MEMBER_PLANS[id]!)
+    if (plans.length > 0) result.requiredPlans = [...new Set(plans)]
+  }
+  return result
 }
 
 /**
@@ -605,7 +611,7 @@ export function collectTraeSoloModels(
     const maxContextWindow = finitePositive(contextTokens['max'])
     const maxTokens = finitePositive(detail['max_tokens'])
     const reasoning = parseTraeReasoningCapability({ ...config, ...detail })
-    const creditMultiplier = wireCreditMultiplier(config)
+    const features = wireModelFeatures(config['display_contact_config'])
     // `display_config.multimodal` is the directory's own vision flag, and it
     // varies per model (true for Doubao-Seed-*, kimi-k3, deepseek-v4.1-flash,
     // qwen3.8-max). Sending an OpenAI image block through this gateway to a
@@ -634,7 +640,7 @@ export function collectTraeSoloModels(
       id,
       name: typeof display['display_name'] === 'string' && display['display_name'] !== '' ? display['display_name'] : id,
       ...reasoning === undefined ? {} : { reasoning },
-      ...creditMultiplier === undefined ? {} : { creditMultiplier },
+      ...features,
       ...typeof multimodal === 'boolean' ? { supportsImages: multimodal } : {},
       ...figuresFrom(variants),
       variants,
@@ -642,23 +648,7 @@ export function collectTraeSoloModels(
   }
 }
 
-/**
- * Fold a partial directory read into the roster already held.
- *
- * Only failed functions retain their previous answers. A function that answered
- * successfully may have removed a model or narrowed its window, even when an
- * unrelated function failed during the same refresh.
- *
- * A complete read is never merged: it is the directory's current word, and a
- * model it no longer lists is one that is gone.
- *
- * A variant carried over from a failed function is still chosen by
- * `traeVariantFor` when it is the one that reaches the window, and the request is
- * then sent to a function that may have stopped answering entirely. That is the
- * right call while the failure was a timeout - the chat path is a different
- * endpoint - and the gateway retries once with another answer when the chosen one
- * turns out to be gone.
- */
+/** Preserve failed detail answers only for models still in the current directory. */
 export function mergeTraeDirectory(
   previous: readonly TraeSoloModel[],
   next: readonly TraeSoloModel[],
@@ -667,11 +657,15 @@ export function mergeTraeDirectory(
   const failed = new Set(failedFunctions)
   const merged = new Map<string, TraeSoloModel>(next.map((model) => [model.id, model]))
   for (const model of previous) {
+    const current = merged.get(model.id)
+    if (current === undefined) continue
     const retained = (model.variants ?? []).filter(variant => failed.has(variant.function))
     if (retained.length === 0) continue
-    const current = merged.get(model.id)
-    const variants = [...current?.variants ?? [], ...retained]
-    merged.set(model.id, { ...current ?? model, ...figuresFrom(variants), variants })
+    const variants = [
+      ...(current.variants ?? []).filter(variant => !retained.some(old => old.function === variant.function)),
+      ...retained,
+    ]
+    merged.set(model.id, { ...current, ...figuresFrom(variants), variants })
   }
   return [...merged.values()]
 }
@@ -929,30 +923,17 @@ export class TraeSoloUpstreamClient {
   private readonly fetchImpl: typeof fetch
   constructor(private readonly options: TraeSoloClientOptions) { this.fetchImpl = options.fetchImpl ?? fetch }
 
-  /**
-   * Read the callable roster for this credential's region. Every function in
-   * `TRAE_DIRECTORY_FUNCTIONS` is asked in order and their answers unioned;
-   * one function failing never hides the others' rosters.
-   *
-   * The answer says whether it is `partial`: a function that failed is one that
-   * would have listed models, and the ones only it lists are missing from what
-   * came back. That has to travel with the read, because the roster replaces the
-   * cached one - and a roster that lost models makes the gateway refuse them as
-   * `not_found`, for as long as the read stays fresh.
-   */
+  /** Read the current roster and enrich it with callable variants and capacity. */
   async fetchModels(signal?: AbortSignal): Promise<TraeDirectoryRead> {
     const [credential, identity] = await Promise.all([this.options.credential(), this.options.identity()])
     const region = traeRegionOfCredential(credential)
+    const directory = await this.readRemoteModels(credential, region, signal)
     const base = REGION_GATEWAYS[region].chat
     const headers = { ...buildTraeHeaders(credential, identity), Accept: 'application/json' }
     const byId = new Map<string, TraeSoloModel>()
-    const failures: string[] = []
     /** The functions whose answer this read could not use, by name only. */
     const failedFunctions: string[] = []
-    // Asked together, not one after the other: a cold roster is four or five round
-    // trips, and the host asks for `/v1/models` while this runs. Collected in
-    // priority order afterwards, so the first function to name a `config_name`
-    // still decides which of its variants leads.
+    // Read details concurrently, then collect variants in priority order.
     const answers = await Promise.all(TRAE_DIRECTORY_FUNCTIONS[region].map(async (directoryFunction) => {
       const transport = new AbortController()
       try {
@@ -973,62 +954,51 @@ export class TraeSoloUpstreamClient {
         })
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
         const document = await response.json() as Record<string, unknown>
-        // A 200 that carries no list is not an empty answer, it is an answer this
-        // read could not use - the upstream sends its own error envelope with a
-        // 200 often enough. Counting it as success made the whole read look
-        // complete, which then replaced the roster and dropped every model only
-        // this function lists: the same 404 the partial flag exists to prevent,
-        // with a different trigger.
+        // HTTP 200 can carry an error envelope; keep cached parameters for that function.
         if (!Array.isArray(document['config_info_list'])) {
-          const code = typeof document['code'] === 'number' ? document['code'] : undefined
-          const message = typeof document['message'] === 'string' ? document['message'].slice(0, 60) : ''
-          throw new Error(code === undefined ? 'no config_info_list' : `code ${code}${message === '' ? '' : ': ' + message}`)
+          throw new Error('no config_info_list')
         }
         return { directoryFunction, list: document['config_info_list'] as unknown[] }
-      } catch (error: unknown) {
-        failedFunctions.push(directoryFunction)
-        return { directoryFunction, failure: `${directoryFunction}: ${String(error).slice(0, 80)}` }
+      } catch {
+        return { directoryFunction, list: undefined }
       } finally {
         transport.abort()
       }
     }))
     for (const answer of answers) {
-      if (answer.failure !== undefined) {
-        failures.push(answer.failure)
+      if (answer.list === undefined) {
+        failedFunctions.push(answer.directoryFunction)
         continue
       }
       collectTraeSoloModels(answer.list, answer.directoryFunction, byId)
     }
-    const models = [...byId.values()]
-    if (models.length === 0) {
-      throw new Error(`Trae SOLO models response contained no models (${failures.join('; ') || 'empty directory'})`)
-    }
-    const reasoning = await this.readRemoteReasoning(credential, region, signal)
-    for (const model of models) {
-      if (model.reasoning !== undefined) continue
-      const found = reasoning.get(model.id)
-      if (found !== undefined) model.reasoning = found
-    }
-    return { models, partial: failures.length > 0, failedFunctions }
+    signal?.throwIfAborted()
+    const models = directory.map(model => {
+      const detail = byId.get(model.id)
+      if (detail === undefined) return model
+      // The remote capacities describe solo_agent; other functions keep their own tiers.
+      const variants = detail.variants!.map(variant => variant.function === TRAE_MODEL_FUNCTION ? {
+        ...variant,
+        contextWindow: variant.contextWindow ?? model.contextWindow,
+        maxContextWindow: variant.maxContextWindow ?? model.maxContextWindow,
+      } : variant)
+      return { ...model, ...figuresFrom(variants), variants }
+    })
+    return { models, partial: failedFunctions.length > 0, failedFunctions }
   }
 
-  /**
-   * Reasoning tables live on the remote model directory, not on
-   * `get_detail_param`. A failure here leaves the roster callable and the
-   * picker with no levels, rather than failing model discovery.
-   */
-  private async readRemoteReasoning(
+  private async readRemoteModels(
     credential: TraeCredential,
     region: TraeRegion,
     signal?: AbortSignal,
-  ): Promise<Map<string, TraeReasoningCapability>> {
+  ): Promise<TraeSoloModel[]> {
     const dressing = region === 'ai'
       ? { referer: 'https://coresg-normal.trae.ai/', timezone: 'Asia/Singapore', language: 'en' }
       : { referer: 'https://solo.trae.cn/', timezone: 'Asia/Shanghai', language: 'zh-cn' }
     const transport = new AbortController()
     try {
       const response = await this.fetchImpl(
-        `${REGION_GATEWAYS[region].remote}/models?functions=${TRAE_DIRECTORY_FUNCTIONS[region].join(',')}`,
+        `${REGION_GATEWAYS[region].remote}/models?functions=${TRAE_MODEL_FUNCTION}`,
         {
           redirect: 'error',
           headers: {
@@ -1042,11 +1012,11 @@ export class TraeSoloUpstreamClient {
           signal: AbortSignal.any([transport.signal, signal ?? AbortSignal.timeout(30_000)]),
         },
       )
-      if (!response.ok) return new Map()
+      if (!response.ok) throw new Error(`Trae model directory failed: HTTP ${response.status}`)
       const json = await response.json() as { data?: { list?: unknown[] } }
-      return collectTraeRemoteReasoning(json.data?.list ?? [])
-    } catch {
-      return new Map()
+      const models = collectTraeRemoteModels(Array.isArray(json.data?.list) ? json.data.list : [])
+      if (models.length === 0) throw new Error('Trae model directory contained no models')
+      return models
     } finally {
       transport.abort()
     }

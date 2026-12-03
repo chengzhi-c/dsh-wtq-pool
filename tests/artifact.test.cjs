@@ -84,7 +84,7 @@ function makeContext() {
     },
     inject: () => noop(),
     on: () => noop(),
-    emit: (event) => { if (event === 'llm/adapters-updated') published = true },
+    parallel: async (event) => { if (event === 'llm/adapters-updated') published = true },
     get: () => undefined,
     fiber: { entry: { id: 'artifact-smoke' } },
   }

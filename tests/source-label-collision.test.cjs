@@ -73,17 +73,18 @@ for (const source of ['trae', 'qoder']) {
   test(source + ' updates the active account when a cached sign-in expires', async () => {
     const now = Date.now()
     const roster = { value: [
+      { ...credential('unknown', 'Unknown', 9), expiresAtMs: 0 },
       { ...credential('soon', 'Soon', 3), expiresAtMs: now + 60_000 },
       { ...credential('later', 'Later', 7), expiresAtMs: now + 3_600_000 },
-      { ...credential('unknown', 'Unknown', 9), expiresAtMs: 0 },
     ] }
     const host = sourceHost(source, roster, { value: {
       sourceTrae: source === 'trae', sourceQoder: source === 'qoder',
     } })
     await host.adoptHostSettings()
     await host.refreshSourceAccounts(1)
-    const selected = host.sourceComposerAccounts(source, 'cn').find(row => row.active)
-    assert.equal(selected.label, 'Soon')
+    const selected = host.sourceComposerAccounts(source, 'cn').find(row => row.label === 'Soon')
+    await host.onPanelInvoke('xd.preferSourceAccount', { source, region: 'cn', accountId: selected.id })
+    assert.equal(host.sourceComposerAccounts(source, 'cn').find(row => row.active).label, 'Soon')
     vm.runInContext(`Date.now = () => ${now + 120_000}`, host)
     assert.equal(host.sourceComposerAccounts(source, 'cn').find(row => row.active).label, 'Later')
     await assert.rejects(host.onPanelInvoke('xd.preferSourceAccount', {
@@ -139,7 +140,7 @@ for (const source of ['trae', 'qoder']) {
   })
 }
 
-for (const source of ['trae', 'qoder']) test(source + ' refuses a stale check-in after a same-name replacement', async () => {
+for (const source of ['trae']) test(source + ' refuses a stale check-in after a same-name replacement', async () => {
   const roster = { value: [credential('fixture-old', 'Twin', 3)] }
   const document = { value: { sourceTrae: source === 'trae', sourceQoder: source === 'qoder' } }
   const host = sourceHost(source, roster, document)

@@ -83,7 +83,7 @@ for (const invalidate of ['claim', 'service stop']) test(`a cold probe cannot re
   }
 })
 
-for (const source of ['workbuddy', 'workbuddy batch', 'trae', 'qoder']) test(`${source} stops claiming when disabled during its status read`, async t => {
+for (const source of ['workbuddy', 'workbuddy batch', 'trae']) test(`${source} stops claiming when disabled during its status read`, async t => {
   for (const interruption of ['service stop', 'source off', 'region off', ...(source.startsWith('workbuddy') ? ['account off', 'account removed'] : [])]) {
     let release, started
     const reading = new Promise(resolve => { started = resolve })
@@ -95,18 +95,12 @@ for (const source of ['workbuddy', 'workbuddy batch', 'trae', 'qoder']) test(`${
     let work, status = { active: true, todayCheckedIn: false }
     if (source === 'workbuddy') work = context.onPanelInvoke('xd.checkin', { accountId: account.id })
     else if (source === 'workbuddy batch') work = context.claimAllCheckins()
-    else if (source === 'trae') {
+    else {
       const { TraeSoloUpstreamClient } = require('../src/trae-upstream.ts')
       t.mock.method(TraeSoloUpstreamClient.prototype, 'fetchCheckinStatus', read)
       t.mock.method(TraeSoloUpstreamClient.prototype, 'claimCheckin', async () => { claims++; return { code: 0 } })
       work = context.traeClaimFor({ edition: 'cn', userId: 'fixture' }, [])
       status = { code: 0, enable: true, checkedIn: false }
-    } else {
-      const { QoderUpstreamClient } = require('../src/qoder-client.ts')
-      t.mock.method(QoderUpstreamClient.prototype, 'fetchCampaigns', read)
-      t.mock.method(QoderUpstreamClient.prototype, 'claimCampaign', async () => { claims++; return { status: 'CLAIMED' } })
-      work = context.qoderClaimFor({ region: 'cn', userID: 'fixture', name: '', token: 'fixture' })
-      status = { campaigns: [{ campaignId: 'today', actionType: 'CLAIM_BENEFIT', claimStatus: 'CLAIMABLE', benefit: { amount: 20 } }] }
     }
     const settled = work.catch(error => error)
     await reading

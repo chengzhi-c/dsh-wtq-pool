@@ -28,7 +28,6 @@
           streak: 1, credit: 128, failed: 0,
           detail: { accounts: 4, makeup: 1, activity: 4, streak: 1, lottery: 2, failed: 0 },
         },
-        qoder: { claimed: 1, skipped: 0, failed: 0 },
         trae: { claimed: 1, skipped: 0, failed: 0 },
       },
     },
@@ -89,7 +88,7 @@
           nearestExpiryMs: ms(2),
           packages: [
             { nameKey: 'credits.planQuota', remain: 14200, size: 20000, monthly: true, refreshAtMs: ms(21) },
-            { nameKey: 'credits.addOnQuota', remain: 3200, size: 3200, roundExpiresAtMs: ms(2) },
+            { nameKey: 'credits.addOnQuota', remain: 3200, size: 3200, expiresAtMs: ms(2) },
           ],
         },
         checkin: {
@@ -136,7 +135,7 @@
         active: false,
         preferred: false,
         disabled: false,
-        credits: { total: 980, packages: [{ packageName: 'Top-up', remain: 980, size: 1000, validDays: 30 }] },
+        credits: { total: 980, packages: [{ packageName: 'Top-up', remain: 980, size: 1000 }] },
         checkin: { active: true, todayCheckedIn: false, streakDays: 3, dailyCredit: 20, todayCredit: 0 },
       },
       {
@@ -229,7 +228,7 @@
             credits: {
               total: 1200, nearestExpiryMs: ms(2),
               packages: [
-                { packageName: 'daily', remain: 200, size: 200, roundExpiresAtMs: ms(2) },
+                { packageName: 'daily', remain: 200, size: 200, expiresAtMs: ms(2) },
                 { packageName: 'monthly', remain: 1000, size: 5000, monthly: true, refreshAtMs: ms(15) },
               ],
             },
@@ -245,18 +244,29 @@
       ],
       gateways: [
         {
-          region: 'cn', port: 42851, models: 1, portFallback: false, lastError: '',
+          region: 'cn', port: 42851, models: 3, portFallback: false, lastError: '',
           roster: [
             { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', alias: '', nativeContextWindow: 200000,
               nativeMaxOutputTokens: 128000, nativeSupportsImages: false,
               nativeThinkingLevels: ['off', 'low', 'medium', 'high', 'max'], advanced: true },
+            { id: 'qwen3.8-flash', name: 'Qwen3.8-Flash', multiplier: 0.08, nativeContextWindow: 300000,
+              nativeMaxOutputTokens: 32000, nativeSupportsImages: true, advanced: false },
+            { id: 'glm-5.4', name: 'GLM-5.4', multiplier: 0.78, requiredPlans: ['Lite', 'Pro', 'Pro+', 'Ultra', 'Express'],
+              nativeContextWindow: 200000, nativeMaxOutputTokens: 32000, nativeSupportsImages: true, advanced: false },
           ],
           selection: { enabledModelIds: ['deepseek-v4.1-flash'], overrides: {} },
         },
         {
-          region: 'ai', port: 42861, models: 0, portFallback: false, lastError: '',
-          roster: [],
-          selection: { enabledModelIds: [], overrides: {} },
+          region: 'ai', port: 42861, models: 3, portFallback: false, lastError: '',
+          roster: [
+            { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol', requiredPlans: ['Pro', 'Pro+', 'Ultra'],
+              nativeContextWindow: 272000, nativeMaxOutputTokens: 32000, nativeSupportsImages: true, advanced: false },
+            { id: 'gpt-5.2', name: 'GPT-5.2', requiredPlans: ['Lite', 'Pro', 'Pro+', 'Ultra'],
+              nativeContextWindow: 272000, nativeMaxOutputTokens: 32000, nativeSupportsImages: true, advanced: false },
+            { id: 'kimi-k2.5', name: 'Kimi-K2.5', requiredPlans: ['Lite', 'Pro', 'Pro+', 'Ultra'],
+              nativeContextWindow: 200000, nativeMaxOutputTokens: 32000, nativeSupportsImages: true, advanced: false },
+          ],
+          selection: { enabledModelIds: ['gpt-6.2-sol'], overrides: {} },
         },
       ],
     },
@@ -272,16 +282,14 @@
               total: 500,
               packages: [
                 { nameKey: 'credits.planQuota', remain: 500, size: 500, neverExpires: true },
-                { nameKey: 'credits.addOnQuota', remain: 0, size: 0, validDays: 30 },
+                { nameKey: 'credits.addOnQuota', remain: 0, size: 0 },
               ],
             },
           },
-          checkin: { active: true, todayCheckedIn: true, amount: 50, unit: 'credits' },
         },
         {
           id: 'qoder-global-1', label: 'Qoder Global', region: 'global', expiresAt: ms(5), expired: false,
           usage: { plan: { name: 'Trial', inTrial: true } },
-          checkin: { active: false, todayCheckedIn: false },
         },
       ],
       gateways: [
@@ -319,7 +327,7 @@
     findings: [
       { id: 'plugin-enabled', ok: true, detail: 'enabled' },
       { id: 'source-workbuddy', ok: true, detail: 'on' },
-      { id: 'source-trae', ok: true, detail: 'enabled; accounts: 2 (cn: 1, ai: 1); models served: cn: 1, ai: 0' },
+      { id: 'source-trae', ok: true, detail: 'enabled; accounts: 2 (cn: 1, ai: 1); models served: cn: 1, ai: 1' },
       { id: 'source-qoder', ok: true, detail: 'enabled; accounts: 2 (cn: 1, global: 1); models served: cn: 2, global: 1' },
       { id: 'accounts', ok: true, detail: 'Accounts found: 5' },
       { id: 'rotation', ok: true, detail: 'Ready accounts: 3/5' },

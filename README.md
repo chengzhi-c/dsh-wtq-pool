@@ -80,7 +80,7 @@ node .\tools\import-signins.cjs --data $pluginData --from $accountFile
 
 「账号池」管理登录和账号状态；「模型」页设置模型组及显示选项；「连接检查」报告网关、模型目录、注册地址和宿主注册状态；「成长中心」领取 WorkBuddy 奖励。
 
-自动签到默认关闭，时间为北京时间 09:00，可在面板修改。签到和「立即执行」可能消耗补签卡或抽奖机会。国内 Trae 每台设备每天可签到一次，Qoder 通常在北京时间 10:00 开放。
+自动签到支持 WorkBuddy 和 Trae 国内版，默认关闭，时间为北京时间 09:00，可在面板修改。签到和「立即执行」可能消耗补签卡或抽奖机会。国内 Trae 每台设备每天可签到一次。
 
 「立即刷新」仅续期签发满六小时或五分钟内到期的插件管理登录；桌面应用管理的登录由应用续期。
 
@@ -88,7 +88,8 @@ node .\tools\import-signins.cjs --data $pluginData --from $accountFile
 
 ## 功能
 
-- 账号分配：支持优先使用、轮流使用和临期积分优先；WorkBuddy 另支持同一对话固定账号。
+- 账号列表可按令牌到期时间、积分或名称正反排序。点账号可展开详情，也可一次展开或折叠当前区域的全部账号。
+- 账号分配：支持优先使用、轮流使用和临期积分优先。优先使用从选中账号向下尝试，末尾接回顶部。
 - 输入框积分：显示当前账号积分，点击读数后可以更换账号。
 - 每个模型组最多发布 64 个模型；网关使用 SSE 流式响应，模型目录按需刷新。
 
@@ -153,6 +154,8 @@ pnpm test
 ```
 
 `src/` 保存插件逻辑，`renderer/` 保存原生 JavaScript 面板，`lib/` 为 `tsdown` 生成的发布代码。修改 `src/` 后重建 `lib/`。`typecheck` 不覆盖 `src/host.ts`；`typecheck:client` 检查客户端代码。测试使用 Node 内置测试运行器，离线执行。
+
+将 `WTQ_DSH_RUNTIME` 指向 DSH 安装内含 `package.json` 的运行时目录，然后用宿主自带的 Node 运行 `node --expose-internals --test tests/native-credit-reserves.test.cjs`，可在临时 profile 中验证积分保留额的并发保存和重启恢复。
 
 ## 致谢
 

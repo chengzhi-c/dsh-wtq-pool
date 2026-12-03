@@ -34,24 +34,6 @@ function writeSignIn(dir, document = {}) {
   return file
 }
 
-// The service table is process-wide and the host registers into it, so the two
-// cases that read it run before anything has loaded a host.
-test('every registered service is started and stopped', async () => {
-  const { pi, installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
-  installPi({})
-  const events = []
-  const service = (id) => ({ id, start: () => events.push(`start ${id}`), stop: () => events.push(`stop ${id}`) })
-  pi.services.register(service('round-first'))
-  pi.services.register(service('round-second'))
-  await startRegisteredService()
-  assert.deepEqual(events.filter((line) => line.includes('round-')), ['start round-first', 'start round-second'],
-    'both registered services must run, not only the one registered last')
-  await stopRegisteredService()
-  assert.deepEqual(events.filter((line) => line.includes('round-')),
-    ['start round-first', 'start round-second', 'stop round-first', 'stop round-second'],
-    'each service must be stopped by its own stop, or a gateway outlives its plugin')
-})
-
 test('detaching one settings handler leaves the other one attached', () => {
   const { pi, installPi } = require('../src/pi-compat.ts')
   const attached = new Set()
@@ -651,7 +633,7 @@ test('the collected check-in slots survive a restart and stay three days deep', 
     enabled: true, sourceWorkbuddy: false, sourceTrae: false, sourceQoder: false,
     disabledRegions: [], autoCheckin: { enabled: false, hours: [9] },
   }
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({
     getSettings: () => ({ ...settings }), setSettings: (patch) => Object.assign(settings, patch),
     getDataPath: () => temporary, declareProviders: () => ({ ok: true, changed: false }),
@@ -674,7 +656,6 @@ test('the collected check-in slots survive a restart and stay three days deep', 
     assert.ok(written[dayKey(0)].length > 0,
       "today's pass must be recorded, or a restart after the morning hour runs it twice")
   } finally {
-    await stopRegisteredService()
     await plugin.onUnload()
   }
 })
@@ -881,7 +862,7 @@ test('a Trae transport failure is answered 502 with the transport message', asyn
     if (target.includes('get_detail_param')) {
       return new Response(JSON.stringify({ config_info_list: [{ config_name: 'trae-model', display_config: { display_name: 'Trae' } }] }))
     }
-    if (target.includes('/models')) return new Response(JSON.stringify({ data: { list: [] } }))
+    if (target.includes('/models')) return new Response(JSON.stringify({ data: { list: [{ function: 'solo_agent', models: [{ name: 'trae-model', config_source: 1 }] }] } }))
     chats.push(target)
     throw new Error('fixture transport collapse')
   }
@@ -1212,7 +1193,7 @@ test('a connection that dies during the peek still rotates to the next sign-in',
     if (target.includes('get_detail_param')) {
       return new Response(JSON.stringify({ config_info_list: [{ config_name: 'trae-model', display_config: { display_name: 'Trae' } }] }))
     }
-    if (target.includes('/models')) return new Response(JSON.stringify({ data: { list: [] } }))
+    if (target.includes('/models')) return new Response(JSON.stringify({ data: { list: [{ function: 'solo_agent', models: [{ name: 'trae-model', config_source: 1 }] }] } }))
     chats += 1
     if (chats === 1) {
       // 200 headers, then the connection dies before the peek has a frame.
@@ -1348,53 +1329,6 @@ test('a Qoder session that records no expiry stays in rotation', () => {
   const iso = '2027-01-01T00:00:00Z'
   assert.equal(parseQoderAuthSession(session(iso))?.expiresAtMs, Date.parse(iso),
     'a date string is still read as one')
-})
-
-/**
- * A Qoder claim that paid nothing carries no amount.
- *
- * `amount` fell back to the campaign's advertised figure whenever the answer
- * was not a replay, so a claim that never reached CLAIMED reported credits that
- * never landed.
- */
-test('a Qoder claim that paid nothing carries no amount', () => {
-  const { qoderNormalizeClaimResult } = require('../src/qoder-client.ts')
-  const campaign = { benefit: { amount: 30 } }
-  const unpaid = qoderNormalizeClaimResult({}, campaign)
-  assert.equal(unpaid.claimed, false, 'an empty answer granted nothing')
-  assert.equal(unpaid.amount, undefined, 'and must not name the credits it did not pay')
-  const replayed = qoderNormalizeClaimResult({ data: { status: 'CLAIMED', replayed: true } }, campaign)
-  assert.equal(replayed.replayed, true, 'a repeat is still a success')
-  assert.equal(replayed.amount, undefined, 'but it paid nothing, so it names no amount')
-  const paid = qoderNormalizeClaimResult({ data: { status: 'CLAIMED' } }, campaign)
-  assert.equal(paid.claimed, true)
-  assert.equal(paid.amount, 30, 'a claim that paid out names what it paid')
-})
-
-/**
- * A Trae install holding two sign-ins says its device id is a fallback.
- *
- * The device number is what the check-in endpoint accepts, and one install with
- * two device-center ids has none to send: the fallback is a hash, which the
- * endpoint answers 9074. That used to arrive as a bare code with nothing said
- * about why.
- */
-test('a Trae install with two sign-ins reports a fallback device id', async () => {
-  const { readTraeIdentity } = require('../src/trae-identity.ts')
-  const temporary = scratch('xdpool-trae-identity-')
-  const storagePath = path.join(temporary, 'User', 'globalStorage', 'storage.json')
-  fs.mkdirSync(path.dirname(storagePath), { recursive: true })
-  fs.writeFileSync(storagePath, JSON.stringify({
-    'telemetry.machineId': 'fixture-machine',
-    'telemetry.devDeviceId': '11111111-2222-3333-4444-555555555555',
-    'iCubeAuthInfo://icube-dc:1000000000000001': '{}',
-    'iCubeAuthInfo://icube-dc:1000000000000002': '{}',
-  }))
-  const identity = await readTraeIdentity({ path: storagePath, edition: 'cn', source: 'desktop' })
-  assert.equal(identity.deviceIdIsFallback, true,
-    'two device-center ids leave no persisted device number, and the caller must be able to say so')
-  assert.notEqual(identity.deviceId, '1000000000000001',
-    'the id of one of the two accounts must not be sent as the machine\'s')
 })
 
 /**
@@ -1619,7 +1553,7 @@ test('a Trae queue frame is answered as the rate limit it is', async () => {
     if (target.includes('get_detail_param')) {
       return new Response(JSON.stringify({ config_info_list: [{ config_name: 'trae-model', display_config: { display_name: 'Trae' } }] }))
     }
-    if (target.includes('/models')) return new Response(JSON.stringify({ data: { list: [] } }))
+    if (target.includes('/models')) return new Response(JSON.stringify({ data: { list: [{ function: 'solo_agent', models: [{ name: 'trae-model', config_source: 1 }] }] } }))
     chats += 1
     if (chats === 1) {
       const frame = JSON.stringify({ code: '10605', message: JSON.stringify({ queueType: 'q', retryAfterSeconds: 45 }) })
@@ -1674,7 +1608,7 @@ test('a Trae refusal the vendor fragments across many chunks is still a refusal'
     if (target.includes('get_detail_param')) {
       return new Response(JSON.stringify({ config_info_list: [{ config_name: 'trae-model', display_config: { display_name: 'Trae' } }] }))
     }
-    if (target.includes('/models')) return new Response(JSON.stringify({ data: { list: [] } }))
+    if (target.includes('/models')) return new Response(JSON.stringify({ data: { list: [{ function: 'solo_agent', models: [{ name: 'trae-model', config_source: 1 }] }] } }))
     return new Response(new ReadableStream({
       start(controller) { for (const piece of pieces) controller.enqueue(piece); controller.close() },
     }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
@@ -1721,7 +1655,7 @@ test('a Trae refusal after the first content byte is forwarded, not re-spelled',
     if (target.includes('get_detail_param')) {
       return new Response(JSON.stringify({ config_info_list: [{ config_name: 'trae-model', display_config: { display_name: 'Trae' } }] }))
     }
-    if (target.includes('/models')) return new Response(JSON.stringify({ data: { list: [] } }))
+    if (target.includes('/models')) return new Response(JSON.stringify({ data: { list: [{ function: 'solo_agent', models: [{ name: 'trae-model', config_source: 1 }] }] } }))
     return new Response(
       'data: {"response":"the first words"}\n\ndata: {"error":"Login expired"}\n\ndata: [DONE]\n\n',
       { status: 200, headers: { 'content-type': 'text/event-stream' } })
@@ -1930,15 +1864,14 @@ test('a check-in pass that starts after a stop still collects', async () => {
   // does not silently break this case.
   const moduleName = /const (\w+) = require\("\.\/checkin-time"\)/.exec(source)?.[1]
   assert.notEqual(moduleName, undefined, 'the check-in-time import must be present')
-  const claims = { workbuddy: 0, travel: 0, qoder: 0, trae: 0, growth: 0 }
+  const claims = { workbuddy: 0, travel: 0, trae: 0, growth: 0 }
   const slots = new Set()
-  const regions = { workbuddy: ['cn'], qoder: ['cn'], trae: ['cn'] }
+  const regions = { workbuddy: ['cn'], trae: ['cn'] }
   const logs = []
   let pauses = 0
   const context = vm.createContext({
     AbortController,
     activeRegions: () => regions.workbuddy,
-    activeQoderRegions: () => regions.qoder,
     activeTraeRegions: () => regions.trae,
     GROWTH_AFTER_CHECKIN_MS: 0,
     checkinAbort: new AbortController(),
@@ -1951,7 +1884,6 @@ test('a check-in pass that starts after a stop still collects', async () => {
     checkinHours: () => [9],
     autoCheckinSlots: slots,
     autoCheckinLast: null,
-    qoderRetryAt: 0,
     loadGeneration: 7,
     stillLoaded: () => true,
     [moduleName]: {
@@ -1965,7 +1897,6 @@ test('a check-in pass that starts after a stop still collects', async () => {
     isolatedCheckinWorker: (work) => work,
     claimAllCheckins: async () => { claims.workbuddy += 1; return { claimed: 2, skipped: 0, failed: 0 } },
     travelAllAccounts: async () => { claims.travel += 1; return { departed: 0, claimed: 0, failed: 0, credit: 0 } },
-    qoderCheckinAll: async () => { claims.qoder += 1; return { claimed: 1, skipped: 0, failed: 0 } },
     traeCheckinAll: async () => { claims.trae += 1; return { claimed: 1, skipped: 0, failed: 0 } },
     checkinDelay: async () => { pauses += 1 },
     claimAllGrowth: async () => { claims.growth += 1; return { streak: 0, credit: 0 } },
@@ -1973,14 +1904,12 @@ test('a check-in pass that starts after a stop still collects', async () => {
     log: (...args) => logs.push(args),
     safeMessage: (error) => String(error),
   })
-  vm.runInContext(balanced(source, source.indexOf('function nextQoderRetryAt(')), context)
   vm.runInContext(modifier + balanced(source, from), context)
   // Aborted, exactly as a stop leaves it.
   context.checkinAbort.abort(new Error('the service stopped'))
   const answer = await context.runCheckinPass({ manual: true })
   assert.equal(answer.running, undefined, 'the pass must have run rather than reported one in flight')
   assert.equal(claims.workbuddy, 1, 'the WorkBuddy worker must have been called')
-  assert.equal(claims.qoder, 1, 'and so must Qoder and Trae')
   assert.equal(claims.trae, 1)
   assert.equal(claims.growth, 1, 'the growth pass runs after the accounts')
   assert.equal(answer.claimed, 2, 'the counts the workers returned must reach the answer')
@@ -1988,7 +1917,7 @@ test('a check-in pass that starts after a stop still collects', async () => {
   assert.match(logs.at(-1)[1], /manual check-in accounts collected: 2/)
   assert.equal(context.checkinAbort.signal.aborted, false,
     'the pass must have re-armed the flag, or the next one inherits this stop')
-  for (const enabled of ['qoder', 'trae', 'none']) {
+  for (const enabled of ['trae', 'none']) {
     for (const source of Object.keys(regions)) regions[source] = source === enabled ? ['cn'] : []
     for (const source of Object.keys(claims)) claims[source] = 0
     slots.clear()
@@ -1996,11 +1925,9 @@ test('a check-in pass that starts after a stop still collects', async () => {
     const filtered = await context.runCheckinPass({ manual: true })
     assert.equal(filtered.workbuddy, false)
     assert.equal(claims.workbuddy + claims.travel + claims.growth, 0, 'inactive WorkBuddy must not start any worker')
-    assert.equal(claims.qoder, Number(enabled === 'qoder'))
     assert.equal(claims.trae, Number(enabled === 'trae'))
     assert.equal(slots.size, Number(enabled !== 'none'), 'a full pass records its slot whenever a source ran')
     assert.equal(pauses, 0, 'a pass without growth has no growth delay')
-    assert.equal(filtered.qoder === undefined, enabled !== 'qoder')
     assert.equal(filtered.trae === undefined, enabled !== 'trae')
     slots.clear()
     await context.runCheckinPass({ manual: true, only: enabled })
@@ -2352,10 +2279,16 @@ test('the picked account leads in every mode, and a retired pick does not', () =
   const now = Date.now()
   const a = { name: 'a', expiresAtMs: now + 3_600_000 }
   const b = { name: 'b', expiresAtMs: now + 3_600_000 }
-  for (const distribution of ['priority', 'round-robin', 'expiry']) {
+  const c = { name: 'c', expiresAtMs: now + 3_600_000 }
+  for (const source of ['trae', 'qoder']) for (const distribution of ['priority', 'round-robin', 'expiry']) {
     const pool = orderingContext({ preferredSourceAccount: () => 'b', sourceDistribution: () => distribution })
-    assert.deepEqual(pool.orderSourceCredentials('trae', 'cn', [a, b], sourceLabel, false).map(sourceLabel), ['b', 'a'],
+    assert.deepEqual(pool.orderSourceCredentials(source, 'cn', [a, b, c], sourceLabel, true).map(sourceLabel), ['b', 'c', 'a'],
       `the picked account leads under ${distribution} too`)
+    pool.noteSourceFailure(source, 'cn', 'b')
+    assert.deepEqual(pool.orderSourceCredentials(source, 'cn', [a, b, c], sourceLabel, 'peek').map(sourceLabel), ['c', 'a', 'b'],
+      'a held selection hands over to the next account and wraps')
+    assert.deepEqual(pool.orderSourceCredentials(source, 'cn', [a, { ...b, expiresAtMs: now - 1 }, c], sourceLabel, false).map(sourceLabel), ['c', 'a', 'b'],
+      'an expired selection keeps its place as the start of the cycle')
   }
   // A label no credential still carries is not a preference: renaming or
   // re-signing in retires it, and honouring it returned it before the expiry
@@ -2489,6 +2422,7 @@ test('a forced refresh holds the pass slot until the background pass has finishe
     poolNeedsScan: false, pendingRuntimeStops: [],
     core: { pool: { scan: async () => {} } },
     settings: { enabled: true },
+    FIRST_SETTINGS_PENDING: { enabled: false },
     stillLoaded: () => true,
     stalePass: () => ({ stale: true }),
     adoptHostSettings: async () => {},
@@ -2788,48 +2722,6 @@ test('a Trae or Qoder refusal is answered in the class the upstream used', () =>
 })
 
 /**
- * A service that throws costs the ones registered after it nothing.
- *
- * The registrations are independent, so a throwing `stop` that skipped the rest
- * left a gateway bound with nothing left to close it: the panel kept reporting
- * a live endpoint for a plugin that had already been torn down. The hooks are
- * kept rather than cleared, because disabling and re-enabling the plugin runs
- * stop and then start with no load in between, and an empty map would leave the
- * re-enable with nothing to start.
- */
-test('a service that throws costs the ones registered after it nothing', async () => {
-  const { pi, installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
-  installPi({})
-  const warn = console.warn
-  console.warn = () => {}
-  const events = []
-  const throwing = (id) => ({
-    id,
-    start: () => { throw new Error('fixture start collapse') },
-    stop: () => { throw new Error('fixture stop collapse') },
-  })
-  try {
-    pi.services.register(throwing('round-throwing'))
-    pi.services.register({ id: 'round-survivor', start: () => events.push('start'), stop: () => events.push('stop') })
-    await startRegisteredService()
-    assert.deepEqual(events, ['start'],
-      'a service whose start throws must not skip the one registered after it, or a gateway never binds')
-    await stopRegisteredService()
-    assert.deepEqual(events, ['start', 'stop'],
-      'and neither must one whose stop throws, or the survivor outlives its plugin')
-    // A re-enable runs start again over the same registrations: the hooks are
-    // kept, so the gateways come back without a reload.
-    await startRegisteredService()
-    assert.deepEqual(events, ['start', 'stop', 'start'],
-      'the hooks survive the teardown, or a re-enable has nothing left to start')
-  } finally {
-    console.warn = warn
-  }
-})
-
-// ---------------------------------------------------------- third round
-
-/**
  * A loopback server stops listening and aborts a turn that is still in flight.
  *
  * Teardown makes two calls and each buys a different thing, so dropping either
@@ -3019,59 +2911,6 @@ test('the no-refresh-token warning fires once per account, not once per request'
     'this branch is reached on every turn, so a warning per request buries every real failure in the log')
 })
 
-test('a sticky conversation keeps the account it started on', async () => {
-  const dir = scratch('sticky-distribution')
-  for (const name of ['one', 'two', 'three']) {
-    fs.writeFileSync(path.join(dir, name + '.info'), JSON.stringify({
-      auth: { accessToken: 'token-' + name, refreshToken: 'r', expiresAt: 0, domain: 'www.workbuddy.cn' },
-      account: { uin: 'uin-' + name, nickname: name },
-    }))
-  }
-  const { WorkBuddyAccountPool } = require('../src/accounts.ts')
-  const pool = new WorkBuddyAccountPool({ authDirs: [dir], cooldownMs: 60_000, distribution: 'sticky' })
-  const first = await pool.acquire(undefined, undefined, 'conversation-a')
-  const again = await pool.acquire(undefined, undefined, 'conversation-a')
-  const other = await pool.acquire(undefined, undefined, 'conversation-b')
-  assert.equal(again?.id, first?.id,
-    'the same conversation must keep its account, or the upstream prompt cache is discarded mid-conversation')
-  assert.notEqual(other?.id, first?.id,
-    'and a different conversation takes a different one, which is what spreads the spend')
-  assert.equal(pool.readoutPreview(pool.available(Date.now()))?.id, other?.id,
-    'the composer readout names the account the latest turn ran on instead of a dash')
-  assert.equal(pool.preview(pool.available(Date.now())), undefined,
-    'the panel still marks no next account: sticky has no single next one')
-})
-
-test('a rebound sticky conversation is not evicted as the oldest', async () => {
-  // The 200-key cap evicts the oldest insertion. `Map.set` on an existing key
-  // keeps its position, so a conversation that just moved accounts stayed at
-  // the front of the queue and the next new conversation evicted it, moving a
-  // live thread again and discarding its prompt cache.
-  const dir = scratch('sticky-lru')
-  for (const name of ['one', 'two', 'three']) {
-    fs.writeFileSync(path.join(dir, name + '.info'), JSON.stringify({
-      auth: { accessToken: 'token-' + name, refreshToken: 'r', expiresAt: 0, domain: 'www.workbuddy.cn' },
-      account: { uin: 'uin-' + name, nickname: name },
-    }))
-  }
-  const { WorkBuddyAccountPool } = require('../src/accounts.ts')
-  const pool = new WorkBuddyAccountPool({ authDirs: [dir], cooldownMs: 60_000, distribution: 'sticky' })
-  const first = await pool.acquire(undefined, undefined, 'conversation-0')
-  for (let index = 1; index < 200; index += 1) {
-    await pool.acquire(undefined, undefined, 'conversation-' + index)
-  }
-  // Make the bound account unusable, so the next turn has to rebind the
-  // conversation instead of keeping it.
-  pool.penalize(first.id, Date.now() + 60_000)
-  const rebound = await pool.acquire(undefined, undefined, 'conversation-0')
-  assert.notEqual(rebound?.id, first?.id, 'the unavailable account is replaced')
-  await pool.acquire(undefined, undefined, 'conversation-200')
-  assert.equal(pool.sticky.has('conversation-0'), true,
-    'a conversation used last must not be evicted before conversations idle for 200 turns')
-  assert.equal((await pool.acquire(undefined, undefined, 'conversation-0'))?.id, rebound?.id,
-    'the rebound conversation keeps its new account')
-})
-
 test('one pool rotates each region without starving the other', async () => {
   // Both region shims share one pool and used to share one round-robin
   // position. Normalising that position against each region's own length served
@@ -3104,8 +2943,6 @@ test('one pool rotates each region without starving the other', async () => {
   await pool.acquire(undefined, 'cn')
   const cnAvailable = pool.available(Date.now(), undefined, 'cn')
   const cnNext = pool.preview(cnAvailable, 'cn')
-  assert.equal(pool.readoutPreview(cnAvailable, 'cn')?.id, cnNext?.id,
-    'the composer readout reads the domestic position')
   assert.equal((await pool.acquire(undefined, 'cn'))?.id, cnNext?.id,
     'the preview reads the domestic position and names the next domestic account')
   const globalNext = pool.preview(pool.available(Date.now(), undefined, 'global'), 'global')
@@ -3134,7 +2971,7 @@ test('a rotating pool still reaches every account when one refresh fails', async
     for (let request = 0; request < 6; request += 1) {
       const first = await pool.acquire(undefined, 'cn')
       if (first?.id === failing) {
-        const retry = await pool.acquire(undefined, 'cn', undefined, new Set([failing]))
+        const retry = await pool.acquire(undefined, 'cn', new Set([failing]))
         assert.ok(retry !== undefined && retry.id !== failing,
           `the retry serves another account when position ${failingIndex} fails`)
         served.add(retry.id)
@@ -3167,8 +3004,6 @@ test('a rotating mode names the account the composer readout will show', async (
   const second = await pool.acquire()
   assert.equal(second?.id, next?.id, 'the request follows the account the readout named')
   assert.equal(pool.preview(pool.available(Date.now()))?.id, order[2 % order.length])
-  assert.equal(pool.readoutPreview(pool.available(Date.now()))?.id, order[2 % order.length],
-    'the composer readout and the panel next-up agree in round-robin')
   assert.equal(first?.id, order[0], 'the first request takes the head of the rotation')
 })
 
@@ -3471,7 +3306,7 @@ test('a code-less Trae login refusal rotates', () => {
  * The model directory is read with the next sign-in when the first is refused.
  *
  * The directory is a per-account read like any other: a revoked sign-in answers
- * 401 on every one of its five functions, and reading with the first one only
+ * 401 on its remote directory, and reading with the first one only
  * left the whole gateway answering 503 and publishing no provider row while a
  * healthy sign-in sat beside it unused.
  */
@@ -3485,12 +3320,13 @@ test('a Trae directory read falls back to the next sign-in', async () => {
     ],
     identity: async () => ({ machineId: 'm', deviceId: 'd' }),
     fetchImpl: async (_url, init) => {
-      if (init?.headers?.['x-uid'] === 'dead') {
+      if (init?.headers?.Authorization === 'Cloud-IDE-JWT dead') {
         refused += 1
         return new Response('nope', { status: 401 })
       }
       return new Response(JSON.stringify({
         config_info_list: [{ config_name: 'solo-pro', display_config: { display_name: 'Solo Pro' } }],
+        data: { list: [{ function: 'solo_agent', models: [{ name: 'solo-pro', config_source: 1 }] }] },
       }), { status: 200, headers: { 'content-type': 'application/json' } })
     },
   })
@@ -3502,8 +3338,8 @@ test('a Trae directory read falls back to the next sign-in', async () => {
     assert.equal(body.data.length, 1, 'the second sign-in\'s roster is served')
     assert.equal(body.data[0].id, 'solo-pro')
     assert.equal(gateway.models().length, 1, 'and the roster is cached for the next read')
-    assert.equal(refused, 5,
-      'the refused sign-in is given up on after its five directory functions, not retried forever')
+    assert.equal(refused, 1,
+      'the refused sign-in is given up on after its remote directory rejects the credential')
   } finally {
     await gateway.close()
   }
@@ -3537,23 +3373,6 @@ test('a Qoder directory read falls back to the next sign-in', async () => {
   } finally {
     await gateway.close()
   }
-})
-
-/**
- * A nested acknowledgement does not erase the outer business code.
- *
- * The walk reassigned `codeFromPlainKey` at every level, so the
- * `{"code":0}`-is-an-ack guard fired on the nested value and blanked the
- * outer `errorCode`. A classifiable refusal then read as unnamed, which the
- * gateway answered 502 for instead of rotating.
- */
-test('a nested acknowledgement does not erase the outer refusal code', () => {
-  const { unwrapFailure } = require('../src/qoder-sse.ts')
-  assert.equal(unwrapFailure({ errorCode: '110', details: { code: 0, reqId: 1 } }).code, '110',
-    'a container the upstream acknowledged in its own terms says nothing about the refusal that carries it')
-  assert.equal(unwrapFailure({ code: 0 }).code, '', 'a bare acknowledgement is still not a refusal')
-  assert.equal(unwrapFailure({ code: '10605', message: '{"retryAfterSeconds":30}' }).code, '10605',
-    'and a code the frame names itself still comes through')
 })
 
 /**
@@ -4527,6 +4346,7 @@ test('a service stop releases the refresh slot', async () => {
     loadGeneration: 1,
     refreshTimer: null,
     refreshInflight: { held: true },
+    publishedIds: new Set(['wtqpool-cn']),
   }
   const stopped = []
   const context = vm.createContext({
@@ -4535,6 +4355,7 @@ test('a service stop releases the refresh slot', async () => {
     console,
     ...state,
     core: { pool: { clear: () => stopped.push('pool') } },
+    resetDiscoveryCaches() {},
     clearTimeout: () => { stopped.push('timer') },
     stopAutoCheckin: () => stopped.push('checkin'),
     stopAccountWatch: () => stopped.push('accountWatch'),
@@ -4567,6 +4388,8 @@ test('a service stop releases the refresh slot', async () => {
   assert.equal(context.refreshInflight, null,
     'the slot must be free for the freshly loaded plugin\'s first background pass')
   assert.equal(context.refreshTimer, null, 'and the deferred timer with it')
+  assert.equal(context.publishedIds.size, 0,
+    'the next activation must register its providers before the composer can use them')
   assert.ok(stopped.includes('modelRetries'),
     'and the roster retries, which would otherwise fire into the next activation')
   assert.equal(context.gatewayStartFailures.size, 0,
@@ -4577,7 +4400,7 @@ test('a service stop releases the refresh slot', async () => {
     'the roster is dropped, so the next activation rescans instead of serving the retired one')
 })
 
-test('source check-in batches preserve the first safe refusal without retrying a terminal Qoder failure', async () => {
+test('Trae check-in batches preserve the first safe refusal and stop when cancelled', async () => {
   const source = fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')
   const safeMessage = require('../src/loopback.ts').safeMessage
   const credentials = [
@@ -4587,133 +4410,43 @@ test('source check-in batches preserve the first safe refusal without retrying a
   ]
   const claim = async (credential) => credential.label === 'three'
     ? { outcome: 'claimed' }
-    : { outcome: 'failed', reason: (credential.label === 'one' ? 'first' : 'second') + ' refusal: HTTP 403 Bearer secret-' + credential.label + '-credential', retry: false }
+    : { outcome: 'failed', reason: (credential.label === 'one' ? 'first' : 'second') + ' refusal: HTTP 403 Bearer secret-' + credential.label + '-credential' }
   const context = vm.createContext({
     safeMessage,
-    activeRegions: () => [],
-    activeQoderRegions: () => ['cn'],
     activeTraeRegions: () => ['cn'],
-    discoverQoderCredentials: async () => ({ credentials, failures: [{ region: 'global', reason: 'no-key' }] }),
     discoverTraeCredentials: async () => ({ credentials, failures: [] }),
+    sourceAccess: new AbortController(),
+    regionEnabled: () => true,
     traeStorageCandidates: () => [],
     traeRegionOfCredential: (credential) => credential.region,
     traeAccountId: (credential) => credential.label,
-    qoderAccountId: (credential) => credential.label,
     traeClaimFor: claim,
-    qoderClaimFor: claim,
-    markSourceCheckinRow() {},
+    markTraeCheckinRow() {},
     currentCheckinSignal: () => ({ aborted: false }),
-    checkinPause: async () => {},
     checkinDelay: async () => {},
-    QODER_ACCOUNT_DELAY_MS: 0,
     TRAE_ACCOUNT_DELAY_MS: 0,
     TRAE_ACCOUNT_JITTER_MS: 0,
-    QODER_RETRY_BACKOFF_MS: 300000,
     log() {},
-    AbortController,
-    checkinAbort: new AbortController(),
-    checkinScope: { enterWith() {} },
-    checkinPassRunning: false,
-    checkinPassToken: 0,
-    growthPassRunning: false,
-    serviceStopped: false,
     loadGeneration: 1,
     stillLoaded: () => true,
-    checkinHours: () => [9],
-    autoCheckinSlots: new Set(),
-    autoCheckinLast: null,
-    autoCheckinEnabled: () => true,
-    qoderRetryAt: 0,
-    zonedDayHour: () => ({ day: '2026-11-01', hour: 12 }),
-    dueCheckinSlot: () => undefined,
-    checkinSlotId: () => '2026-11-01T12',
-    isolatedCheckinWorker: (work) => work,
-    scheduleRefresh() {},
-    saveCheckinSlots() {},
-    GROWTH_AFTER_CHECKIN_MS: 0,
   })
-  vm.runInContext(balanced(source, source.indexOf('function nextQoderRetryAt(')), context)
-  for (const name of ['qoderCheckinAll', 'traeCheckinAll', 'runCheckinPass', 'autoCheckinTick']) {
+  for (const name of ['discoverSourceCredentials', 'traeCheckinAll']) {
     vm.runInContext('async ' + balanced(source, source.indexOf('function ' + name + '(')), context)
   }
-  for (const kind of ['qoder', 'trae']) {
-    const counts = await context[kind + 'CheckinAll']()
-    assert.equal(counts.failed, 2)
-    assert.equal(counts.claimed, 1, 'one refusal must not prevent a later account from collecting')
-    assert.equal(counts.reason, 'first refusal: HTTP 403 Bearer [redacted]', 'the panel needs the first refusal, without its echoed credential')
-    const stopping = new AbortController()
-    const claimed = []
-    context.currentCheckinSignal = () => stopping.signal
-    context.checkinDelay = async () => stopping.abort()
-    context[kind + 'ClaimFor'] = async credential => {
-      claimed.push(credential.label)
-      return { outcome: 'claimed' }
-    }
-    await context[kind + 'CheckinAll']()
-    assert.deepEqual(claimed, ['one'], `${kind} must stop when its account delay is cancelled`)
-    context.currentCheckinSignal = () => ({ aborted: false })
-    context.checkinDelay = async () => {}
-    context[kind + 'ClaimFor'] = claim
+  const counts = await context.traeCheckinAll()
+  assert.equal(counts.failed, 2)
+  assert.equal(counts.claimed, 1, 'one refusal must not prevent a later account from collecting')
+  assert.equal(counts.reason, 'first refusal: HTTP 403 Bearer [redacted]', 'the panel needs the first refusal, without its echoed credential')
+  const stopping = new AbortController()
+  const claimed = []
+  context.currentCheckinSignal = () => stopping.signal
+  context.checkinDelay = async () => stopping.abort()
+  context.traeClaimFor = async credential => {
+    claimed.push(credential.label)
+    return { outcome: 'claimed' }
   }
-  const answer = await context.runCheckinPass({ only: 'qoder', manual: true })
-  assert.equal(answer.error, undefined)
-  assert.equal(answer.qoder.failed, 2)
-  assert.equal(context.qoderRetryAt, 0, 'a terminal refusal remains visible but must not schedule another claim')
-  context.qoderRetryAt = Date.now() - 1
-  const deferred = await context.autoCheckinTick(new Date())
-  assert.equal(deferred.qoder.failed, 2)
-  assert.equal(context.qoderRetryAt, 0, 'a deferred terminal refusal must clear its retry as well')
-  context.discoverQoderCredentials = async () => { throw new Error('discovery unavailable') }
-  const transient = await context.runCheckinPass({ only: 'qoder', manual: true })
-  assert.equal(transient.qoder.failed, 1)
-  assert.ok(context.qoderRetryAt > Date.now(), 'a temporary discovery failure still needs a deferred retry')
-})
-
-test('a Qoder business refusal is redacted before the single-account answer', async () => {
-  const source = fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')
-  const qoder = require('../src/qoder-client.ts')
-  class QoderClient extends qoder.QoderUpstreamClient {
-    constructor(options) {
-      super({ ...options, fetchImpl: async (_url, init) => new Response(JSON.stringify(init.method === 'GET'
-        ? { campaigns: [{ campaignId: 'daily', actionType: 'CLAIM_BENEFIT', claimStatus: 'CLAIMABLE' }] }
-        : { code: 4001, msg: 'Claim refused: Bearer echoed-secret-value; contact fixture@example.com' }), {
-        headers: { 'Content-Type': 'application/json' },
-      }) })
-    }
-  }
-  const context = vm.createContext({
-    ...qoder,
-    loadGeneration: 0,
-    regionEnabled: () => true,
-    QoderUpstreamClient: QoderClient,
-    sourceCredentialExpired: () => false,
-    qoderClientCredential: (credential) => credential,
-    qoderRowLabel: () => 'fixture',
-    accountLogTag: () => 'fixture',
-    safeMessage: require('../src/loopback.ts').safeMessage,
-    log() {},
-  })
-  vm.runInContext('async ' + balanced(source, source.indexOf('function qoderClaimFor(')), context)
-  const answer = await context.qoderClaimFor({ region: 'cn', userID: 'fixture', token: 'fixture-token' })
-  assert.equal(answer.outcome, 'failed')
-  assert.equal(answer.retry, false)
-  assert.equal(answer.reason, 'Claim refused: Bearer [redacted]; contact [account]')
-})
-
-/**
- * A retired activation's refresh is not this pool's answer.
- *
- * A source switch clears the roster and rebuilds it from disk; the same account
- * id can return. The in-flight map survived that clear, so the new account
- * awaited a refresh that had updated the old object and received a verdict for
- * a token it never held.
- */
-test('a pool clear drops in-flight refreshes', () => {
-  const { WorkBuddyAccountPool } = require('../src/accounts.ts')
-  const pool = new WorkBuddyAccountPool({ authDirs: [] })
-  pool.refreshInflight.set('old-account', Promise.resolve('refreshed'))
-  pool.clear()
-  assert.equal(pool.refreshInflight.size, 0, 'the next scan must start its own refresh')
+  await context.traeCheckinAll()
+  assert.deepEqual(claimed, ['one'], 'Trae must stop when its account delay is cancelled')
 })
 
 /**

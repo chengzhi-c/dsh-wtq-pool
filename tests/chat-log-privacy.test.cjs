@@ -49,7 +49,7 @@ test('upstream chat failure details reach the client but not the host log', asyn
           config_name: 'fixture-model', display_config: { display_name: 'Fixture', multimodal: false },
           context_window_tokens: { dev: 128000 }, model_detail_list: [{ max_tokens: 32000, prompt_max_tokens: 96000 }],
         }] }), { headers: { 'content-type': 'application/json' } })
-        if (target.includes('/models?functions=')) return new Response(JSON.stringify({ data: { list: [] } }), { headers: { 'content-type': 'application/json' } })
+        if (target.includes('/models?functions=')) return new Response(JSON.stringify({ data: { list: [{ function: 'solo_agent', models: [{ name: 'fixture-model', config_source: 1 }] }] } }), { headers: { 'content-type': 'application/json' } })
         return new Response(`event: output\ndata: {"response":"partial"}\n\nevent: error\ndata: {"code":4001,"message":"${SENTINEL}"}\n\n`, {
           headers: { 'content-type': 'text/event-stream' },
         })

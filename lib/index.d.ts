@@ -62,7 +62,7 @@ interface Config {
   /** Regions parked on their own, as `source:region` keys. */
   disabledRegions?: string[];
   /** How the WorkBuddy pool spreads requests. */
-  distribution?: 'priority' | 'round-robin' | 'expiry' | 'sticky';
+  distribution?: 'priority' | 'round-robin' | 'expiry';
   /** Per-gateway model selection, keyed by gateway. */
   modelSelection?: Record<string, unknown>;
   /** Picked WorkBuddy account per region. */
@@ -100,6 +100,7 @@ interface LlmSeam {
   }>): () => void;
   registerModelDiscovery(ns: string, fn: (request: {
     provider?: string;
+    baseURL?: string;
   }, signal?: AbortSignal) => Promise<Array<{
     id: string;
     name: string;
@@ -126,7 +127,7 @@ interface ClientContext {
   inject(names: string[], callback: (scoped: ClientContext) => unknown): unknown;
   on(name: string, listener: (...args: unknown[]) => void): () => void;
   get(name: string): unknown;
-  emit(name: string, ...args: unknown[]): void;
+  parallel(name: string, ...args: unknown[]): Promise<void>;
   fiber?: {
     entry?: {
       id?: unknown;

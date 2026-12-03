@@ -241,7 +241,9 @@ test('the Max flag is sent only when the declared window exceeds the serving tie
       })
     }
     if (String(url).includes('/models?functions=')) {
-      return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } })
+      return Response.json({ data: { list: [{ function: 'solo_agent', models: [
+        { name: 'cursor-max', config_source: 1 }, { name: 'budget-only', config_source: 1 },
+      ] }] } })
     }
     bodies.push(JSON.parse(String(init?.body ?? '{}')))
     return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', {

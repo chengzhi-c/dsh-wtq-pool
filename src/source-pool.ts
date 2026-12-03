@@ -151,8 +151,8 @@ export function createSourcePool(host: SourcePoolHost): SourcePool {
 
   /**
    * One source region's credentials, in the order its gateway should try them:
-   * the picked account first, then tokens that still work before expired ones,
-   * and a sign-in the upstream just refused behind the healthy ones.
+   * start at the picked account and wrap through discovery order, with expired
+   * tokens and sign-ins the upstream just refused behind the healthy ones.
    *
    * The gateways take the first usable entry and re-read this list per request,
    * so this order is the whole of "which account serves this region" — and
@@ -176,20 +176,21 @@ export function createSourcePool(host: SourcePoolHost): SourcePool {
     const now = Date.now()
     const stored = host.preferredSourceAccount(source, region)
     // Missing accounts leave automatic distribution in effect.
-    const preferred = stored !== "" && credentials.some((credential) => idOf(credential) === stored)
-      ? stored
-      : ""
+    const preferredIndex = stored === "" ? -1 : credentials.findIndex((credential) => idOf(credential) === stored)
+    const preferred = preferredIndex !== -1
+    const queue = preferred
+      ? credentials.slice(preferredIndex).concat(credentials.slice(0, preferredIndex))
+      : credentials.slice()
     const rank = (credential: T): number => {
       const expired = sourceCredentialExpired(credential, now) ? 1 : 0
       // A sign-in the upstream just refused is tried last among the live ones:
       // the request still falls back to it when it is all there is, but a
       // healthy one answers first instead of every request paying the failure.
       const held = expired === 0 && sourceFailureActive(source, region, idOf(credential), now) ? 1 : 0
-      const wanted = preferred !== "" && idOf(credential) === preferred ? 0 : 1
-      return expired * 4 + held * 2 + wanted
+      return expired * 2 + held
     }
-    const ordered = credentials.slice().sort((left, right) => rank(left) - rank(right))
-    if (preferred === "" && host.sourceDistribution(source) === "expiry") {
+    const ordered = queue.sort((left, right) => rank(left) - rank(right))
+    if (!preferred && host.sourceDistribution(source) === "expiry") {
       const live = ordered.filter((credential) => !sourceCredentialExpired(credential, now))
       const rest = ordered.filter((credential) => sourceCredentialExpired(credential, now))
       // Urgency decides the order, but only among the accounts that can still
@@ -212,7 +213,7 @@ export function createSourcePool(host: SourcePoolHost): SourcePool {
     // the lead on the turn the cursor lands on it.
     const live = ordered.filter((credential) => !sourceCredentialExpired(credential, now))
     const peek = rotate === "peek"
-    if ((rotate !== true && !peek) || preferred !== "" || live.length < 2 || host.sourceDistribution(source) !== "round-robin") return ordered
+    if ((rotate !== true && !peek) || preferred || live.length < 2 || host.sourceDistribution(source) !== "round-robin") return ordered
     const healthy = live.filter((credential) => !sourceFailureActive(source, region, idOf(credential), now))
     const held = live.filter((credential) => sourceFailureActive(source, region, idOf(credential), now))
     if (healthy.length < 2) return ordered

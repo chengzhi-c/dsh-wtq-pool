@@ -58,6 +58,8 @@ export interface PiBridge {
   getSettings?: () => Promise<Record<string, unknown>> | Record<string, unknown>
   /** Merge a partial patch into the settings document; throws when refused. */
   setSettings?: (patch: Record<string, unknown>) => Promise<void> | void
+  /** Edit only these keys and return the reserves committed by the settings service. */
+  setCreditReserve?: (ids: string[], reserve: number) => Promise<Record<string, number>>
   /** A writable directory this plugin may keep its own files in. */
   getDataPath?: () => Promise<string> | string
   /** Subscribe to settings edits made outside this process. */
@@ -98,6 +100,10 @@ export const pi = {
       if (bridge.setSettings === undefined) absent()
       await bridge.setSettings(patch)
     },
+    setCreditReserve: async (ids: string[], reserve: number): Promise<Record<string, number>> => {
+      if (bridge.setCreditReserve === undefined) absent()
+      return await bridge.setCreditReserve(ids, reserve)
+    },
     getDataPath: async (): Promise<string> => {
       if (bridge.getDataPath === undefined) absent()
       return await bridge.getDataPath()
@@ -120,16 +126,9 @@ export const pi = {
     },
   },
   services: {
-    /**
-     * The background services the core registers, whose `start` brings every
-     * gateway up. Cordis has no second lifecycle stage to hang that on, so the
-     * hooks are stashed here for the entry to run itself; `stop` is what the
-     * entry's cleanup calls. Keyed by the service's own id, so a registration
-     * that repeats one replaces it rather than leaving a second start/stop pair
-     * beside a first that is still the only one called.
-     */
+    /** Cordis starts the core's registered service after onLoad completes. */
     register: (service: { id: string; start: () => unknown; stop: () => unknown }): void => {
-      services.set(service.id, { start: service.start, stop: service.stop })
+      services.set(service.id, { start: service.start })
     },
   },
   /**
@@ -146,7 +145,7 @@ export const pi = {
 }
 
 /** The hooks the services above registered, in registration order. */
-const services = new Map<string, { start: () => unknown; stop: () => unknown }>()
+const services = new Map<string, { start: () => unknown }>()
 
 /**
  * Run every service the core registered, if it did.
@@ -163,28 +162,6 @@ export async function startRegisteredService(): Promise<void> {
       // Redacted like every other message this plugin hands out: a start
       // rejection can quote the credential or the absolute path it was reading.
       console.warn('[dsh-wtq-pool] service failed to start:', safeMessage(error))
-    }
-  }
-}
-
-/**
- * Stop every service the core registered, if it did.
- *
- * One service's failure must not skip the ones after it: a gateway that never
- * closed holds its port, and the next start falls back to a temporary one.
- *
- * The map is deliberately NOT cleared. Disabling and re-enabling the plugin
- * runs stop and then start with no load in between, and clearing it here left
- * the re-enable with nothing to start: the gateways never came back until a
- * full reload. Registration is keyed by id, so the next load overwrites rather
- * than accumulates.
- */
-export async function stopRegisteredService(): Promise<void> {
-  for (const service of services.values()) {
-    try {
-      await service.stop()
-    } catch (error) {
-      console.warn('[dsh-wtq-pool] service failed to stop:', safeMessage(error))
     }
   }
 }

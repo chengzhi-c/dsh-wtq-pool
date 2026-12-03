@@ -6,6 +6,7 @@ const { test } = require('node:test')
 
 require('./ts-loader.cjs')
 const { renewOwnSignInFile } = require('../src/accounts.ts')
+const { discoverTraeCredentials } = require('../src/trae-discovery.ts')
 const { safeMessage, writeOpenAIError } = require('../src/loopback.ts')
 
 test('renewal errors omit damaged sign-in file contents', async t => {
@@ -20,6 +21,24 @@ test('renewal errors omit damaged sign-in file contents', async t => {
     return /sign-in.*JSON/i.test(error.message)
   })
   assert.equal(await readFile(file, 'utf8'), damaged)
+})
+
+test('Trae syntax errors omit sign-in contents', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'wtq-trae-privacy-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'fixture.json')
+  const broken = '{"token":PRIVATE_CREDENTIAL}'
+  for (const source of ['storage', 'auth value', 'cli']) {
+    await writeFile(file, source === 'auth value'
+      ? JSON.stringify({ 'iCubeAuthInfo://icube.cloudide': broken })
+      : broken)
+    const result = await discoverTraeCredentials([
+      { edition: 'cn', path: file, source: source === 'cli' ? 'cli' : 'desktop' },
+    ])
+    assert.deepEqual(result.credentials, [], source)
+    assert.equal(result.failures.length, 1, source)
+    assert.equal(JSON.stringify(result.failures).includes('PRIVATE'), false, source)
+  }
 })
 
 test('error messages omit WorkBuddy enterprise and tenant header values', () => {
@@ -54,41 +73,37 @@ test('diagnostics redact header lists without changing other fields', () => {
   }
 })
 
-for (const name of ['X-Refresh-Token', 'X-Api-Key']) {
+test('diagnostics and HTTP errors redact header lists and preserve JSON siblings', () => {
+  const headers = [
+    ['X-Refresh-Token', 'SYNTHETIC_PRIVATE_193746'],
+    ['X-Api-Key', 'prefix X-Refresh-Token suffix'],
+    ['Content-Type', 'text/plain'],
+  ]
   for (const shape of ['pairs', 'named', 'flat']) {
-    for (const exit of ['diagnostic', 'http']) {
-      test(`${exit} redacts ${name} in ${shape} header lists and preserves JSON siblings`, () => {
-        for (const token of ['SYNTHETIC_PRIVATE_193746', 'prefix X-Refresh-Token suffix']) {
-          const headers = [[name, token], ['Content-Type', 'text/plain']]
-          const fields = shape === 'pairs' ? { headers }
-            : shape === 'named' ? { headers: headers.map(([name, value]) => ({ name, value })) }
-              : { rawHeaders: headers.flat() }
-          const text = JSON.stringify({ code: 6817, ...fields })
-          for (const wrapper of ['plain', 'nested', 'http']) {
-            const echo = wrapper === 'nested' ? JSON.stringify({ message: text, code: 6817 })
-              : wrapper === 'http' ? `HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\n\r\n${text}` : text
-            let output
-            if (exit === 'diagnostic') output = safeMessage(new Error(echo))
-            else {
-              let body
-              writeOpenAIError({ writeHead() {}, end(data) { body = data } }, 502, 'upstream_error', echo)
-              output = JSON.parse(body).error.message
-            }
-            assert.equal(output.includes(token), false, 'credential must not reach the error output')
-            const decoded = JSON.parse(wrapper === 'http' ? output.split('\r\n\r\n')[1] : output)
-            const detail = wrapper === 'nested' ? JSON.parse(decoded.message) : decoded
-            assert.equal(decoded.code, 6817)
-            assert.equal(detail.code, 6817)
-            assert.equal(output.includes('text/plain'), true)
-            const redacted = shape === 'pairs' ? detail.headers[0][1]
-              : shape === 'named' ? detail.headers[0].value : detail.rawHeaders[1]
-            assert.equal(redacted, '[redacted]')
-          }
-        }
-      })
+    const fields = shape === 'pairs' ? { headers }
+      : shape === 'named' ? { headers: headers.map(([name, value]) => ({ name, value })) }
+        : { rawHeaders: headers.flat() }
+    const text = JSON.stringify({ code: 6817, ...fields })
+    for (const wrapper of ['plain', 'nested', 'http']) {
+      const echo = wrapper === 'nested' ? JSON.stringify({ message: text, code: 6817 })
+        : wrapper === 'http' ? ['HTTP/1.1 403 Forbidden', 'Content-Type: application/json', '', text].join('\r\n') : text
+      let body
+      writeOpenAIError({ writeHead() {}, end(data) { body = data } }, 502, 'upstream_error', echo)
+      for (const output of [safeMessage(new Error(echo)), JSON.parse(body).error.message]) {
+        for (const [, token] of headers.slice(0, 2)) assert.equal(output.includes(token), false)
+        const decoded = JSON.parse(wrapper === 'http' ? output.split('\r\n\r\n')[1] : output)
+        const detail = wrapper === 'nested' ? JSON.parse(decoded.message) : decoded
+        assert.equal(decoded.code, 6817)
+        assert.equal(detail.code, 6817)
+        assert.equal(output.includes('text/plain'), true)
+        const values = shape === 'pairs' ? detail.headers.map(entry => entry[1])
+          : shape === 'named' ? detail.headers.map(entry => entry.value)
+            : detail.rawHeaders.filter((_, index) => index % 2 === 1)
+        assert.deepEqual(values, ['[redacted]', '[redacted]', 'text/plain'])
+      }
     }
   }
-}
+})
 
 test('credential names inside ordinary string values preserve the JSON document', () => {
   const detail = { message: 'upstream mentions X-Refresh-Token and token', code: 6817 }
@@ -131,6 +146,25 @@ test('diagnostics and HTTP error bodies omit account fields echoed by the upstre
       assert.equal(decoded.data[key], '[redacted]', key)
       assert.equal(decoded.code, 6017)
       assert.equal(decoded['X-No-Enterprise-Id'], '1')
+    }
+  }
+})
+
+test('structured Authorization values are private even without digits', () => {
+  for (const name of ['Authorization', 'authorization']) {
+    const value = 'syntheticopaquetoken'
+    const detail = JSON.stringify({ data: { [name]: value }, code: 6017 })
+    for (const text of [detail, JSON.stringify({ message: detail, code: 6017 })]) {
+      let wire
+      writeOpenAIError({ writeHead() {}, end(body) { wire = body } }, 502, 'upstream_error', text)
+      for (const output of [safeMessage(text), JSON.parse(wire).error.message]) {
+        assert.equal(output.includes(value), false, 'Authorization value leaked')
+        const decoded = JSON.parse(output)
+        const error = decoded.message ? JSON.parse(decoded.message) : decoded
+        assert.equal(decoded.code, 6017)
+        assert.equal(error.code, 6017)
+        assert.equal(error.data[name], '[redacted]')
+      }
     }
   }
 })

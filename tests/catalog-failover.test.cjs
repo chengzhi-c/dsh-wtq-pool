@@ -86,10 +86,13 @@ test('WorkBuddy reads the live model directory after the first sign-in times out
 })
 
 test('Qoder account totals include every dedicated resource package', async (t) => {
-  t.mock.method(QoderUpstreamClient.prototype, 'fetchUsage', async () => ({
-    dedicatedPackages: [1, 2, 3, 4].map(index => ({ name: 'Pack ' + index, total: 10, remaining: 10 })),
-  }))
-  t.mock.method(QoderUpstreamClient.prototype, 'fetchCampaigns', async () => ({ campaigns: [] }))
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(new URL(url).pathname)
+    return Response.json({ dedicated_resource_packages: [1, 2, 3, 4].map(index => ({
+      id: 'pack-' + index, name: 'Pack ' + index, total: 10, remaining: 10,
+    })) })
+  })
   const entry = path.resolve(__dirname, '../src/host.ts')
   const context = vm.createContext({
     require: createRequire(entry), module: { exports: {} }, __dirname,
@@ -101,6 +104,8 @@ test('Qoder account totals include every dedicated resource package', async (t) 
   const row = await context.qoderRowProbe({ region: 'cn', userID: 'fixture', token: 'fixture', name: '', email: '' })
   assert.equal(row.usage.credits.total, 40)
   assert.equal(row.usage.credits.packages.length, 4)
+  assert.deepEqual(requests, ['/sash/api/v2/me/usage'])
+  assert.equal(row.checkin, undefined)
 })
 
 for (const source of ['trae', 'qoder']) test(`${source} manual model refresh bypasses the directory cache`, async (t) => {
@@ -189,9 +194,11 @@ for (const source of ['trae', 'qoder']) test(`${source} composer refresh preserv
   const credential = name => ({ region: 'cn', edition: 'cn', source: 'desktop', userId: name, userID: name, accountName: name, name })
   const abroad = { ...credential('existing'), region: 'global', edition: 'sg', userId: 'overseas', userID: 'overseas' }
   let credentials
-  const discover = async () => ({ credentials, failures: [] })
-  t.mock.method(require('../src/trae-discovery.ts'), 'discoverTraeCredentials', discover)
-  t.mock.method(require('../src/qoder-credentials.ts'), 'discoverQoderCredentials', discover)
+  const discover = regionOf => async (_candidates, regions) => ({
+    credentials: credentials.filter(credential => regions.includes(regionOf(credential))), failures: [],
+  })
+  t.mock.method(require('../src/trae-discovery.ts'), 'discoverTraeCredentials', discover(require('../src/trae-discovery.ts').traeRegionOfCredential))
+  t.mock.method(require('../src/qoder-credentials.ts'), 'discoverQoderCredentials', discover(credential => credential.region))
   const entry = path.resolve(__dirname, '../src/host.ts')
   const context = vm.createContext({
     require: createRequire(entry), module: { exports: {} }, __dirname,
@@ -211,6 +218,8 @@ for (const source of ['trae', 'qoder']) test(`${source} composer refresh preserv
     context.traeRowProbe = context.qoderRowProbe = async () => probe(3)
     await context.refreshSourceAccounts(1)
     assert.deepEqual(balances(source), { 'existing#existing': 3, 'existing#overseas': 3 })
+    const existingIds = Object.fromEntries([source, other].map(kind =>
+      [kind, vm.runInContext(kind + 'AccountRows', context).find(row => row.region === 'cn').id]))
     credentials.push(credential('added'))
     vm.runInContext('settings.disabledRegions = ["trae:ai", "qoder:global"]', context)
     const release = []
@@ -221,16 +230,22 @@ for (const source of ['trae', 'qoder']) test(`${source} composer refresh preserv
     work.push(context.composerRefreshWork({ source, region: 'cn' }))
     await new Promise(resolve => setImmediate(resolve))
     for (const index of order) { release[index](probe(index === 0 ? 1 : 42)); await work[index] }
-    assert.deepEqual(balances(source), { 'existing#existing': 42, added: 8 })
-    assert.deepEqual(balances(other), { 'existing#existing': 11, added: 11 })
+    for (const [kind, existingBalance, addedBalance] of [[source, 42, 8], [other, 11, 11]]) {
+      const rows = vm.runInContext(kind + 'AccountRows', context)
+      assert.equal(rows.length, 2)
+      assert.equal(rows.find(row => row.id === existingIds[kind]).usage.credits.total, existingBalance)
+      assert.equal(rows.find(row => row.id !== existingIds[kind]).usage.credits.total, addedBalance)
+    }
     const row = vm.runInContext(source + 'AccountRows', context)[0]
     assert.equal(vm.runInContext(`sourceCreditExpiry.get(accountStateKey('${source}', 'cn', '${row.id}'))`, context), row.usage.credits.packages[0].expiresAtMs)
-    const refreshing = context.composerRefreshWork({ source, region: 'cn' })
-    await new Promise(resolve => setImmediate(resolve))
-    context.markSourceCheckinRow(source, row.id, row.region, { outcome: 'claimed' })
-    release[2]({ ...probe(1), checkin: { todayCheckedIn: false } })
-    await refreshing
-    assert.equal(row.checkin.todayCheckedIn, true, 'a read started before the claim cannot restore the unclaimed status')
+    if (source === 'trae') {
+      const refreshing = context.composerRefreshWork({ source, region: 'cn' })
+      await new Promise(resolve => setImmediate(resolve))
+      context.markTraeCheckinRow(row.id, row.region, { outcome: 'claimed' })
+      release[2]({ ...probe(1), checkin: { todayCheckedIn: false } })
+      await refreshing
+      assert.equal(row.checkin.todayCheckedIn, true, 'a read started before the claim cannot restore the unclaimed status')
+    }
   }
 })
 for (const source of ['trae', 'qoder']) test(`${source} closing the gateway cancels its directory requests`, async () => {

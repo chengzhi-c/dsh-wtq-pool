@@ -313,7 +313,7 @@ function blockedScanFixture(t, blocked = 'scan') {
   t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchModels', async () => [{ id: 'fixture', name: 'Fixture', contextWindow: 128000, maxTokens: 4096 }])
   t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchCredits', async () => ({ total: 0, packages: [] }))
   t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchCheckinStatus', async () => ({ active: false }))
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   let settingsReads = 0
   let dataPathReads = 0
   const listeners = new Set()
@@ -367,11 +367,10 @@ function blockedScanFixture(t, blocked = 'scan') {
   t.after(async () => {
     release()
     await load.catch(() => {})
-    await stopRegisteredService()
     await plugin.onUnload()
     fs.rmSync(directory, { recursive: true, force: true })
   })
-  return { authFile, data, signIn, settings, listeners, waiting, release, load, plugin, startRegisteredService, stopRegisteredService }
+  return { authFile, data, signIn, settings, listeners, waiting, release, load, plugin, startRegisteredService }
 }
 
 test('cancelled sign-in writes leave no sign-in or temporary file', async (t) => {
@@ -449,17 +448,18 @@ test('settings writes from a replaced activation cannot reach the new one', asyn
     disabledRegions: ['workbuddy:global', 'trae:ai'], authFile: fixture.authFile, autoCheckin: { enabled: false } })
 })
 
-test('stopping the service retires an in-flight credential scan', async (t) => {
+test('unloading the plugin retires an in-flight credential scan', async (t) => {
   const fixture = blockedScanFixture(t)
   await fixture.waiting
-  await fixture.stopRegisteredService()
+  await fixture.plugin.onUnload()
   fixture.release()
   await fixture.load
   assert.equal(fs.existsSync(path.join(fixture.data, 'credentials-archive.json')), false,
     'the stopped scan cannot write discovered credentials')
+  await fixture.plugin.onLoad()
   await fixture.startRegisteredService()
   assert.equal(fs.existsSync(path.join(fixture.data, 'credentials-archive.json')), true,
-    'restarting the service must still scan and keep the account')
+    'reloading the plugin must still scan and keep the account')
 })
 
 test('reloading the plugin retires the previous credential scan', async (t) => {
@@ -477,7 +477,7 @@ test('reloading the plugin retires the previous credential scan', async (t) => {
 test('a stopped load cannot start a credential scan after reading settings', async (t) => {
   const fixture = blockedScanFixture(t, 'settings')
   await fixture.waiting
-  await fixture.stopRegisteredService()
+  await fixture.plugin.onUnload()
   fixture.release()
   await fixture.load
   assert.equal(fs.existsSync(path.join(fixture.data, 'credentials-archive.json')), false,
@@ -487,7 +487,7 @@ test('a stopped load cannot start a credential scan after reading settings', asy
 test('a stopped load cannot start a credential scan after a gateway starts', async (t) => {
   const fixture = blockedScanFixture(t, 'gateway')
   await fixture.waiting
-  await fixture.stopRegisteredService()
+  await fixture.plugin.onUnload()
   fixture.release()
   await fixture.load
   assert.equal(fs.existsSync(path.join(fixture.data, 'credentials-archive.json')), false,
@@ -1056,7 +1056,7 @@ test('WorkBuddy closes at a split terminal frame without treating content as a m
     cancel() { released = true },
   })
   const gateway = createWorkBuddyShim({ port: 0,
-    pool: { acquire: async () => ({ label: 'fixture', credential: {} }), list: () => [] }, catalog: { visible: () => [] },
+    pool: { acquire: async () => ({ label: 'fixture', credential: {} }), list: () => [] }, catalog: { visible: () => [], current: () => [] },
     client: { prepareChatBody: raw => raw, chatStream: async () => ({ ok: true, response: new Response(upstream) }) },
   })
   const abort = new AbortController()

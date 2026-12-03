@@ -9,6 +9,7 @@
  * @module dsh-wtq-pool
  */
 
+import { isDeepStrictEqual } from 'node:util'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import * as fs from 'node:fs/promises'
@@ -124,7 +125,7 @@ export interface Config {
   /** Regions parked on their own, as `source:region` keys. */
   disabledRegions?: string[]
   /** How the WorkBuddy pool spreads requests. */
-  distribution?: 'priority' | 'round-robin' | 'expiry' | 'sticky'
+  distribution?: 'priority' | 'round-robin' | 'expiry'
   /** Per-gateway model selection, keyed by gateway. */
   modelSelection?: Record<string, unknown>
   /** Picked WorkBuddy account per region. */
@@ -163,7 +164,10 @@ export const Config: z<Config> = z.object({
   creditReserves: z.dict(z.number()).default({}).description('Minimum credit balance per account').volatile(),
   disabledAccountIds: z.array(z.string()).default([]).description('Account ids excluded from the pool').volatile(),
   disabledRegions: z.array(z.string()).default([]).description('Disabled source regions in source:region form').volatile(),
-  distribution: z.union(['priority', 'round-robin', 'expiry', 'sticky']).default('priority').description('WorkBuddy account distribution').volatile(),
+  distribution: z.union([
+    'priority', 'round-robin', 'expiry',
+    z.transform(z.const('sticky'), () => 'priority').hidden(),
+  ]).default('priority').description('WorkBuddy account distribution').volatile(),
   modelSelection: z.any().description('Published models by gateway').volatile(),
   preferredAccountIds: z.any().description('Preferred WorkBuddy account by region').volatile(),
   preferredSourceAccounts: z.any().description('Preferred Trae or Qoder account by region').volatile(),
@@ -219,7 +223,7 @@ interface LlmSeam {
   }>): () => void
   registerModelDiscovery(
     ns: string,
-    fn: (request: { provider?: string }, signal?: AbortSignal) => Promise<Array<{
+    fn: (request: { provider?: string; baseURL?: string }, signal?: AbortSignal) => Promise<Array<{
       id: string
       name: string
       contextWindow?: number
@@ -242,7 +246,7 @@ interface ClientContext {
   inject(names: string[], callback: (scoped: ClientContext) => unknown): unknown
   on(name: string, listener: (...args: unknown[]) => void): () => void
   get(name: string): unknown
-  emit(name: string, ...args: unknown[]): void
+  parallel(name: string, ...args: unknown[]): Promise<void>
   fiber?: { entry?: { id?: unknown, options?: { id?: string } } }
   /** Present once `webServer` is injected; the panel routes mount into it. */
   webServer?: WebServerSeam
@@ -475,9 +479,6 @@ export function apply(ctx: ClientContext, config: Config = {}): void {
   const current = (): Config => unwrapVolatileDeep(config)
   const settingsNamespace = settingsNamespaceOf(ctx)
   const settingsListeners = new Map<(next: Record<string, unknown>) => void, () => void>()
-  // The handlers currently subscribed, so a push dropped while a write was in
-  // flight can be re-delivered to all of them once the writes settle.
-  const settingsHandlers = new Set<(next: Record<string, unknown>) => void>()
   // This activation's place in the module-global state the core keeps. The
   // newest activation owns it; an older one's teardown must not run.
   const token = (activationToken += 1)
@@ -490,109 +491,62 @@ export function apply(ctx: ClientContext, config: Config = {}): void {
 
   const settingsService = ctx.settings as SettingsService
 
-/**
- * How many of this plugin's own settings writes are in flight, and how many
- * pushes arrived while they were.
- *
- * DSH answers a plugin's volatile write by emitting `loader/volatile-update`
- * back at the writer's own fiber, and the loader delivers it synchronously
- * inside `mutate`. So a save this plugin made arrives here looking exactly
- * like an edit from the host's settings UI, and treating it as one cleared the
- * whole credit cache: every account switch blanked the readout to `—` until a
- * warm-up poll refilled it. PI's host never echoes a plugin's own write, which
- * is why only this build showed it. The writer is the one place that can tell
- * the two apart, so the echo is dropped here instead of guessed at downstream.
- *
- * The drop has a cost the plain counter did not pay back: an edit the host's
- * own settings UI made while a write was in flight was dropped with the echo
- * and never re-delivered, so the plugin ran on the old configuration until
- * something else re-read the document. Every write expects exactly one echo,
- * so a push count above the write count means a real edit raced the write.
- * Those are re-delivered once the writes have settled, and the echo is not.
- */
-let writesInFlight = 0
-let writesStarted = 0
-let droppedPushes = 0
+  // The core serializes settings writes. A host form can still change several fields
+  // before mutate settles, including the very field this write was about to set.
+  let writingSettings = false
+  let settingsPushed = false
 
-/**
- * Whether two setting values are the same document.
- *
- * Object key order carries no meaning in the stored document, and the loader's
- * own comparison ignores it, so a key-order-sensitive check would predict an
- * echo the host never emits.
- */
-function sameSetting(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true
-  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return false
-  if (Array.isArray(a) !== Array.isArray(b)) return false
-  const aRecord = a as Record<string, unknown>
-  const bRecord = b as Record<string, unknown>
-  const keys = Object.keys(aRecord).filter((key) => aRecord[key] !== undefined)
-  if (keys.length !== Object.keys(bRecord).filter((key) => bRecord[key] !== undefined).length) return false
-  for (const key of keys) {
-    if (!Object.prototype.hasOwnProperty.call(bRecord, key)) return false
-    if (!sameSetting(aRecord[key], bRecord[key])) return false
-  }
-  return true
-}
-
-/** Replace patched top-level fields without merging their dictionaries. */
-const writeSettings = async (patch: Record<string, unknown>): Promise<void> => {
-  const mutate = settingsService?.mutate
-  if (mutate === undefined) throw new Error('this host exposes no settings mutate()')
-  const before = current() as Record<string, unknown>
-  writesStarted += 1
-  writesInFlight += 1
-  // DSH emits `loader/volatile-update` only when the write changes the
-  // document. A patch that sets the value already in force produces no echo,
-  // so counting it as one made a real host edit that raced the write look like
-  // an echo and dropped it for the rest of the activation.
-  let echoExpected = false
-  try {
-    echoExpected = Object.keys(patch)
-      .some((key) => !sameSetting(before[key], patch[key]))
-    await mutate.call(settingsService, settingsNamespace,
-      Object.entries(patch).map(([key, value]) => ({ op: 'set', path: [key], value })))
-  } catch (error: unknown) {
-    // A rejected mutate emits no echo either.
-    echoExpected = false
-    throw error
-  } finally {
-    if (!echoExpected) writesStarted -= 1
-    writesInFlight -= 1
-    if (writesInFlight === 0) {
-      if (droppedPushes > writesStarted && !stopped && token === activationToken) {
-        // More pushes than this plugin's own echoes: at least one was a real
-        // edit from the host's settings UI, and the live document already
-        // carries it. Delivered to every subscriber, once.
-        const handlers = Array.from(settingsHandlers)
-        droppedPushes = 0
-        writesStarted = 0
-        for (const handler of handlers) handler(current() as Record<string, unknown>)
-      } else {
-        droppedPushes = 0
-        writesStarted = 0
+  const writeSettings = async (ops: SettingsPathOp[], expected: Config): Promise<void> => {
+    const mutate = settingsService.mutate
+    if (mutate === undefined) throw new Error('this host exposes no settings mutate()')
+    writingSettings = true
+    let saved = false
+    try {
+      await mutate.call(settingsService, settingsNamespace, ops)
+      saved = true
+    } finally {
+      writingSettings = false
+      const pushed = settingsPushed
+      settingsPushed = false
+      if (pushed && !stopped && token === activationToken) {
+        const live = current() as Record<string, unknown>
+        if (!saved || !isDeepStrictEqual(live, expected)) {
+          for (const handler of settingsListeners.keys()) handler(live)
+        }
       }
     }
   }
-}
 
   installPi({
     getSettings: () => current() as Record<string, unknown>,
-    setSettings: writeSettings,
+    setSettings: patch => writeSettings(Object.entries(patch).map(([key, value]) => ({ op: 'set', path: [key], value })),
+      { ...current(), ...patch }),
+    setCreditReserve: async (ids, reserve) => {
+      const before = current()
+      const expected = { ...before.creditReserves }
+      // The first ID is current. Its unambiguous legacy aliases share this transaction.
+      const ops = ids.map((id, index): SettingsPathOp => {
+        const path = ['creditReserves', id]
+        if (index === 0 && reserve > 0) {
+          expected[id] = reserve
+          return { op: 'set', path, value: reserve }
+        }
+        delete expected[id]
+        return { op: 'unset', path }
+      })
+      await writeSettings(ops, { ...before, creditReserves: expected })
+      return current().creditReserves ?? {}
+    },
     getDataPath: async () => {
       const dir = path.join(dshHome(), 'dsh-wtq-pool')
       await fs.mkdir(dir, { recursive: true, mode: 0o700 })
       return dir
     },
     onSettingsChanged: (handler) => {
-      settingsHandlers.add(handler)
       const listener = (): void => {
         if (stopped || token !== activationToken) return
-        // The echo of this plugin's own write, or an edit that raced it: the
-        // writer's accounting tells the two apart once the writes settle.
-        if (writesInFlight > 0) {
-          droppedPushes += 1
+        if (writingSettings) {
+          settingsPushed = true
           return
         }
         handler(current() as Record<string, unknown>)
@@ -600,7 +554,6 @@ const writeSettings = async (patch: Record<string, unknown>): Promise<void> => {
       settingsListeners.set(handler, ctx.on('loader/volatile-update', listener))
     },
     offSettingsChanged: (handler) => {
-      settingsHandlers.delete(handler)
       settingsListeners.get(handler)?.()
       settingsListeners.delete(handler)
     },
@@ -627,35 +580,30 @@ const writeSettings = async (patch: Record<string, unknown>): Promise<void> => {
         disposeRegistration?.()
         disposeRegistration = undefined
         lastRows = []
-        if (descriptors.length === 0) {
-          fingerprint = next
-          ctx.emit('llm/adapters-updated')
-          return { ok: true, changed: true, providerCount: 0 }
+        if (descriptors.length > 0) {
+          const built = buildAdapter(descriptors, ctx)
+          const releaseAdapter = ctx.llm.registerAdapter(built.providerIds, built.adapter)
+          // Held from here on, before the directory rows are attempted: a throw
+          // in the second call must not leave the adapter this one just
+          // registered owned by the llm fiber with nothing holding its release,
+          // or every later pass fails with a duplicate-route error.
+          let releaseRows: (() => void) | undefined
+          disposeRegistration = () => {
+            releaseAdapter?.()
+            releaseRows?.()
+          }
+          releaseRows = ctx.llm.registerConfigurableProviders(descriptors.map((row) => ({
+            provider: row.id,
+            displayName: row.name,
+            settingsNs: settingsNamespace,
+            settingsPath: [],
+            declared: false,
+          })))
+          // Committed only once both registrations are held, so model discovery
+          // never advertises a route the host is not serving.
+          lastRows = descriptors
         }
-        const built = buildAdapter(descriptors, ctx)
-        const releaseAdapter = ctx.llm.registerAdapter(built.providerIds, built.adapter)
-        // Held from here on, before the directory rows are attempted: a throw
-        // in the second call must not leave the adapter this one just
-        // registered owned by the llm fiber with nothing holding its release,
-        // or every later pass fails with a duplicate-route error.
-        let releaseRows: (() => void) | undefined
-        disposeRegistration = () => {
-          releaseAdapter?.()
-          releaseRows?.()
-        }
-        releaseRows = ctx.llm.registerConfigurableProviders(descriptors.map((row) => ({
-          provider: row.id,
-          displayName: row.name,
-          settingsNs: settingsNamespace,
-          settingsPath: [],
-          declared: false,
-        })))
-        // Committed only once both registrations are held, so model discovery
-        // never advertises a route the host is not serving.
-        lastRows = descriptors
         fingerprint = next
-        ctx.emit('llm/adapters-updated')
-        return { ok: true, changed: true, providerCount: descriptors.length }
       } catch (error: unknown) {
         // Nothing of this attempt is kept: release whatever it registered and
         // clear the fingerprint so the next declaration pass retries it.
@@ -667,6 +615,12 @@ const writeSettings = async (patch: Record<string, unknown>): Promise<void> => {
         ctx.logger.error('dsh-wtq-pool: provider registration failed', message)
         return { ok: false, changed: false, error: message }
       }
+      // Discovery now has the committed rows. Notify every observer without letting
+      // an observer's failure roll back the routes that the host already serves.
+      void ctx.parallel('llm/adapters-updated').catch((error: unknown) => {
+        ctx.logger.warn('dsh-wtq-pool: provider update listener failed', safeMessage(error))
+      })
+      return { ok: true, changed: true, providerCount: descriptors.length }
     },
   })
 
@@ -691,22 +645,17 @@ const writeSettings = async (patch: Record<string, unknown>): Promise<void> => {
     disposeDiscovery?.()
     disposeDiscovery = undefined
     try {
-      disposeDiscovery = ctx.llm.registerModelDiscovery(settingsNamespace, async (request: { provider?: string }) => {
-        const wanted = request?.provider
-        const rows: Array<{ id: string; name: string; contextWindow?: number; maxTokens?: number; inputModalities?: string[] }> = []
-        for (const row of lastRows) {
-          if (wanted !== undefined && row.id !== wanted) continue
-          for (const model of row.models) {
-            rows.push({
-              id: model.id,
-              name: typeof model.name === 'string' ? model.name : model.id,
-              ...typeof model.contextWindow === 'number' ? { contextWindow: model.contextWindow } : {},
-              ...typeof model.maxTokens === 'number' ? { maxTokens: model.maxTokens } : {},
-              inputModalities: model.supportsImages === true ? ['text', 'image'] : ['text'],
-            })
-          }
-        }
-        return rows
+      disposeDiscovery = ctx.llm.registerModelDiscovery(settingsNamespace, async (request) => {
+        const endpoint = request.baseURL?.trim().replace(/\/+$/, '')
+        const row = lastRows.find(row => row.id === request.provider)
+          ?? lastRows.find(row => row.baseUrl === endpoint)
+        return (row?.models ?? []).map(model => ({
+          id: model.id,
+          name: typeof model.name === 'string' ? model.name : model.id,
+          ...typeof model.contextWindow === 'number' ? { contextWindow: model.contextWindow } : {},
+          ...typeof model.maxTokens === 'number' ? { maxTokens: model.maxTokens } : {},
+          inputModalities: model.supportsImages === true ? ['text', 'image'] : ['text'],
+        }))
       })
     } catch (error: unknown) {
       // The host refuses a namespace a previous activation still holds - its

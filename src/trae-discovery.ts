@@ -20,6 +20,8 @@ export interface TraeStorageCandidate {
   edition: TraeEdition
   path: string
   source: TraeCredentialSource
+  /** Linux editions may share a file; its first edition remains the fallback. */
+  regions?: TraeRegion[]
 }
 
 /** One parsed Trae credential, token kept in memory only. */
@@ -343,9 +345,10 @@ export function traeStorageCandidates(
   platform: NodeJS.Platform = process.platform,
   home: string = homedir(),
   env: NodeJS.ProcessEnv = process.env,
+  regions?: readonly TraeRegion[],
 ): TraeStorageCandidate[] {
   const result: TraeStorageCandidate[] = []
-  const seen = new Set<string>()
+  const seen = new Map<string, TraeStorageCandidate>()
   for (const edition of ['cn', 'sg', 'solo', 'solo-sg'] as const) {
     let roots: string[]
     let appNames: readonly string[]
@@ -366,13 +369,21 @@ export function traeStorageCandidates(
     for (const root of roots) {
       for (const appName of appNames) {
         const path = join(root, appName, 'User', 'globalStorage', 'storage.json')
-        if (seen.has(path)) continue
-        seen.add(path)
-        result.push({ edition, path, source: 'desktop' })
+        const previous = seen.get(path)
+        if (previous !== undefined) {
+          previous.regions ??= [traeRegionOfEdition(previous.edition)]
+          const region = traeRegionOfEdition(edition)
+          if (!previous.regions.includes(region)) previous.regions.push(region)
+          continue
+        }
+        const candidate: TraeStorageCandidate = { edition, path, source: 'desktop' }
+        seen.set(path, candidate)
+        result.push(candidate)
       }
     }
   }
-  return [...result, ...traeCliCandidates(platform, home, env)]
+  return [...result, ...traeCliCandidates(platform, home, env)].filter(slot => !regions
+    || (slot.regions ?? [traeRegionOfEdition(slot.edition)]).some(region => regions.includes(region)))
 }
 
 function failureOf(candidate: TraeStorageCandidate, error: unknown): TraeCandidateFailure {
@@ -424,7 +435,7 @@ function credentialFrom(candidate: TraeStorageCandidate, text: string): TraeCred
  * `resetTraeCredentialCache()` clears it for a rescan.
  */
 const DISCOVERY_TTL_MS = 30_000
-let discoveryCache: { at: number; value: { credentials: TraeCredential[]; failures: TraeCandidateFailure[] } } | undefined
+let discoveryCache: { scope: string; at: number; value: { credentials: TraeCredential[]; failures: TraeCandidateFailure[] } } | undefined
 let discoveryReadSequence = 0
 
 /** Drop the cached discovery answer, e.g. when the user asks for a rescan. */
@@ -440,25 +451,30 @@ export function resetTraeCredentialCache(): void {
  */
 export async function discoverTraeCredentials(
   candidates?: TraeStorageCandidate[],
+  regions?: readonly TraeRegion[],
 ): Promise<{ credentials: TraeCredential[]; failures: TraeCandidateFailure[] }> {
   // Only the default candidate set is cached: a caller that names its own
   // files is asking about those files, not about the machine.
   const cacheable = candidates === undefined
-  if (cacheable && discoveryCache !== undefined && Date.now() - discoveryCache.at < DISCOVERY_TTL_MS) {
+  const scope = regions?.join(',') ?? 'all'
+  if (cacheable && discoveryCache?.scope === scope && Date.now() - discoveryCache.at < DISCOVERY_TTL_MS) {
     const cached = discoveryCache.value
     return { credentials: [...cached.credentials], failures: [...cached.failures] }
   }
   const sequence = cacheable ? ++discoveryReadSequence : discoveryReadSequence
-  const value = await readTraeCredentials(candidates ?? traeStorageCandidates())
+  const slots = candidates ?? traeStorageCandidates()
+  const value = await readTraeCredentials(slots.filter(slot => !regions
+    || (slot.regions ?? [traeRegionOfEdition(slot.edition)]).some(region => regions.includes(region))), regions)
   // An empty answer is not cached: a read that failed under load retries on the
   // next request instead of sticking for the whole TTL, and a machine with no
   // sign-in has no files to pay for.
-  if (cacheable && sequence === discoveryReadSequence && value.credentials.length > 0) discoveryCache = { at: Date.now(), value }
+  if (cacheable && sequence === discoveryReadSequence && value.credentials.length > 0) discoveryCache = { scope, at: Date.now(), value }
   return { credentials: [...value.credentials], failures: [...value.failures] }
 }
 
 async function readTraeCredentials(
   candidates: TraeStorageCandidate[],
+  regions?: readonly TraeRegion[],
 ): Promise<{ credentials: TraeCredential[]; failures: TraeCandidateFailure[] }> {
   const byAccount = new Map<string, TraeCredential>()
   const failures: TraeCandidateFailure[] = []
@@ -473,6 +489,7 @@ async function readTraeCredentials(
     }
     try {
       const credential = credentialFrom(candidate, text)
+      if (regions && !regions.includes(traeRegionOfCredential(credential))) continue
       const key = traeAccountKey(credential)
       const existing = byAccount.get(key)
       byAccount.set(key, existing === undefined ? credential : preferredTraeCredential(existing, credential))

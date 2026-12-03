@@ -19,7 +19,6 @@
 import { randomUUID } from 'node:crypto'
 import type { QoderRegion } from './qoder-discovery'
 import { buildCosyAuthHeaders, encodeBody, QODER_GATEWAYS } from './qoder-upstream'
-import { isAcknowledgementCode } from './qoder-sse'
 import { headersDeadline, readErrorBody, withIdleWatchdog } from './upstream'
 
 /** One callable Qoder model, as the `chat` group lists it. */
@@ -105,13 +104,7 @@ const QODER_OPENAPI: Readonly<Record<QoderRegion, string>> = {
 const QODER_USAGE_PATH = '/api/v2/quota/usage'
 /** Presentation usage path (carries dedicated packages); preferred. */
 const QODER_USAGE_PRESENTATION_PATH = '/sash/api/v2/me/usage'
-/** Campaign list path; the same payload answers promo rows and the daily check-in round. */
-const QODER_CAMPAIGNS_PATH = '/sash/api/v1/me/campaigns'
-/**
- * Headers the Qoder IDE itself sends to the OpenAPI host. `Cosy-ClientType: 10`
- * identifies the desktop app. The umid machine-identity block (international
- * daily round only) is deliberately absent: usage needs no block, CN or global.
- */
+/** Headers the Qoder IDE sends to the OpenAPI host. */
 function qoderOpenApiHeaders(credential: QoderClientCredential): Record<string, string> {
   return {
     Accept: 'application/json',
@@ -139,12 +132,7 @@ export interface QoderUsage {
   userQuota?: QoderQuotaBucket
   addOnQuota?: QoderQuotaBucket
   dedicatedPackages: QoderDedicatedPackage[]
-  /**
-   * When the plan pool's credits run out, in ms — an account-wide date the
-   * usage route sends, so it belongs to the plan row alone. The check-in
-   * credits in the add-on pool are not covered by it: those are valid for a
-   * fixed number of days from each claim (`qoderRewardValidityDaysOf`).
-   */
+  /** When the plan pool expires, in ms, as reported by the usage route. */
   expiresAtMs?: number
   /**
    * True when the account answered with the "no expiry" sentinel rather than a
@@ -231,27 +219,6 @@ function qoderEpochMs(value: unknown): number | undefined {
   return ms !== undefined && ms <= QODER_EPOCH_CEILING_MS ? ms : undefined
 }
 
-/** Card-facing check-in state, after `status.checkin`. */
-export interface QoderCheckinState {
-  active: boolean
-  todayCheckedIn: boolean
-  amount?: number
-  unit?: string
-  validDays?: number
-  endsAt?: number
-  /**
-   * When the next claimable round opens, in ms, when this account has a round
-   * that is not open yet. The hour comes from the campaign list's own start, so
-   * before then the card can say when the next round starts instead of "no
-   * check-in"; the automatic pass uses the same value to come back for.
-   */
-  opensAt?: number
-}
-/** MIME-free label for the one campaign type that actually pays out. */
-const QODER_CLAIM_BENEFIT_ACTION = 'CLAIM_BENEFIT'
-/** Status of a round this account has already collected. */
-const QODER_CLAIMED_STATUS = 'CLAIMED'
-
 /**
  * Deadline for the chat POST to reach its response headers, for a caller that
  * did not pass its own signal.
@@ -261,245 +228,8 @@ const QODER_CLAIMED_STATUS = 'CLAIMED'
  * longer than two minutes in half.
  */
 const CHAT_HEADERS_TIMEOUT_MS = 60_000
-/**
- * Bound on one read against the COSY gateway or the OpenAPI surface (directory,
- * usage, campaigns, a claim), for a caller that did not pass its own signal.
- * Every one of them has to be bounded: the check-in path issues them one account
- * after another, and a black-holed host would otherwise leave the socket and the
- * fetch pending for the rest of the process.
- */
+/** Deadline for usage and model directory reads without a caller signal. */
 const DIRECTORY_TIMEOUT_MS = 30_000
-function qoderBenefitOf(campaign: unknown): { amount: number; kind: string; validDays?: number } | undefined {
-  const benefit = (campaign as { benefit?: unknown } | null | undefined)?.benefit
-  if (benefit === null || typeof benefit !== 'object') return undefined
-  const record = benefit as { amount?: unknown; kind?: unknown; validity?: { mode?: unknown; days?: unknown } | null | undefined }
-  const amount = Number(record.amount)
-  if (!Number.isFinite(amount) || amount <= 0) return undefined
-  // Only the relative mode means "this many days after the claim". Another
-  // mode may carry a `days` that means something else entirely, and the card
-  // would then promise an expiry the upstream never stated.
-  const relative = record.validity?.mode === 'RELATIVE_DAYS'
-  const validityDays = Number(record.validity?.days)
-  return {
-    amount,
-    kind: typeof record.kind === 'string' ? record.kind as string : 'CREDITS',
-    ...(relative && Number.isFinite(validityDays) && validityDays > 0 ? { validDays: validityDays } : {}),
-  }
-}
-function qoderWindowOpenAt(campaign: unknown, nowMs: number): boolean {
-  const record = campaign as { startAt?: unknown; beginAt?: unknown; endAt?: unknown } | null | undefined
-  const startAt = qoderEpochMs(record?.startAt ?? record?.beginAt)
-  const endAt = qoderEpochMs(record?.endAt)
-  if (startAt !== undefined && nowMs < startAt) return false
-  if (endAt !== undefined && nowMs > endAt) return false
-  return true
-}
-function qoderClaimableCampaignOf(payload: unknown, nowMs: number): Record<string, unknown> | undefined {
-  const holder = payload as { campaigns?: unknown } | null | undefined
-  const list = holder?.campaigns
-  if (!Array.isArray(list)) return undefined
-  let collected: Record<string, unknown> | undefined
-  for (const entry of list as unknown[]) {
-    if (entry === null || typeof entry !== 'object') continue
-    const campaign = entry as Record<string, unknown>
-    if (campaign['actionType'] !== QODER_CLAIM_BENEFIT_ACTION) continue
-    if (!qoderWindowOpenAt(campaign, nowMs)) continue
-    // A list can carry more than one open round (a promotion beside the daily
-    // one). Returning the first round even when it was collected hid a later
-    // claimable one and made the card say the day was already done.
-    if (campaign['claimStatus'] !== QODER_CLAIMED_STATUS) return campaign
-    if (collected === undefined) collected = campaign
-  }
-  return collected
-}
-/**
- * Id of today's round when it can be claimed right now, else undefined. Kept
- * out of the card-facing state on purpose: callers read the list and claim in
- * the same breath, so the id is never held long enough to go stale.
- */
-export function qoderClaimableCampaignIdOf(payload: unknown, nowMs: number = Date.now()): string | undefined {
-  const campaign = qoderClaimableCampaignOf(payload, nowMs)
-  if (campaign === undefined || campaign['claimStatus'] === QODER_CLAIMED_STATUS) return undefined
-  const id = campaign['campaignId']
-  return typeof id === 'string' && id.length > 0 ? id : undefined
-}
-
-/**
- * How long a claimed reward stays usable, in days, when the upstream states a
- * rule instead of a date.
- *
- * The credits a daily check-in pays out land in the add-on pool, and the usage
- * routes carry no date for that pool — the only expiry the API states for it
- * is this rule ("valid 30 days after claiming"). The shortest rule wins: an
- * account holding rounds of different lengths expires soonest, and that is
- * the number worth showing on the pool.
- */
-export function qoderRewardValidityDaysOf(payload: unknown): number | undefined {
-  const holder = payload as { campaigns?: unknown } | null | undefined
-  const list = holder?.campaigns
-  if (!Array.isArray(list)) return undefined
-  let days: number | undefined
-  for (const entry of list as unknown[]) {
-    const validDays = qoderBenefitOf(entry)?.validDays
-    if (validDays === undefined) continue
-    if (days === undefined || validDays < days) days = validDays
-  }
-  return days
-}
-
-/**
- * When the credits the newest claimed check-in round paid out run out, in ms.
- *
- * The usage routes report that pool only as a sum, and the campaign list is the
- * one place that dates it: a round states a one-day claim window and a validity
- * in days, and the credits can only have been claimed inside that window — so
- * the window's opening plus the validity is the date, exact to within the day
- * a claim can land in. Only a round already claimed counts: one still open has
- * paid out nothing. Newest wins, because its credits are the last to go.
- */
-export function qoderRewardExpiryMs(payload: unknown): number | undefined {
-  const holder = payload as { campaigns?: unknown } | null | undefined
-  const list = holder?.campaigns
-  if (!Array.isArray(list)) return undefined
-  let openedAt: number | undefined
-  let validDays: number | undefined
-  for (const entry of list as unknown[]) {
-    const record = entry as Record<string, unknown> | null | undefined
-    if (record === null || typeof record !== 'object') continue
-    if (record['actionType'] !== QODER_CLAIM_BENEFIT_ACTION) continue
-    if (record['claimStatus'] !== QODER_CLAIMED_STATUS) continue
-    // Only a round that states a relative validity can be dated at all, so it
-    // is the only kind that competes: a round without one must not win the
-    // comparison and then leave the row with no date.
-    const days = qoderBenefitOf(record)?.validDays
-    if (days === undefined) continue
-    const startedAt = qoderEpochMs(record['startAt']) ?? qoderEpochMs(record['beginAt'])
-    if (startedAt === undefined) continue
-    if (openedAt === undefined || startedAt > openedAt) {
-      openedAt = startedAt
-      validDays = days
-    }
-  }
-  return openedAt === undefined || validDays === undefined ? undefined : openedAt + validDays * 86_400_000
-}
-
-/**
- * The card-facing check-in state. No campaign id is published: the claim route
- * re-reads the list, so a stale id could never be clicked from this state.
- * Unknown `claimStatus` reads as claimable; an upstream `active:false` without
- * a `CLAIM_BENEFIT` round (e.g. international without umid) reads as inactive.
- */
-export function qoderCheckinStateFrom(payload: unknown, nowMs: number = Date.now()): QoderCheckinState {
-  const campaign = qoderClaimableCampaignOf(payload, nowMs)
-  if (campaign === undefined) {
-    const opensAt = qoderNextOpenAt(payload, nowMs)
-    return { active: false, todayCheckedIn: false, ...opensAt === undefined ? {} : { opensAt } }
-  }
-  const benefit = qoderBenefitOf(campaign)
-  const endsAt = qoderEpochMs((campaign as { endAt?: unknown })['endAt'])
-  return {
-    active: true,
-    todayCheckedIn: (campaign as { claimStatus?: unknown })['claimStatus'] === QODER_CLAIMED_STATUS,
-    ...(benefit === undefined
-      ? {}
-      : {
-          amount: benefit.amount,
-          unit: benefit.kind === 'CREDITS' ? 'credits' : benefit.kind.toLowerCase(),
-          ...(benefit.validDays === undefined ? {} : { validDays: benefit.validDays }),
-        }),
-    ...(endsAt === undefined ? {} : { endsAt }),
-  }
-}
-
-/**
- * When the next round opens, for an account whose current round is not
- * claimable right now (already collected, or its window has not started).
- *
- * Read off the campaigns the upstream listed, not from a fixed hour: this is
- * the answer to "when can I claim" - and the moment the automatic pass comes
- * back for.
- */
-function qoderNextOpenAt(payload: unknown, nowMs: number): number | undefined {
-  const holder = payload as { campaigns?: unknown } | null | undefined
-  const list = holder?.campaigns
-  if (!Array.isArray(list)) return undefined
-  let soonest: number | undefined
-  for (const entry of list as unknown[]) {
-    if (entry === null || typeof entry !== 'object') continue
-    const campaign = entry as Record<string, unknown>
-    if (campaign['actionType'] !== QODER_CLAIM_BENEFIT_ACTION) continue
-    if (campaign['claimStatus'] === QODER_CLAIMED_STATUS) continue
-    const startAt = qoderEpochMs(campaign['startAt'] ?? campaign['beginAt'])
-    if (startAt === undefined || nowMs >= startAt) continue
-    if (soonest === undefined || startAt < soonest) soonest = startAt
-  }
-  return soonest
-}
-/**
- * Claim path for one campaign id. The caller reads the list immediately
- * before claiming: the daily round is re-issued with a new id each day, so an
- * id remembered from an earlier read is a stale one.
- */
-function qoderClaimCampaignPath(campaignId: string): string {
-  return `${QODER_CAMPAIGNS_PATH}/${encodeURIComponent(campaignId)}/claim`
-}
-/** What one claim answered, after {@link qoderNormalizeClaimResult}. */
-export interface QoderClaimResult {
-  claimed: boolean
-  replayed: boolean
-  amount?: number
-  expiresAt?: number
-  /**
-   * The upstream's own refusal, when it answered 200 with a business error.
-   * `claimed: false` on its own cannot tell "the round was already collected"
-   * from "the upstream refused the claim", and the caller reported both as
-   * "skipped" - a refusal the user never saw.
-   */
-  reason?: string
-}
-/**
- * Read back what a claim answered. A repeat answers `replayed: true` and
- * grants nothing rather than failing, so both fresh and replayed are success.
- * `amount` is present only when this call actually paid out.
- */
-export function qoderNormalizeClaimResult(payload: unknown, campaign?: unknown): QoderClaimResult {
-  const payloadRecord = payload as { data?: unknown } | null | undefined
-  const body = (payloadRecord?.data !== null && typeof payloadRecord?.data === 'object' ? payloadRecord.data : payload) as {
-    status?: unknown; replayed?: unknown; success?: unknown; grantId?: unknown
-    reward?: { amount?: unknown } | null | undefined
-    benefit?: { amount?: unknown } | null | undefined
-    expiresAt?: unknown; code?: unknown; errcode?: unknown; message?: unknown; msg?: unknown
-  } | null | undefined
-  const status = typeof body?.status === 'string' ? body.status as string : ''
-  const replayed = body?.replayed === true
-  // The receipt is proof on its own: a granted claim answers with a `grantId`
-  // (and the amount it paid) whether or not it names a status. Reading only the
-  // status whitelist reported a claim the upstream had granted as "skipped",
-  // which is the same misreport the truncated-body fix was about.
-  const grantId = typeof body?.grantId === 'string' ? body.grantId.trim() : ''
-  const granted = status === QODER_CLAIMED_STATUS || replayed || body?.success === true || grantId !== ''
-  const amountValue = Number(body?.reward?.amount ?? body?.benefit?.amount ?? (typeof campaign !== 'undefined' ? qoderBenefitOf(campaign)?.amount : undefined))
-  const expiresAt = qoderEpochMs(body?.expiresAt)
-  // A 200 with a business error code is a refusal, not a "nothing to claim":
-  // it has to reach the caller as a failure, with the upstream's own words. A
-  // success-range code is the opposite - `{"code":200,"message":"ok"}` is how
-  // the same upstream acks a claim, and reading it as a refusal reported a
-  // granted claim as "the upstream refused it".
-  const code = Number(body?.code ?? body?.errcode)
-  const refusal = Number.isFinite(code) && !isAcknowledgementCode(code)
-    ? String(body?.message ?? body?.msg ?? ('upstream code ' + code)).slice(0, 200)
-    : ''
-  return {
-    claimed: granted,
-    replayed,
-    // A payout is what `amount` reports, so a replay that granted nothing and a
-    // status that never reached CLAIMED must not carry one: the campaign's
-    // advertised amount used to ride along and name credits that never landed.
-    ...(granted && !replayed && Number.isFinite(amountValue) && amountValue > 0 ? { amount: amountValue } : {}),
-    ...(expiresAt === undefined ? {} : { expiresAt }),
-    ...(!granted && refusal !== '' ? { reason: refusal } : {}),
-  }
-}
 
 /** Map an HTTP status onto the failure class the future gateway answers with. */
 export function classifyQoderUpstreamError(status: number): QoderUpstreamErrorKind {
@@ -856,7 +586,7 @@ export function qoderModelOf(entry: unknown): QoderChatModel | undefined {
 }
 
 /**
- * Qoder upstream client: chat, usage, campaigns and the model directory.
+ * Qoder upstream client: chat, usage and the model directory.
  * `fetchImpl` is injectable for offline checks.
  */
 export class QoderUpstreamClient {
@@ -970,56 +700,6 @@ export class QoderUpstreamClient {
     } catch (error) {
       if (signal?.aborted) throw error
       return parse(await read(QODER_USAGE_PATH), 'quota')
-    }
-  }
-  /**
-   * Read the raw campaigns payload once. One round trip answers both the
-   * promotional rows and the daily check-in round; the pure selectors above
-   * split it without a second request.
-   */
-  async fetchCampaigns(signal?: AbortSignal): Promise<unknown> {
-    const credential = await this.options.credential()
-    const response = await this.fetchImpl(qoderEndpoint(this.openApiBase(), QODER_CAMPAIGNS_PATH), {
-      method: 'GET',
-      headers: qoderOpenApiHeaders(credential),
-      redirect: 'error',
-      signal: signal ?? AbortSignal.timeout(DIRECTORY_TIMEOUT_MS),
-    })
-    if (!response.ok) throw new Error(`Qoder campaigns failed: HTTP ${response.status} ${await readErrorBody(response, 300, signal)}`)
-    return await response.json() as unknown
-  }
-  /**
-   * Claim one campaign's benefit, returning the raw answer. A repeat answers
-   * `replayed: true` rather than failing; `qoderNormalizeClaimResult` narrows it.
-   */
-  async claimCampaign(campaignId: string, signal?: AbortSignal): Promise<unknown> {
-    if (typeof campaignId !== 'string' || campaignId.length === 0) {
-      throw new Error('Qoder check-in failed: no campaign id to claim')
-    }
-    const credential = await this.options.credential()
-    const response = await this.fetchImpl(qoderEndpoint(this.openApiBase(), qoderClaimCampaignPath(campaignId)), {
-      method: 'POST',
-      headers: { ...qoderOpenApiHeaders(credential), 'Content-Type': 'application/json' },
-      body: '{}',
-      redirect: 'error',
-      signal: signal ?? AbortSignal.timeout(DIRECTORY_TIMEOUT_MS),
-    })
-    // The failure path reads a bounded slice, because it only feeds a message.
-    // The success path has to read the whole document: routing it through the
-    // same 300-byte helper truncated every claim answer longer than that, and
-    // the truncated text then parsed as "not valid JSON". A check-in that the
-    // upstream had already granted (its own `grantId` is in the body) was
-    // reported as failed, and the panel said so.
-    if (!response.ok) {
-      const detail = await readErrorBody(response, 300, signal)
-      throw new Error(`Qoder check-in failed: HTTP ${response.status} ${detail.slice(0, 200)}`)
-    }
-    const text = await response.text()
-    try {
-      return JSON.parse(text) as unknown
-    } catch {
-      const contentType = response.headers.get('content-type') ?? 'no content-type'
-      throw new Error(`Qoder check-in: response is not valid JSON (${contentType}) — ${text.slice(0, 300)}`)
     }
   }
 

@@ -18,7 +18,7 @@ function panel() {
     addEventListener(name, listener) { this.listeners[name] = listener },
   })
   const context = vm.createContext({
-    el, busy: null, pendingDelete: null, deleteTimer: 0, bannerText: '',
+    el, accountDisclosure: () => el('details'), busy: null, pendingDelete: null, deleteTimer: 0, bannerText: '',
     t: (key, values) => key + (values?.name ? ': ' + values.name : ''),
     regionLabel: value => value, tokenChip: () => el('span'), num: (value, fallback) => value ?? fallback,
     checkinBlock: () => null, setAccountState: (...args) => calls.push(args),

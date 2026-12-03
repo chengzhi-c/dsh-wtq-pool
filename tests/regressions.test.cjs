@@ -7,7 +7,7 @@ const vm = require('node:vm')
 const { createRequire } = require('node:module')
 const { root, transpile } = require('./ts-loader.cjs')
 
-test('WorkBuddy refresh stays on demand across service restarts', async (t) => {
+test('WorkBuddy refresh stays on demand across plugin reloads', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-pool-test-'))
   const auth = path.join(temporary, 'auth')
   fs.mkdirSync(auth)
@@ -21,7 +21,7 @@ test('WorkBuddy refresh stays on demand across service restarts', async (t) => {
   const models = t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchModels', async () => [])
   t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchCredits', async () => ({ total: 0, packages: [] }))
   t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchCheckinStatus', async () => ({ active: false }))
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
     declareProviders: () => ({ ok: true, changed: false }) })
   let now = Date.now()
@@ -70,7 +70,8 @@ test('WorkBuddy refresh stays on demand across service restarts', async (t) => {
     assert.equal(models.mock.callCount(), 2, 'a stale panel read must fetch once, and nothing before it may have')
     await plugin.onPanelInvoke('xd.state', { wait: true })
     assert.equal(models.mock.callCount(), 3, 'manual refresh must bypass the cache')
-    await stopRegisteredService()
+    await plugin.onUnload()
+    await plugin.onLoad()
     await startRegisteredService()
     // The bounded start hook may leave its listener warming behind the answer.
     await plugin.onPanelInvoke('xd.state', { wait: true })
@@ -81,10 +82,11 @@ test('WorkBuddy refresh stays on demand across service restarts', async (t) => {
     const blockedModels = t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchModels', () => new Promise((resolve) => { release = resolve; reading() }))
     const rescan = plugin.onPanelInvoke('xd.rescan')
     await started
-    await stopRegisteredService()
+    await plugin.onUnload()
     release([])
     assert.equal((await rescan).shims.cn.running, false, 'a late refresh must not restart a stopped endpoint')
     blockedModels.mock.restore()
+    await plugin.onLoad()
     await startRegisteredService()
     await plugin.onPanelInvoke('xd.setSource', { source: 'workbuddy', enabled: false })
     const inactive = await plugin.onPanelInvoke('xd.runCheckinNow')
@@ -92,7 +94,6 @@ test('WorkBuddy refresh stays on demand across service restarts', async (t) => {
     assert.equal(inactive.autoCheckin.last.pending, undefined, 'a pass without active sources must finish immediately')
   } finally {
     await plugin.onUnload()
-    await stopRegisteredService()
     fs.rmSync(temporary, { recursive: true, force: true })
   }
 })
@@ -296,7 +297,7 @@ test('a Trae refusal rotates on account-level causes and not on an upstream outa
           }), { status: 200, headers: { 'content-type': 'application/json' } })
         }
         if (target.includes('/model')) {
-          return new Response(JSON.stringify({ data: { list: [] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+          return new Response(JSON.stringify({ data: { list: [{ function: 'solo_agent', models: [{ name: 'm1', config_source: 1 }] }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
         }
         tried.push(init?.headers?.['x-uid'])
         const headers = { 'content-type': spec.ct }
@@ -536,8 +537,7 @@ test('a live sign-in with a future expiry reaches the panel and the gateway', as
   t.mock.method(TraeSoloUpstreamClient.prototype, 'fetchUsageSummary', async () => ({ credits: [], packs: [] }))
   t.mock.method(QoderUpstreamClient.prototype, 'fetchModels', async () => [])
   t.mock.method(QoderUpstreamClient.prototype, 'fetchUsage', async () => ({ userQuota: { remaining: 5, total: 10 }, dedicatedPackages: [] }))
-  t.mock.method(QoderUpstreamClient.prototype, 'fetchCampaigns', async () => ({}))
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
     declareProviders: () => ({ ok: true, changed: false }) })
   const context = vm.createContext({
@@ -568,7 +568,6 @@ test('a live sign-in with a future expiry reaches the panel and the gateway', as
     assert.equal(health.status, 200)
     assert.equal((await health.json()).credentials, 1, 'the gateway must see the live sign-in')
   } finally {
-    await stopRegisteredService()
     await plugin.onUnload()
     fs.rmSync(temporary, { recursive: true, force: true })
   }
@@ -599,7 +598,7 @@ test('switching a source on drops the cached sign-in read', async (t) => {
   const realQoderReset = qoder.resetQoderCredentialCache
   t.mock.method(trae, 'resetTraeCredentialCache', () => { traeResets += 1; realTraeReset() })
   t.mock.method(qoder, 'resetQoderCredentialCache', () => { qoderResets += 1; realQoderReset() })
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
     declareProviders: () => ({ ok: true, changed: false }) })
   const context = vm.createContext({
@@ -625,7 +624,6 @@ test('switching a source on drops the cached sign-in read', async (t) => {
     await plugin.onPanelInvoke('xd.setSource', { source: 'trae', enabled: false })
     assert.ok(traeResets > offTrae, 'switching a source off drops the cache as well')
   } finally {
-    await stopRegisteredService()
     await plugin.onUnload()
     fs.rmSync(temporary, { recursive: true, force: true })
   }
@@ -662,7 +660,7 @@ test('a sign-in with no expiry is live, not expired', async (t) => {
   }))
   t.mock.method(TraeSoloUpstreamClient.prototype, 'fetchCheckinStatus', async () => ({ code: 0, enable: true, checkedIn: false, credits: 3 }))
   t.mock.method(TraeSoloUpstreamClient.prototype, 'fetchUsageSummary', async () => ({ credits: [], packs: [] }))
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
     declareProviders: () => ({ ok: true, changed: false }) })
   const context = vm.createContext({
@@ -686,101 +684,6 @@ test('a sign-in with no expiry is live, not expired', async (t) => {
     assert.equal(state.trae.accounts[0].expired, false, 'an unknown expiry is not an expiry that has passed')
     assert.ok(state.trae.accounts[0].checkin, 'a sign-in with no expiry must still be probed for its check-in')
   } finally {
-    await stopRegisteredService()
-    await plugin.onUnload()
-    fs.rmSync(temporary, { recursive: true, force: true })
-  }
-})
-
-/**
- * A Qoder round that has not opened yet must be collected when it does.
- *
- * Qoder re-issues its daily round at 10:00 Beijing, and the configured check-in
- * hour is 09:00. Before 10:00 the claim answers "nothing to claim" and carries
- * the opening time, which the tick uses to come back for Qoder alone. That
- * write-back lived in `autoCheckinTick` only; when the pass moved into
- * `runCheckinPass`, the tick kept the reader and lost the writer, so the opening
- * time was dropped, the slot counted as spent, and that day's Qoder credits were
- * never collected — silently, because a pass that finds nothing to claim is not
- * an error.
- *
- * The claim under test: after a pass that found Qoder's round unopened, the tick
- * runs Qoder again at the opening time. The opening time is the only thing that
- * can carry it across, so this fails on a pass that does not record it.
- */
-test('a Qoder round that is not open yet is collected when its window opens', async (t) => {
-  const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-qoder-test-'))
-  let now = Date.now()
-  const opensAt = now + 60000
-  const settings = {
-    enabled: true, sourceWorkbuddy: false, sourceTrae: false, sourceQoder: true,
-    disabledRegions: [], autoCheckin: { enabled: true, hours: [9] },
-  }
-  const lines = []
-  let opened = false
-  const { QoderUpstreamClient } = require('../src/qoder-client.ts')
-  const qoder = require('../src/qoder-credentials.ts')
-  t.mock.method(qoder, 'discoverQoderCredentials', async () => ({
-    credentials: [{ region: 'cn', userID: 'qoder-user', token: 'qoder-token', name: '', email: '', expiresAtMs: now + 3600000, refreshTokenExpiresAtMs: now + 3600000 }],
-    failures: [],
-  }))
-  // A round that exists but has not opened: exactly what an 09:00 pass sees.
-  // The client reads the real clock, unlike the host's fake one, so the
-  // deferred call flips this to a round already open and proves the claim.
-  t.mock.method(QoderUpstreamClient.prototype, 'fetchCampaigns', async () => ({
-    campaigns: [{ actionType: 'CLAIM_BENEFIT', campaignId: 'today',
-      startAt: opened ? Date.now() - 1000 : opensAt }],
-  }))
-  t.mock.method(QoderUpstreamClient.prototype, 'claimCampaign', async () => ({ success: true, grantId: 'claim-1' }))
-  t.mock.method(QoderUpstreamClient.prototype, 'fetchModels', async () => [])
-  t.mock.method(QoderUpstreamClient.prototype, 'fetchUsage', async () => ({ userQuota: { remaining: 5, total: 10 }, dedicatedPackages: [] }))
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
-  installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
-    declareProviders: () => ({ ok: true, changed: false }) })
-  const timers = new Set()
-  const context = vm.createContext({
-    require: createRequire(path.join(root, 'src/host.ts')), module: { exports: {} }, exports: {},
-    // The tick reads `new Date()`, so the clock itself must be the fake one:
-    // patching `Date.now` alone left the tick comparing a real timestamp
-    // against the mocked one and skipping the branch under test.
-    Date: class extends Date {
-      constructor(...args) { super(...args.length === 0 ? [now] : args) }
-      static now() { return now }
-    },
-    console: { log: (line) => lines.push(String(line)) }, AbortController, AbortSignal, fetch,
-    setTimeout, clearTimeout, setInterval, clearInterval,
-    setInterval: (callback, ms) => { const timer = { callback, at: now + ms }; timers.add(timer); return timer },
-    clearInterval: (timer) => timers.delete(timer),
-  })
-  context.exports = context.module.exports
-  vm.runInContext(transpile(fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')), context)
-  const plugin = context.module.exports
-  try {
-    await plugin.onLoad()
-    await startRegisteredService()
-    await plugin.onPanelInvoke('xd.runCheckinNow')
-    assert.deepEqual(
-      lines.filter((line) => line.includes('deferred Qoder check-in')), [],
-      'a round that has not opened must not be reported as a deferred collection yet',
-    )
-    // A source-only click must not cancel the deferral the full pass just set.
-    // The old unconditional write replaced it with the placeholder's zero.
-    await plugin.onPanelInvoke('xd.checkinAll', { source: 'trae' })
-    const slots = JSON.parse(fs.readFileSync(path.join(temporary, 'checkin-slots.json'), 'utf8'))
-    assert.equal(slots._qoderRetryAt, opensAt,
-      'the deferred Qoder time must survive another source and be written for a reload')
-    // Now the window opens: the tick that was already scheduled must collect Qoder.
-    opened = true
-    now = opensAt + 1000
-    for (const timer of timers) if (timer.at <= now) timer.callback()
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    const deferred = lines.filter((line) => line.includes('deferred Qoder check-in'))
-    assert.equal(deferred.length, 1,
-      'the tick must come back for Qoder at the opening time it was told about')
-    assert.match(deferred[0], /"claimed":1/,
-      'the deferred round must actually claim, not merely report another wait')
-  } finally {
-    await stopRegisteredService()
     await plugin.onUnload()
     fs.rmSync(temporary, { recursive: true, force: true })
   }
@@ -822,7 +725,10 @@ test('a caller hang-up is not logged as an upstream stream failure', async () =>
     trae: 'event: error\ndata: {"code":5001,"message":"UPSTREAM_ECHO_SENTINEL_user prompt excerpt"}\n\n',
     qoder: 'data: {"code":105,"message":"UPSTREAM_ECHO_SENTINEL_user prompt excerpt"}\n\n',
   }
-  const TRAE_ROSTER = { config_info_list: [{ config_name: 'fixture-model', display_config: { display_name: 'Fixture' } }] }
+  const TRAE_ROSTER = {
+    config_info_list: [{ config_name: 'fixture-model', display_config: { display_name: 'Fixture' } }],
+    data: { list: [{ function: 'solo_agent', models: [{ name: 'fixture-model', config_source: 1 }] }] },
+  }
   const QODER_ROSTER = { chat: [{ key: 'fixture-model', display_name: 'Fixture', enable: true }] }
   const traeCredential = {
     accessToken: 'fixture-token', userId: 'fixture', host: '', expiresAtMs: Date.now() + 3600000,
@@ -939,18 +845,7 @@ test('a caller hang-up is not logged as an upstream stream failure', async () =>
   }
 })
 
-/**
- * Clicking an account the pool cannot serve must say so.
- *
- * The composer popup lists every account in the pool but marks the one the next
- * request would use, and those are not the same set: a cooling, switched-off or
- * reserve-held account is listed yet `pool.available` skips it. Storing the
- * preference for one of those changes nothing this session, so answering with a
- * bare success closed the popup on a click that switched nothing. The choice
- * still applies once the account recovers, which is why the answer keeps it and
- * flags it instead of refusing outright.
- */
-test('switching to an account the pool cannot serve is reported, not silently accepted', async (t) => {
+test('account selection reports availability and saving when the credits chip is hidden', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-unavailable-test-'))
   const auth = path.join(temporary, 'auth')
   fs.mkdirSync(auth)
@@ -969,7 +864,7 @@ test('switching to an account the pool cannot serve is reported, not silently ac
   t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchModels', async () => [])
   t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchCredits', async () => ({ total: 12345, packages: [] }))
   t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchCheckinStatus', async () => ({ active: false }))
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
     declareProviders: () => ({ ok: true, changed: false }) })
   const context = vm.createContext({
@@ -1015,8 +910,23 @@ test('switching to an account the pool cannot serve is reported, not silently ac
     })
     assert.equal(switched.unavailable, undefined, 'a servable account must not be flagged')
     assert.equal(switched.accounts.find((account) => account.active === true)?.id, first.id)
+
+    await plugin.onPanelInvoke('xd.setAccountState', { region: 'cn', accountId: fourth.id, state: 'enabled' })
+    await plugin.onPanelInvoke('xd.setComposerPoints', { enabled: false })
+    const answered = await plugin.onPanelInvoke('xd.composerPrefer', {
+      provider: 'wtqpool-cn', model: model.id, source: 'workbuddy', region: 'cn', accountId: fourth.id, accountLabel: fourth.label,
+    })
+    assert.equal(answered.saved, true, 'a stored choice must be reported as stored')
+    assert.notEqual(answered.show, true, 'the snapshot really is unavailable, or this proves nothing')
+    assert.equal(settings.preferredAccountIds.cn, fourth.id, 'the choice must really have been stored')
+
+    await plugin.onPanelInvoke('xd.setComposerPoints', { enabled: true })
+    const missing = await plugin.onPanelInvoke('xd.composerPrefer', {
+      provider: 'wtqpool-cn', model: model.id, source: 'workbuddy', region: 'cn', accountId: 'no-such-account', accountLabel: 'x',
+    })
+    assert.equal(missing.saved, undefined, 'a refused click must not claim anything was stored')
+    assert.equal(missing.show, false, 'a refused click must show nothing')
   } finally {
-    await stopRegisteredService()
     await plugin.onUnload()
     fs.rmSync(temporary, { recursive: true, force: true })
   }
@@ -1065,7 +975,7 @@ test('an account cooling on the selected model is reported, not silently accepte
     }
     return { ok: true, response: new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } }) }
   })
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
     declareProviders: () => ({ ok: true, changed: false }) })
   const context = vm.createContext({
@@ -1126,7 +1036,6 @@ test('an account cooling on the selected model is reported, not silently accepte
     assert.equal(switched.unavailable, undefined, 'an account live on this model must not be flagged')
     assert.equal(switched.accounts.find((account) => account.active === true)?.id, other.id)
   } finally {
-    await stopRegisteredService()
     await plugin.onUnload()
     fs.rmSync(temporary, { recursive: true, force: true })
   }
@@ -1179,7 +1088,7 @@ test('switching accounts during a reply does not cut the stream', async (t) => {
       },
     }), { headers: { 'Content-Type': 'text/event-stream' } }),
   }))
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   let onSettings
   installPi({
     getSettings: () => ({ ...settings }),
@@ -1235,7 +1144,6 @@ test('switching accounts during a reply does not cut the stream', async (t) => {
     assert.ok(body.includes("hi"), "the reply already in flight must still be delivered")
     assert.ok(body.includes("[DONE]"), "the reply must still be terminated, not truncated")
   } finally {
-    await stopRegisteredService()
     await plugin.onUnload()
     fs.rmSync(temporary, { recursive: true, force: true })
   }
@@ -1280,7 +1188,7 @@ test('the account picked in the panel is the account that serves', async (t) => 
     served.push(credential.accessToken)
     return { ok: true, response: new Response('data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } }) }
   })
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
     declareProviders: () => ({ ok: true, changed: false }) })
   const context = vm.createContext({
@@ -1336,81 +1244,6 @@ test('the account picked in the panel is the account that serves', async (t) => 
     assert.equal(on.preferredAccountIds.cn, '', 'coming back on must stay on automatic')
     assert.equal(await turn(), tokenOf[first.id], 'the released choice must not come back with the account')
   } finally {
-    await stopRegisteredService()
-    await plugin.onUnload()
-    fs.rmSync(temporary, { recursive: true, force: true })
-  }
-})
-
-/*
- * A stored choice must never be reported as a refusal.
- *
- * `composerPoints` (and so the snapshot `composerPrefer` hands back) answers
- * `show: false` whenever the credits chip is switched off, which can happen
- * between the popup's read and the click. Reading that as a refusal told the
- * user "that account cannot be switched" about a preference that had in fact
- * just been saved and was already in force.
- */
-test('a stored account choice is never reported as a refusal', async (t) => {
-  const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-saved-test-'))
-  const auth = path.join(temporary, 'auth')
-  fs.mkdirSync(auth)
-  const settings = {
-    enabled: true, sourceWorkbuddy: true, sourceTrae: false, sourceQoder: false,
-    disabledRegions: ['workbuddy:global'], authFile: path.join(auth, 'acc-0.info'), showComposerPoints: true,
-    autoCheckin: { enabled: false, hours: [9] },
-  }
-  for (const index of [0, 1, 2, 3]) {
-    fs.writeFileSync(path.join(auth, `acc-${index}.info`), JSON.stringify({
-      auth: { accessToken: `token-${index}`, expiresAt: Date.now() + 3600000, domain: 'codebuddy.cn', lastRefreshTime: Date.now() - index * 1000 },
-      account: { uin: `90000000000${index}`, nickname: `account-${index + 1}` },
-    }))
-  }
-  const { WorkBuddyUpstreamClient } = require('../src/upstream.ts')
-  t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchModels', async () => [])
-  t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchCredits', async () => ({ total: 12345, packages: [] }))
-  t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchCheckinStatus', async () => ({ active: false }))
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
-  installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
-    declareProviders: () => ({ ok: true, changed: false }) })
-  const context = vm.createContext({
-    require: createRequire(path.join(root, 'src/host.ts')), module: { exports: {} }, exports: {},
-    console: { log() {} }, AbortController, AbortSignal, fetch, setTimeout, clearTimeout, setInterval, clearInterval,
-  })
-  context.exports = context.module.exports
-  vm.runInContext(transpile(fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')), context)
-  const plugin = context.module.exports
-  try {
-    await plugin.onLoad()
-    await startRegisteredService()
-    await new Promise((resolve) => setTimeout(resolve, 200))
-
-    const state = await plugin.onPanelInvoke('xd.state')
-    const model = state.models.find((item) => item.region === 'cn')
-    assert.ok(model !== undefined, 'the cn gateway must publish a model to switch against')
-    const fourth = state.accounts.filter((account) => account.region === 'cn')[3]
-    assert.ok(fourth !== undefined, 'the roster must list a fourth account to switch to')
-
-    // The chip is switched off after the popup rendered, which is what leaves
-    // the answer with no snapshot at all. Driven through the panel's own
-    // channel, because the plugin keeps its own copy of the settings.
-    await plugin.onPanelInvoke('xd.setComposerPoints', { enabled: false })
-    const answered = await plugin.onPanelInvoke('xd.composerPrefer', {
-      provider: 'wtqpool-cn', model: model.id, source: 'workbuddy', region: 'cn', accountId: fourth.id, accountLabel: fourth.label,
-    })
-    assert.equal(answered.saved, true, 'a stored choice must be reported as stored')
-    assert.notEqual(answered.show, true, 'the snapshot really is unavailable, or this proves nothing')
-    assert.equal(settings.preferredAccountIds.cn, fourth.id, 'the choice must really have been stored')
-
-    // And a refusal still reports as one: the control.
-    await plugin.onPanelInvoke('xd.setComposerPoints', { enabled: true })
-    const refused = await plugin.onPanelInvoke('xd.composerPrefer', {
-      provider: 'wtqpool-cn', model: model.id, source: 'workbuddy', region: 'cn', accountId: 'no-such-account', accountLabel: 'x',
-    })
-    assert.equal(refused.saved, undefined, 'a refused click must not claim anything was stored')
-    assert.equal(refused.show, false, 'a refused click must show nothing')
-  } finally {
-    await stopRegisteredService()
     await plugin.onUnload()
     fs.rmSync(temporary, { recursive: true, force: true })
   }
@@ -1677,7 +1510,6 @@ test('the doctor reports a published address for all three sources and names the
   t.mock.method(TraeSoloUpstreamClient.prototype, 'fetchUsageSummary', async () => ({ credits: [], packs: [] }))
   t.mock.method(QoderUpstreamClient.prototype, 'fetchModels', async () => [{ id: 'qoder-model', name: 'Qoder', function: 'chat' }])
   t.mock.method(QoderUpstreamClient.prototype, 'fetchUsage', async () => ({ userQuota: { remaining: 5, total: 10 }, dedicatedPackages: [] }))
-  t.mock.method(QoderUpstreamClient.prototype, 'fetchCampaigns', async () => ({}))
   const trae = require('../src/trae-discovery.ts')
   const qoder = require('../src/qoder-credentials.ts')
   t.mock.method(trae, 'discoverTraeCredentials', async () => ({
@@ -1705,7 +1537,7 @@ test('the doctor reports a published address for all three sources and names the
     }
     throw error
   }
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
     declareProviders: () => ({ ok: true, changed: false }) })
   const context = vm.createContext({
@@ -1743,7 +1575,6 @@ test('the doctor reports a published address for all three sources and names the
     }
     assert.ok(report.report.includes('published address'), 'the report text must carry the row too')
   } finally {
-    await stopRegisteredService()
     await plugin.onUnload()
     held.closeAllConnections()
     await new Promise((resolve) => held.close(resolve))
@@ -1785,7 +1616,7 @@ test('a source account preference is stored only for an available account', asyn
   // The composer only matches a model the gateway actually publishes, so the
   // directory has to answer with one. `cachedModels` is filled from here.
   t.mock.method(TraeSoloUpstreamClient.prototype, 'fetchModels', async () => ({ models: [{ id: 'trae-model', name: 'Trae Model', function: 'chat' }], partial: false }))
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
     declareProviders: () => ({ ok: true, changed: false }) })
   const context = vm.createContext({
@@ -1836,7 +1667,6 @@ test('a source account preference is stored only for an available account', asyn
     assert.equal(refused.saved, undefined, 'a refused click must not claim anything was stored')
     assert.equal(settings.preferredSourceAccounts['trae:cn'].id, accountId, 'a refused click must not overwrite the stored choice')
   } finally {
-    await stopRegisteredService()
     await plugin.onUnload()
     fs.rmSync(temporary, { recursive: true, force: true })
   }
@@ -1980,7 +1810,7 @@ test('the connection report counts visible and available accounts without naming
   t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchModels', async () => [])
   t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchCredits', async () => ({ total: 0, packages: [] }))
   t.mock.method(WorkBuddyUpstreamClient.prototype, 'fetchCheckinStatus', async () => ({ active: false }))
-  const { installPi, startRegisteredService, stopRegisteredService } = require('../src/pi-compat.ts')
+  const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({
     getSettings: () => ({ ...settings }), setSettings: (patch) => Object.assign(settings, patch),
     getDataPath: () => temporary, declareProviders: () => ({ ok: true, changed: false }),
@@ -2009,7 +1839,6 @@ test('the connection report counts visible and available accounts without naming
     assert.equal(rotation.ok, false)
     assert.equal(rotation.detail, 'Ready accounts: 0/1')
   } finally {
-    await stopRegisteredService()
     await plugin.onUnload()
     fs.rmSync(temporary, { recursive: true, force: true })
   }

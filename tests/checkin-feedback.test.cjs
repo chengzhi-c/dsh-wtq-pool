@@ -32,7 +32,7 @@ async function claim(result) {
     checkinBusy: null,
     invoke: async (channel, payload) => {
       calls.push(JSON.parse(JSON.stringify({ channel, payload })))
-      return { state: { qoder: { accounts: [] } }, result }
+      return { state: { trae: { accounts: [] } }, result }
     },
     adopt: (state) => adopted.push(state),
     note: (value) => notes.push(value),
@@ -40,9 +40,25 @@ async function claim(result) {
     t: (key) => key,
   })
   vm.runInContext(panelFunction('sourceCheckinKey') + '\n' + panelFunction('claimSourceCheckin'), context)
-  await context.claimSourceCheckin('qoder', { id: 'account-a', label: 'A', region: 'cn' })
+  await context.claimSourceCheckin('trae', { id: 'account-a', label: 'A', region: 'cn' })
   return { notes: notes.filter((value) => value !== null), adopted, calls, busyKeys }
 }
+
+test('the WorkBuddy account header renders its check-in and add-account buttons', () => {
+  const host = { children: [], appendChild(child) { this.children.push(child) } }
+  const context = vm.createContext({
+    state: { accounts: [{ checkin: { active: true, todayCheckedIn: false } }] },
+    $: () => host, clear() {}, t: key => key,
+    el: (tag, className, textContent) => ({ tag, className, textContent, addEventListener() {} }),
+    busy: null, checkinBusy: null, loginBusy: false,
+    claimAllCheckins() {}, startLogin() {}, reopenLogin() {},
+  })
+  vm.runInContext(panelFunction('renderWorkbuddyHead'), context)
+  context.renderWorkbuddyHead()
+  assert.deepEqual(host.children.filter(node => node.tag === 'button').map(node => node.textContent),
+    ['pool.checkinAll', 'login.add'])
+})
+
 
 /**
  * A click can land after the automatic pass already collected the round.
@@ -55,8 +71,8 @@ async function claim(result) {
  */
 test('a click that finds the round already collected reports success', async () => {
   const { notes, adopted, calls, busyKeys } = await claim({ outcome: 'skipped', todayCheckedIn: true })
-  assert.deepEqual(calls, [{ channel: 'xd.sourceCheckin', payload: { source: 'qoder', accountId: 'account-a', region: 'cn' } }])
-  assert.equal(busyKeys[0], 'qoder:cn:account-a')
+  assert.deepEqual(calls, [{ channel: 'xd.sourceCheckin', payload: { source: 'trae', accountId: 'account-a', region: 'cn' } }])
+  assert.equal(busyKeys[0], 'trae:cn:account-a')
   assert.deepEqual(notes, ['source.checkinDone'])
   assert.equal(adopted.length, 1, 'the card still takes the state that marks the row collected')
 })
@@ -85,6 +101,12 @@ test('the source picker selects by account ID and can clear the preference', asy
   ]).children[1]
   assert.deepEqual(picker.children.map(option => option.value), ['', 'account-a', 'account-b'])
   assert.equal(picker.value, 'account-b')
+  const stale = context.sourcePreferredPicker('qoder', 'cn', []).children[1]
+  assert.equal(stale.disabled, false, 'an unavailable preference must still be clearable')
+  assert.equal(stale.value, 'account-b')
+  assert.deepEqual(stale.children.map(option => option.value), ['', 'account-b'])
+  context.state.qoder.preferred.cn = ''
+  assert.equal(context.sourcePreferredPicker('qoder', 'cn', []).children[1].disabled, true)
   for (const value of ['account-a', '']) {
     picker.value = value
     await picker.events.change()

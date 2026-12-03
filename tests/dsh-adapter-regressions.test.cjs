@@ -7,9 +7,10 @@ const { EventEmitter } = require('node:events')
 const { createRequire } = require('node:module')
 const { createServer, request } = require('node:http')
 const ts = require('typescript')
+const { LlmAdapter, LlmRuntime } = require('@deepseek-ai/dsh-llm')
 const { SettingsForms } = require('@deepseek-ai/dsh-settings')
 const { WebServer } = require('@deepseek-ai/dsh-host-webserver')
-const { Service } = require('@deepseek-ai/cordis')
+const { Context, Service } = require('@deepseek-ai/cordis')
 
 const root = path.resolve(__dirname, '..')
 const registrationToken = 'SYNTHETIC_PRIVATE_739162'
@@ -37,7 +38,7 @@ function loadSource(file, overrides = {}, globals = {}) {
   return module.exports
 }
 
-function indexFixture() {
+function indexFixture(host) {
   // Run the actual activation and its helpers without starting desktop discovery or gateways.
   const file = ts.createSourceFile('index.ts', sourceOf('src/index.ts'), ts.ScriptTarget.Latest, true)
   const functions = new Set(['unwrapVolatile', 'unwrapVolatileDeep', 'settingsNamespaceOf', 'registrationFingerprint', 'apply'])
@@ -48,15 +49,12 @@ function indexFixture() {
   let installing
   const module = { exports: {} }
   const context = vm.createContext({ module, exports: module.exports, console, FALLBACK_SETTINGS_NS: 'fixture',
-    // The Node builtin and the core's own redaction helper, both named as bare
-    // globals here for the same reason the imports below are: the fixture runs
-    // `apply` without this module's import statements.
-    AsyncLocalStorage: require('node:async_hooks').AsyncLocalStorage,
+    isDeepStrictEqual: require('node:util').isDeepStrictEqual,
     safeMessage: loadSource('src/loopback.ts').safeMessage,
     installPi: bridge => { installing.bridge = bridge },
-    buildAdapter: rows => ({ adapter: {}, providerIds: rows.map(row => row.id) }),
+    buildAdapter: rows => ({ adapter: new LlmAdapter(), providerIds: rows.map(row => row.id) }),
     onLoad: async () => {}, onUnload: async () => {},
-    startRegisteredService: async () => {}, stopRegisteredService: async () => {},
+    startRegisteredService: async () => {},
     registerPanelRoutes() {},
   })
   vm.runInContext(transpile(selected.map(node => node.getText(file)).join('\n')), context)
@@ -80,8 +78,10 @@ function indexFixture() {
         }
       },
       effect(callback) { const dispose = callback(); if (typeof dispose === 'function') effects.push(dispose) },
-      inject() {}, emit() {},
-      llm: {
+      inject() {},
+      emit(...args) { host?.emit(...args) },
+      parallel: (...args) => host?.parallel(...args) ?? Promise.resolve(),
+      llm: host?.llm ?? {
         registerAdapter() {
           if (state.fail === 'adapter') throw new Error(`fixture adapter registration failure: Bearer ${registrationToken}`)
           state.adapters += 1
@@ -169,6 +169,32 @@ test('settings writes carry options.id, the name the settings service resolves e
     await state.bridge.setSettings({ showComposerPoints: true })
   } finally { await state.dispose() }
   assert.deepEqual(namespaces, ['fixture'])
+})
+
+test('composer popup preserves its width near the left edge and follows page zoom', () => {
+  const file = ts.createSourceFile('composer.tsx', sourceOf('src/client/composer.tsx'), ts.ScriptTarget.Latest, true)
+  const position = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'positionStyle')
+  for (const [bodyZoom, rootZoom, zoom] of [['0.8', '1', 0.8], ['normal', 'normal', 1], ['1.25', '1', 1.25], ['1.25', '0.8', 1]]) {
+    const context = vm.createContext({ document: { body: { zoom: bodyZoom }, documentElement: { zoom: rootZoom } },
+      getComputedStyle: element => element,
+      window: { innerWidth: 1000 * zoom, innerHeight: 700 * zoom },
+      PANEL_MARGIN: 8, PANEL_MIN_WIDTH: 280, PANEL_MAX_WIDTH: 360, PANEL_MAX_HEIGHT: 320 })
+    vm.runInContext(transpile(position.getText(file)), context)
+    const style = context.positionStyle({ top: 600 * zoom, bottom: 620 * zoom, right: 900 * zoom })
+    assert.equal(style.right, '100px', `right at ${zoom}`)
+    assert.equal(style.top, '592px', `top at ${zoom}`)
+    assert.equal(style.maxHeight, 320)
+    const short = context.positionStyle({ top: 150 * zoom, bottom: 170 * zoom, right: 900 * zoom })
+    assert.equal(short.top, '178px', `below at ${zoom}`)
+    const left = context.positionStyle({ top: 600 * zoom, bottom: 620 * zoom, right: 136 * zoom })
+    assert.equal(left.minWidth, '280px', `left-edge width at ${zoom}`)
+    assert.equal(left.maxWidth, '360px', `long-account space at ${zoom}`)
+    assert.equal(left.right, '632px', `left-edge position at ${zoom}`)
+    context.window.innerWidth = 240 * zoom
+    const narrow = context.positionStyle({ top: 600 * zoom, bottom: 620 * zoom, right: 136 * zoom })
+    assert.equal(narrow.right, '8px')
+    assert.equal(narrow.minWidth, '224px')
+  }
 })
 
 async function composerFixture(documents) {
@@ -546,6 +572,53 @@ test('a panel body one byte past its cap is refused as a 413', async () => {
 
 const provider = model => ({ id: 'fixture-p', name: 'Fixture', baseUrl: 'http://127.0.0.1:1/v1', models: [{ id: model }] })
 
+test('DSH draft discovery shows only models belonging to the entered endpoint', async () => {
+  const host = new Context()
+  await host.plugin(LlmRuntime)
+  const state = indexFixture(host)()
+  try {
+    const first = { ...provider('shared'), models: [{ id: 'shared', name: 'First' }, { id: 'first-only' }] }
+    const second = { ...provider('shared'), id: 'fixture-q', baseUrl: 'http://127.0.0.1:2/v1',
+      models: [{ id: 'shared', name: 'Second' }, { id: 'second-only' }] }
+    assert.equal(state.bridge.declareProviders([first, second]).ok, true)
+    const discover = request => host.llm.discoverModels('fixture', request)
+    for (const baseURL of [second.baseUrl, second.baseUrl + '/']) {
+      assert.deepEqual((await discover({ baseURL })).map(model => model.name), ['Second', 'second-only'])
+    }
+    assert.deepEqual(await discover({ baseURL: 'http://127.0.0.1:3/v1' }), [])
+    assert.deepEqual((await discover({ provider: 'draft-route', baseURL: second.baseUrl })).map(model => model.name),
+      ['Second', 'second-only'])
+    assert.deepEqual((await discover({ provider: first.id, baseURL: second.baseUrl })).map(model => model.name),
+      ['First', 'first-only'])
+  } finally { await state.dispose(); await host.fiber.dispose() }
+})
+
+test('DSH keeps registered providers when a topology listener fails', async () => {
+  const host = new Context()
+  await host.plugin(LlmRuntime)
+  const state = indexFixture(host)()
+  try {
+    const row = provider('fixture-model')
+    const observed = []
+    host.on('llm/adapters-updated', () => { throw new Error('fixture listener failed') })
+    const stopObserving = host.on('llm/adapters-updated', () => {
+      observed.push(host.llm.discoverModels('fixture', { provider: row.id }))
+    })
+    state.bridge.declareProviders([row])
+    assert.deepEqual(host.llm.listProviders().map(provider => provider.id), [row.id])
+    assert.deepEqual(host.llm.listConfigurableProviders().map(entry => entry.provider), [row.id])
+    assert.deepEqual((await host.llm.discoverModels('fixture', { provider: row.id })).map(model => model.id),
+      ['fixture-model'])
+    assert.ok((await Promise.all(observed)).some(models => models[0]?.id === 'fixture-model'),
+      'other listeners must see the committed model roster')
+    stopObserving()
+    await state.dispose()
+    assert.deepEqual(host.llm.listProviders(), [])
+    assert.deepEqual(host.llm.listConfigurableProviders(), [])
+    await assert.rejects(host.llm.discoverModels('fixture', { provider: row.id }), { code: 'NO_DISCOVERY' })
+  } finally { await state.dispose(); await host.fiber.dispose() }
+})
+
 test('discovery clears failed adapter or directory replacements and recovers on the next registration', async () => {
   for (const failure of ['adapter', 'rows']) {
     const state = indexFixture()()
@@ -575,18 +648,18 @@ test('discovery rows belong to one activation and are empty as soon as it is dis
   const first = activate(), second = activate()
   try {
     assert.equal(first.bridge.declareProviders([provider('first-m')]).ok, true)
-    assert.deepEqual(json(await second.discovery({})), [], 'a fresh activation must not inherit another registration')
+    assert.deepEqual(json(await second.discovery({ provider: 'fixture-p' })), [], 'a fresh activation must not inherit another registration')
     assert.equal(second.bridge.declareProviders([provider('second-m')]).ok, true)
-    assert.deepEqual(json(await first.discovery({})).map(row => row.id), ['first-m'])
+    assert.deepEqual(json(await first.discovery({ provider: 'fixture-p' })).map(row => row.id), ['first-m'])
     const disposing = first.dispose()
-    assert.deepEqual(json(await first.discovery({})), [], 'teardown must not advertise rows while services are closing')
+    assert.deepEqual(json(await first.discovery({ provider: 'fixture-p' })), [], 'teardown must not advertise rows while services are closing')
     await disposing
     assert.equal(first.adapters, 0)
     assert.equal(first.providers, 0)
     assert.equal(first.bridge.declareProviders([provider('late-m')]).ok, false)
-    assert.deepEqual(json(await second.discovery({})).map(row => row.id), ['second-m'])
+    assert.deepEqual(json(await second.discovery({ provider: 'fixture-p' })).map(row => row.id), ['second-m'])
     await second.dispose()
-    assert.deepEqual(json(await second.discovery({})), [])
+    assert.deepEqual(json(await second.discovery({ provider: 'fixture-p' })), [])
   } finally { await first.dispose(); await second.dispose() }
 })
 
@@ -608,7 +681,7 @@ test('a settings write this plugin made is not read as an edit from the host', a
     },
     async write() {},
   }
-  const state = activate(settings)
+  const state = activate(settings, written)
   try {
     echo = () => { for (const listener of state.volatileListeners) listener() }
     let applied = 0
@@ -626,12 +699,6 @@ test('a settings write this plugin made is not read as an edit from the host', a
 })
 
 test('a host settings edit that races a write is re-delivered, not dropped', async () => {
-  // The echo of this plugin's own write and an edit from the host's settings UI
-  // arrive through the same event, and the writer's window drops both. Every
-  // write expects exactly one echo, so a push count above the write count is a
-  // real edit: it is re-delivered once the writes settle. Dropping it left the
-  // plugin running on the old configuration until something else re-read the
-  // document, with nothing in the log saying so.
   const activate = indexFixture()
   let echo = () => {}
   let duringMutate = () => {}
@@ -640,20 +707,43 @@ test('a host settings edit that races a write is re-delivered, not dropped', asy
     async mutate(_ns, ops) { duringMutate() },
     async write() {},
   }
-  const state = activate(settings)
+  const config = {}
+  const state = activate(settings, config)
   try {
     echo = () => { for (const listener of state.volatileListeners) listener() }
     let applied = 0
     state.bridge.onSettingsChanged(() => { applied += 1 })
     // Two pushes land inside the one write: this plugin's own echo, and the
     // host's own edit arriving beside it.
-    duringMutate = () => { echo(); echo() }
+    duringMutate = () => {
+      config.showComposerPoints = true
+      echo()
+      config.cooldownSeconds = 120
+      echo()
+    }
     await state.bridge.setSettings({ showComposerPoints: true })
     assert.equal(applied, 1,
       'the extra push is a real edit and must reach the plugin once the write settles')
     duringMutate = () => {}
     echo()
     assert.equal(applied, 2, 'and later edits keep landing')
+  } finally { await state.dispose() }
+})
+
+test('a host edit that already satisfied a pending patch still applies its other fields', async () => {
+  const config = { showComposerPoints: false, cooldownSeconds: 60 }
+  const pending = Promise.withResolvers()
+  const state = indexFixture()({ async mutate() { await pending.promise } }, config)
+  try {
+    const edits = []
+    state.bridge.onSettingsChanged(doc => edits.push(json(doc)))
+    const saving = state.bridge.setSettings({ showComposerPoints: true })
+    Object.assign(config, { showComposerPoints: true, cooldownSeconds: 120 })
+    for (const listener of state.volatileListeners) listener([['showComposerPoints'], ['cooldownSeconds']])
+    // The queued local patch now changes nothing, so the loader emits no second event.
+    pending.resolve()
+    await saving
+    assert.deepEqual(edits, [{ showComposerPoints: true, cooldownSeconds: 120 }])
   } finally { await state.dispose() }
 })
 
