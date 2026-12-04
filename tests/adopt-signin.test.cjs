@@ -1130,7 +1130,6 @@ test('two pools over one data directory keep each other deletes', async () => {
   }
 })
 
-
 test('the session the app is signed into serves over a copy taken from an undated snapshot', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-adopt-undated-snap-'))
   const desktop = path.join(dataDir, 'desktop')
@@ -1845,14 +1844,6 @@ test('an identity-less snapshot and the plugin copy of one session are one accou
   }
 })
 
-/**
- * A tombstone written before the identity change still hides its sign-in.
- *
- * 1.2.3 keyed an identity-less sign-in by its nickname alone; this build adds
- * the source path so two sign-ins sharing a name stay apart. The tombstone file
- * was not migrated, and looking only at the new key let the client's snapshot
- * bring the deleted account back after an upgrade.
- */
 test('a 1.2.3 tombstone still hides the sign-in it was written for', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-adopt-legacy-tombstone-'))
   const desktop = path.join(dataDir, 'desktop')
@@ -1891,14 +1882,6 @@ test('a 1.2.3 tombstone still hides the sign-in it was written for', async () =>
   }
 })
 
-/**
- * Settings saved under a 1.2.3 key still name the upgraded account.
- *
- * A deleted account that was switched off, reserved or chosen as preferred kept
- * those decisions in the settings file under the old key. Reading only the new
- * key made the account serve again, ignore its floor, or silently stay behind a
- * preference the panel still showed.
- */
 test('settings stored under a 1.2.3 key still apply to the upgraded account', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-adopt-legacy-settings-'))
   const desktop = path.join(dataDir, 'desktop')
@@ -1944,14 +1927,6 @@ test('settings stored under a 1.2.3 key still apply to the upgraded account', as
   }
 })
 
-/**
- * A 1.2.3 tombstone blocks its own sign-in without being released.
- *
- * The old key hashed a nickname alone, so two identity-less sign-ins can share
- * it. Releasing the record on a newer token would resurrect the deleted row on
- * the next scan; hiding every same-nickname sign-in would take an unrelated
- * account out of the pool.
- */
 test('a 1.2.3 tombstone blocks only the token it was written for', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-adopt-legacy-token-'))
   const desktop = path.join(dataDir, 'desktop')
@@ -2330,19 +2305,6 @@ test('a scan that read the pool before a delete cannot write the account back to
   }
 })
 
-/**
- * A failed delete has to restore the tombstone document exactly as it found it.
- *
- * The rollback used a map snapshot taken before the delete, while the write
- * persisted whatever map the last read had installed. A concurrent delete in
- * between made the two differ, and the failed delete's own tombstone survived -
- * the account stayed hidden after the panel had reported the failure.
- */
-/**
- * A refresh that started before the user deleted the sign-in can finish after
- * the re-login's scan released the tombstone. Its rotated token belongs to the
- * session that was deleted, not to the sign-in now on disk.
- */
 test('a refresh finishing after a re-login does not archive the deleted session', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-adopt-refresh-relogin-'))
   const desktop = path.join(dataDir, 'desktop')
@@ -2412,11 +2374,6 @@ test('a refresh finishing after a re-login does not archive the deleted session'
   }
 })
 
-/**
- * A failed unlink rolls the tombstone back. If that rollback write hits a
- * transient sharing violation, the tombstone must not be left behind where a
- * fresh process would hide a sign-in the panel said was not deleted.
- */
 test('a failed delete retries a failed tombstone rollback', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-adopt-rollback-retry-'))
   const signins = path.join(dataDir, 'signins')
@@ -2666,11 +2623,6 @@ test('a scan releasing an old delete keeps a newer one written meanwhile', async
   }
 })
 
-/**
- * A delete made from a stale roster must not replace the tombstone a newer
- * delete left for the same account. The record naming the newer sign-in is the
- * one that still has to hold, or the newer snapshot comes back as a re-login.
- */
 test('a stale delete cannot overwrite a newer sign-in tombstone', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-adopt-stale-delete-'))
   const signins = path.join(dataDir, 'signins')
@@ -2713,11 +2665,6 @@ test('a stale delete cannot overwrite a newer sign-in tombstone', async () => {
   }
 })
 
-/**
- * A delete from another pool can land after this walk read the tombstones.
- * The roster and adoption step must re-check the latest set before committing,
- * or the scan serves a sign-in the other pool already removed.
- */
 test('a delete committed during a scan is not served by that scan', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-adopt-inflight-delete-'))
   const signins = path.join(dataDir, 'signins')
@@ -2846,11 +2793,6 @@ test('concurrent deletes in one millisecond keep the successful tombstone', asyn
   }
 })
 
-/**
- * The archive phase runs after the scan's tombstone re-read and can take long
- * enough for another pool to delete the account. The final check before the
- * roster commit is what keeps this scan from serving it.
- */
 test('a delete during the archive phase is not served by that scan', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-adopt-late-delete-'))
   const signins = path.join(dataDir, 'signins')
@@ -2984,5 +2926,21 @@ test('a snapshot deleted during the archive phase is not adopted', async () => {
     }
   } finally {
     await cleanup(dataDir)
+  }
+})
+
+test('a malformed deletion record does not restore an old snapshot', async () => {
+  for (const entry of [null, { tokenDigest: null }, { tokenDigest: 'fixture-older-token', alternates: [{ tokenDigest: null }] }]) {
+    const { pool, dataDir, desktop } = machine('malformed-deletions', { snapshots: [['fixture-deleted', 'Deleted']] })
+    const snapshot = path.join(desktop, fs.readdirSync(desktop)[0])
+    const id = workbuddyAccountId(parseWorkBuddyAuth(fs.readFileSync(snapshot, 'utf8'), snapshot))
+    const file = path.join(dataDir, 'deleted-signins.json')
+    const damaged = JSON.stringify({ version: 1, entries: entry === null ? [] : { [id]: entry } })
+    fs.writeFileSync(file, damaged)
+    try {
+      assert.deepEqual(await pool.scan(), [])
+      assert.equal(fs.readFileSync(file, 'utf8'), damaged)
+      assert.equal(fs.existsSync(path.join(dataDir, 'signins')), false)
+    } finally { await cleanup(dataDir) }
   }
 })

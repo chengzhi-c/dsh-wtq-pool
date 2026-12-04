@@ -309,51 +309,11 @@ const REDACTIONS: ReadonlyArray<readonly [RegExp, string]> = [
   [/(?<![\w./])(?:\/[\w.@-]+)*\/(?:\.trae|\.trae-cn|\.workbuddy|\.qoder)(?:\/[\w.@-]+)*\/?[^\s"'<>|]*/g, '[redacted path]'],
 ]
 
-/**
- * How far past an opening bracket the scan may look for its closer.
- *
- * A credential array is a handful of elements, but an echo can carry a full JWT
- * (about 1-4 KB) as one element, so the budget has to be generous. It is spent
- * per opening bracket, not per byte of input, so the pass stays linear in the
- * text: what it bounds is how much work one unterminated bracket can cost.
- */
-const ARRAY_SCAN_LIMIT = 65_536
-
-/**
- * The index just past the bracket that closes the array starting at `start`.
- *
- * A hand-written scan, not a regular expression, because the bracket cannot be
- * matched by pattern alone: an element may contain `]`, the element may itself
- * be an array, and the quoted form of either may contain a bracket, a quote or
- * an escaped quote. Every expression that tried to state this - `[^\]]*` for
- * the array, a quoted alternative with an optional closing quote - either
- * stopped at a `]` inside an element (`{"x-api-key":["a]b"]}` printed
- * `[redacted]b"]`, the tail of a live credential) or backtracked exponentially
- * on a body that never closes (`{"authorization":` followed by a run of `["`
- * hung the process). The scan walks once, tracks one quote at a time, counts
- * the nested openers, and skips the character after a backslash, so it stays
- * linear and cannot be made to spin.
- *
- * The scan crosses line breaks, because an upstream that prints the request it
- * was sent with `JSON.stringify(body, null, 2)` writes one element per line and
- * cutting at the first break skipped the whole array: a token echoed that way
- * reached the client untouched.
- *
- * What keeps its cost linear is not a line cut but the budget being *consumed*:
- * when the scan gives up, redaction replaces the whole span it examined, so the
- * next bracket starts after that span and no byte is scanned twice.
- *
- * A backslash escapes outside a quoted run too, because the echo this has to
- * survive is a request nested inside another JSON document one escape layer
- * down: there a quote is spelled `\"`, and reading it as an opener ran the scan
- * past the array's real end to the end of the line, deleting the fields after
- * it. One escaping level is what that echo adds; the plugin never produces two.
- */
+/** Scan a credential array while respecting nested brackets and quoted values. */
 function arrayEnd(text: string, start: number): number {
-  const limit = Math.min(text.length, start + ARRAY_SCAN_LIMIT)
   let quote = ''
   let depth = 1
-  for (let i = start; i < limit; i += 1) {
+  for (let i = start; i < text.length; i += 1) {
     const ch = text[i]
     if (ch === '\\') {
       i += 1
@@ -373,42 +333,7 @@ function arrayEnd(text: string, start: number): number {
   return -1
 }
 
-/**
- * Where a span the scan gave up on ends.
- *
- * An array whose closer was not found inside the budget is still a credential,
- * so redaction swallows exactly what the scan looked at - no more, which would
- * delete the diagnostic half of the body, and no less, which would print the
- * tail of a truncated token.
- *
- * The span ends at the first line break past the budget, so a body that stops
- * mid-token loses its partial line too rather than printing what is left of it.
- * A single line longer than the whole budget has no break to find inside it and
- * is consumed to its end.
- */
-function scanGiveUpEnd(text: string, start: number): number {
-  const limit = Math.min(text.length, start + ARRAY_SCAN_LIMIT)
-  for (let i = limit; i < text.length; i += 1) {
-    if (text[i] === '\n' || text[i] === '\r') return i + 1
-  }
-  return text.length
-}
-
-/**
- * Replace every credential array with a placeholder, keeping its key.
- *
- * A whole array, because each element is a credential and a rule that replaced
- * only the ones it recognised as token-shaped would leave the numeric ones and
- * the account ids readable.
- *
- * An array whose closer is never found loses everything the scan looked at,
- * plus the partial line it stopped in: that text is still credential material -
- * a truncated echo is the case where the body was cut off mid-token - so
- * leaving it in place would publish it.
- *
- * A bracket with nothing after it at all is a bracket, not a value, and is left
- * alone.
- */
+/** A truncated credential array consumes the remaining, already bounded input. */
 function redactCredentialArrays(text: string): string {
   let out = ''
   let cursor = 0
@@ -417,25 +342,11 @@ function redactCredentialArrays(text: string): string {
     const key = match[1]
     const bodyStart = match.index + match[0].length
     const closed = arrayEnd(text, bodyStart)
-    if (closed === -1) {
-      // The scan found no closer inside its budget, so the credential runs to
-      // wherever the scan would have stopped: an unclosed array and an array
-      // whose closer sits past the budget look alike from here, and both hold
-      // credential material. Consuming that whole span is what keeps the tail
-      // of a truncated echo from being printed.
-      const stop = scanGiveUpEnd(text, bodyStart)
-      if (stop === bodyStart) {
-        CREDENTIAL_ARRAY_OPEN.lastIndex = bodyStart
-        continue
-      }
-      out += text.slice(cursor, match.index) + key + '[redacted]'
-      cursor = stop
-      CREDENTIAL_ARRAY_OPEN.lastIndex = stop
-      continue
-    }
+    const stop = closed === -1 ? text.length : closed
+    if (stop === bodyStart) continue
     out += text.slice(cursor, match.index) + key + '[redacted]'
-    cursor = closed
-    CREDENTIAL_ARRAY_OPEN.lastIndex = closed
+    cursor = stop
+    CREDENTIAL_ARRAY_OPEN.lastIndex = stop
   }
   return cursor === 0 ? text : out + text.slice(cursor)
 }
@@ -449,11 +360,10 @@ function redactCredentialArrays(text: string): string {
 const REDACT_MAX_CHARS = 16_384
 
 export function redactSecrets(text: string): string {
-  const raw = typeof text === 'string' ? text : String(text)
   // Every caller shows at most a few hundred characters of this. Bounding the
   // input keeps a hostile or broken error page from driving the path rules into
   // quadratic backtracking while the whole plugin waits.
-  let out = raw.length > REDACT_MAX_CHARS ? raw.slice(0, REDACT_MAX_CHARS) : raw
+  let out = text.slice(0, REDACT_MAX_CHARS)
   out = redactCredentialArrays(redactStructuredFields(out))
   for (const [pattern, replacement] of REDACTIONS) out = out.replace(pattern, replacement)
   return out

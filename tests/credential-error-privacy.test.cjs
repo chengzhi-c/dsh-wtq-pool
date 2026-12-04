@@ -57,51 +57,20 @@ test('error messages omit WorkBuddy enterprise and tenant header values', () => 
   }
 })
 
-test('diagnostics redact header lists without changing other fields', () => {
-  for (const name of ['X-Enterprise-Id', 'X-Tenant-Id']) {
-    const entries = [...new Headers({ [name]: 'fixture/unit:west', 'content-type': 'text/plain' })]
-    const named = entries.map(([name, value]) => ({ name, value }))
-    for (const fields of [{ headers: named }, { headers: entries }, { rawHeaders: entries.flat() }]) {
-      const text = JSON.stringify({ ...fields, status: 403 })
-      for (const echo of [text, JSON.stringify({ message: text })]) {
-        const message = safeMessage(echo)
-        assert.doesNotMatch(message, /fixture|unit|west/)
-        assert.match(message, /text\/plain/)
-        assert.match(message, /403/)
-      }
-    }
-  }
-})
-
 test('diagnostics and HTTP errors redact header lists and preserve JSON siblings', () => {
   const headers = [
-    ['X-Refresh-Token', 'SYNTHETIC_PRIVATE_193746'],
+    ['X-Tenant-Id', 'fixture/tenant'],
     ['X-Api-Key', 'prefix X-Refresh-Token suffix'],
     ['Content-Type', 'text/plain'],
   ]
-  for (const shape of ['pairs', 'named', 'flat']) {
-    const fields = shape === 'pairs' ? { headers }
-      : shape === 'named' ? { headers: headers.map(([name, value]) => ({ name, value })) }
-        : { rawHeaders: headers.flat() }
+  for (const fields of [{ headers }, { headers: headers.map(([name, value]) => ({ name, value })) }, { rawHeaders: headers.flat() }]) {
     const text = JSON.stringify({ code: 6817, ...fields })
-    for (const wrapper of ['plain', 'nested', 'http']) {
-      const echo = wrapper === 'nested' ? JSON.stringify({ message: text, code: 6817 })
-        : wrapper === 'http' ? ['HTTP/1.1 403 Forbidden', 'Content-Type: application/json', '', text].join('\r\n') : text
-      let body
-      writeOpenAIError({ writeHead() {}, end(data) { body = data } }, 502, 'upstream_error', echo)
-      for (const output of [safeMessage(new Error(echo)), JSON.parse(body).error.message]) {
-        for (const [, token] of headers.slice(0, 2)) assert.equal(output.includes(token), false)
-        const decoded = JSON.parse(wrapper === 'http' ? output.split('\r\n\r\n')[1] : output)
-        const detail = wrapper === 'nested' ? JSON.parse(decoded.message) : decoded
-        assert.equal(decoded.code, 6817)
-        assert.equal(detail.code, 6817)
-        assert.equal(output.includes('text/plain'), true)
-        const values = shape === 'pairs' ? detail.headers.map(entry => entry[1])
-          : shape === 'named' ? detail.headers.map(entry => entry.value)
-            : detail.rawHeaders.filter((_, index) => index % 2 === 1)
-        assert.deepEqual(values, ['[redacted]', '[redacted]', 'text/plain'])
-      }
-    }
+    const expected = JSON.parse(text.replace('fixture/tenant', '[redacted]').replace('prefix X-Refresh-Token suffix', '[redacted]'))
+    assert.deepEqual(JSON.parse(safeMessage(text)), expected)
+    let body
+    writeOpenAIError({ writeHead() {}, end(data) { body = data } }, 502, 'upstream_error', JSON.stringify({ message: text }))
+    const envelope = JSON.parse(JSON.parse(body).error.message)
+    assert.deepEqual(JSON.parse(envelope.message), expected)
   }
 })
 

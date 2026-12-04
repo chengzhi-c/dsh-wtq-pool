@@ -102,14 +102,6 @@ test('an empty pool cannot claim a rate limit', () => {
   assert.equal(answer.retryAfterSeconds, undefined)
 })
 
-/**
- * The reason strings above are fed in as literals, so the pool that produces
- * them had no caller in this file: `poolSaying` replaced the very function under
- * test, and changing it to answer 'on hold' for everything left every case green.
- *
- * These two drive the real pool, so the mapping from what the pool decides to
- * what the user is told is observed rather than assumed.
- */
 test('the real pool tells a refused sign-in apart from a spent account', () => {
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
   const now = Date.now()

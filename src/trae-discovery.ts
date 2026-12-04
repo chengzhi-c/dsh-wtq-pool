@@ -250,20 +250,15 @@ export function traeAccountKey(credential: TraeCredential): string {
   return `name:${region}\u0000${credential.accountName ?? credential.email ?? ''}`
 }
 
-/**
- * Of two copies of one account, the one to keep: the copy that can serve a
- * request longest, then a desktop sign-in over a CLI token, then the copy that
- * knows who the account is.
- */
+/** Prefer a usable desktop sign-in: it can serve both chat and daily check-in. */
 function preferredTraeCredential(left: TraeCredential, right: TraeCredential): TraeCredential {
   const now = Date.now()
   const expired = (credential: TraeCredential) => credential.expiresAtMs > 0 && credential.expiresAtMs <= now
   const leftExpired = expired(left)
   if (leftExpired !== expired(right)) return leftExpired ? right : left
+  if (left.source !== right.source) return left.source === 'desktop' ? left : right
   if (left.expiresAtMs !== right.expiresAtMs) return left.expiresAtMs > right.expiresAtMs ? left : right
-  const rank = (credential: TraeCredential): number =>
-    (credential.source === 'desktop' ? 2 : 0) + (credential.accountName ?? credential.email ? 1 : 0)
-  return rank(left) >= rank(right) ? left : right
+  return (left.accountName ?? left.email) || !(right.accountName ?? right.email) ? left : right
 }
 
 const WINDOWS_APP_NAMES: Readonly<Record<TraeEdition, readonly string[]>> = {

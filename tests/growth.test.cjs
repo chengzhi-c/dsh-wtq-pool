@@ -181,15 +181,7 @@ test('reading the growth state spends nothing', async (t) => {
     fs.rmSync(temporary, { recursive: true, force: true })
   }
 })
-/**
- * A read is held, published, and dropped when the accounts change.
- *
- * The card used to hold its read in the renderer only, so a repaint turned a
- * refresh into "go press Read state". The host now keeps the answer and publishes
- * it in the status document - which is what the card paints on entry - and it has
- * to forget it when a switch changes which accounts a read would return, or the
- * cache would show an account the user just switched off.
- */
+
 test('a growth read is published, and dropped when the region is switched off', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-growth-'))
   const { plugin } = await loadPlugin(t, temporary, {
@@ -297,15 +289,6 @@ test('a locked tier is not a failure', async (t) => {
   }
 })
 
-/**
- * A growth run started after a plugin reload still collects.
- *
- * The stop aborts the pass that was in flight. The run that starts afterwards is
- * a different pass and used to inherit that dead signal: every account broke out
- * of its loop on the first check, and the empty result was recorded as a
- * finished run, so the card reported "0 tier(s), +0" for a pass that never
- * asked the upstream anything.
- */
 test('a growth run started after a plugin reload still collects', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-growth-'))
   const { plugin, spent } = await loadPlugin(t, temporary, {
@@ -326,13 +309,7 @@ test('a growth run started after a plugin reload still collects', async (t) => {
     fs.rmSync(temporary, { recursive: true, force: true })
   }
 })
-/**
- * A single claim is refused while a growth run is walking the same accounts.
- *
- * The guard used to name only the check-in pass, so one claim could land in the
- * middle of a growth run: two request clusters on one account, and both write
- * today's record.
- */
+
 test('a single claim is refused while a growth run walks the accounts', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-growth-'))
   const { plugin } = await loadPlugin(t, temporary, { streak: STREAK, chances: 0 })
@@ -357,15 +334,7 @@ test('a single claim is refused while a growth run walks the accounts', async (t
     fs.rmSync(temporary, { recursive: true, force: true })
   }
 })
-/**
- * A single claim holds the guard for as long as it runs.
- *
- * Reading the flag guarded a claim that arrived after a pass had started and left
- * the other order open: a scheduled tick or one "run now" landing between the
- * claim's status read and its write walked the same account at the same time. No
- * credit is paid twice, because every claim re-reads today's state, but the second
- * round then reported a failure for an account that had just been collected.
- */
+
 test('a pass that starts during a single claim waits for it', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-claim-guard-'))
   const { plugin } = await loadPlugin(t, temporary, { streak: STREAK, chances: 0 })
@@ -428,15 +397,6 @@ test('a check-in aimed at an unknown source is refused', async (t) => {
   }
 })
 
-/**
- * A run that outlived its activation cannot un-guard the one that replaced it.
- *
- * The reload resets the flag so the new activation can start a pass. The stale
- * run is still walking its accounts and only stops at its next await, so its
- * `finally` used to clear the flag the NEW run was holding - and a third click
- * then started a second unpaced pass over the same accounts, which is what the
- * upstream reads as a burst.
- */
 test('stopping growth sends no further mutations after an in-flight request settles', async (t) => {
   for (const boundary of ['makeupCards', 'growthStreakFull', 'lotteryChances', 'drawLottery', 'source off']) {
     await t.test(boundary, async (t) => {
@@ -975,14 +935,7 @@ test('the growth watch leaves a pending check-in to its own poll', () => {
   context.renderGrowth()
   assert.equal(timers.length, 0, 'the check-in watch already asks for the same document')
 })
-/**
- * The keep-alive record is on screen even when the pass log is empty.
- *
- * "Refresh now" is a duty with no schedule, so its record is the only proof the
- * button did anything. The log belongs to the check-in pass, which a restart
- * clears while this record survives - and the whole note used to be replaced by
- * "never run" in that state, so a by-hand refresh reported nothing at all.
- */
+
 test('the keep-alive line reports on its own, whatever the pass log says', () => {
   const { context, seen } = panelGrowth(['autoNoteRows', 'keepAliveNoteRow'])
   const record = { at: '2026-10-21T11:02:22.459Z', refreshed: 0, fresh: 6, failed: 0, noToken: 0 }

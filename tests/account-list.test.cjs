@@ -104,8 +104,8 @@ test('a disclosure survives an immediate repaint and stays with its source, regi
     appendChild(child) { this.children.push(child) }, append(...children) { this.children.push(...children) },
     addEventListener(event, handler) { this[event] = handler }, closest: () => group,
   })
-  function row(source, region, id) {
-    const account = { label: 'Same display name', region, id }
+  function row(source, region, id, app) {
+    const account = { label: 'Same display name', region, id, app }
     current = ctx.accountDisclosure(source, account, ctx.document.createElement('span'))
     return current
   }
@@ -118,6 +118,12 @@ test('a disclosure survives an immediate repaint and stays with its source, regi
   assert.equal(row('trae', 'cn', 'one').open, false)
   row('qoder', 'cn', 'one').children[0].click({ preventDefault() {} })
   assert.equal(row('qoder', 'cn', 'one').open, false)
+  for (const app of ['Trae CN', 'TRAE SOLO CN', 'Trae CLI']) {
+    const card = row('trae', 'cn', app, app)
+    assert.equal(card.open, false)
+    assert.ok(card.children[0].children.some(child => child.textContent === app),
+      'the sign-in source is visible before expanding its account')
+  }
 })
 
 test('an open credit reserve explanation follows its account through a reorder', () => {

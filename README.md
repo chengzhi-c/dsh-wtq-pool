@@ -57,7 +57,7 @@ dsh plugin --profile web add dsh-wtq-pool
 
 ## 使用
 
-在 WorkBuddy、Trae 或 Qoder 桌面应用中登录后，在面板中点击「重新检测账号」。WorkBuddy 支持多个登录；国内 Trae 分别读取 Trae CN 与 TRAE SOLO CN。每个 Qoder 安装及 WorkBuddy 国际版各保留一个登录，登录其他账号会替换当前账号。
+登录 WorkBuddy、Trae 或 Qoder 后，在面板中点击「重新检测账号」。WorkBuddy 支持多个登录。国内 Trae 可使用 Trae CN 或 TRAE SOLO CN 登录，同一账号只显示一行。企业旗舰版用户也可通过 Trae CLI 登录使用模型。每个 Qoder 安装及 WorkBuddy 国际版各保留一个登录，登录其他账号会替换当前账号。
 
 WorkBuddy 5.6 起的 `$wbEncrypted` 登录需要本机 WorkBuddy 的解密密钥。Windows 只使用固定本地磁盘上签名有效且公钥受支持的安装，管理员进程跳过解密；macOS 会运行本机应用读取密钥，不校验签名，macOS 和 Linux 的 root 进程跳过解密。请使用可信的 WorkBuddy 安装。
 
@@ -80,7 +80,7 @@ node .\tools\import-signins.cjs --data $pluginData --from $accountFile
 
 「账号池」管理登录和账号状态；「模型」页设置模型组及显示选项；「连接检查」报告网关、模型目录、注册地址和宿主注册状态；「成长中心」领取 WorkBuddy 奖励。
 
-自动签到支持 WorkBuddy 和 Trae 国内版，默认关闭，时间为北京时间 09:00，可在面板修改。签到和「立即执行」可能消耗补签卡或抽奖机会。国内 Trae 每台设备每天可签到一次。
+自动签到支持 WorkBuddy 和 Trae 国内桌面账号，默认关闭，时间为北京时间 09:00，可在面板修改。签到和「立即执行」可能消耗补签卡或抽奖机会。国内 Trae 每台设备每天可签到一次。
 
 「立即刷新」仅续期签发满六小时或五分钟内到期的插件管理登录；桌面应用管理的登录由应用续期。
 

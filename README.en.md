@@ -57,7 +57,7 @@ dsh plugin --profile web add dsh-wtq-pool
 
 ## Usage
 
-Sign in to WorkBuddy, Trae or Qoder, then select **Detect accounts again**. WorkBuddy supports multiple sign-ins; domestic Trae reads Trae CN and TRAE SOLO CN separately. Each Qoder installation and the international WorkBuddy edition retain one sign-in. Signing in to another account replaces the current one.
+Sign in to WorkBuddy, Trae or Qoder, then select **Detect accounts again**. WorkBuddy supports multiple sign-ins. In China, sign in to Trae CN or TRAE SOLO CN. Each account appears once. Enterprise Flagship users can also use a Trae CLI sign-in to access models. Each Qoder installation and the international WorkBuddy edition retain one sign-in. Signing in to another account replaces the current one.
 
 WorkBuddy 5.6+ `$wbEncrypted` sign-ins need a decryption key from the local WorkBuddy installation. On Windows, only signed installations with a supported key on a fixed local drive are used; decryption is skipped when the host runs elevated. On macOS, the local app is run to read the key without signature verification; root processes on macOS and Linux also skip decryption. Use a trusted installation.
 
@@ -80,7 +80,7 @@ Files in `signins/` contain usable access and refresh tokens; protect them as ac
 
 **Account pool** manages sign-ins and account status. **Models** controls published models and display options. **Connection check** reports gateways, catalogues, addresses and host registration. **Growth centre** manages WorkBuddy rewards.
 
-Automatic check-in supports WorkBuddy and domestic Trae, is off by default, runs at 09:00 Beijing time and can be changed in the panel. Check-in and **Run now** may use make-up cards or lottery draws. Domestic Trae allows one check-in per device each day.
+Automatic check-in supports WorkBuddy and domestic Trae desktop accounts, is off by default, runs at 09:00 Beijing time and can be changed in the panel. Check-in and **Run now** may use make-up cards or lottery draws. Domestic Trae allows one check-in per device each day.
 
 **Refresh now** renews plugin-managed sign-ins issued at least six hours ago or expiring within five minutes; the desktop app renews sign-ins it manages.
 

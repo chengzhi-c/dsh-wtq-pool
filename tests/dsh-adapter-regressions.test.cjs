@@ -215,6 +215,8 @@ async function composerFixture(documents) {
     fetch: async (_url, init) => {
       calls.push(JSON.parse(init.body))
       const result = documents[Math.min(calls.length - 1, documents.length - 1)]
+      if (result instanceof Error) throw result
+      if (result instanceof Response) return result
       return { ok: true, json: async () => ({ result: await result }) }
     },
   })
@@ -286,6 +288,52 @@ test('composer limits hidden-roster warmup to its startup window', async () => {
     assert.equal(fixture.states[0], null)
     assert.deepEqual([...fixture.timers.values()].map(timer => timer.ms), [300000])
   } finally { fixture.dispose() }
+})
+
+test('composer retries a failed initial read promptly and settles after recovery', async () => {
+  const visible = { show: true, ours: true, total: 42, accounts: [] }
+  const fixture = await composerFixture([new Error('relay unavailable'), visible])
+  try {
+    assert.deepEqual([...fixture.timers.values()].map(timer => timer.ms), [5000])
+    await fixture.tick()
+    assert.deepEqual(json(fixture.states[0]), visible)
+    assert.deepEqual([...fixture.timers.values()].map(timer => timer.ms), [300000])
+  } finally { fixture.dispose() }
+})
+
+test('composer retries a successful response whose JSON body is truncated', async () => {
+  const visible = { show: true, ours: true, total: 42 }
+  const fixture = await composerFixture([new Response('{"result":'), visible])
+  try {
+    assert.deepEqual([...fixture.timers.values()].map(timer => timer.ms), [5000])
+    await fixture.tick()
+    assert.deepEqual(json(fixture.states[0]), visible)
+  } finally { fixture.dispose() }
+})
+
+test('composer gives a later failed read a bounded recovery window', async () => {
+  const fixture = await composerFixture([{ show: true, ours: true, total: 42 }, new Error('relay unavailable')])
+  try {
+    await fixture.tick()
+    assert.deepEqual([...fixture.timers.values()].map(timer => timer.ms), [5000])
+    await fixture.tick(120000)
+    assert.deepEqual([...fixture.timers.values()].map(timer => timer.ms), [300000])
+  } finally { fixture.dispose() }
+})
+
+test('composer closes a hidden popup before the chip becomes available again', async () => {
+  for (const hidden of [{ enabled: false, show: false, ours: false }, { show: false, ours: true }, new Error('relay unavailable')]) {
+    const visible = { show: true, ours: true, total: 42, accounts: [] }
+    const fixture = await composerFixture([visible, hidden, visible])
+    try {
+      fixture.states[3] = true
+      await fixture.tick()
+      assert.equal(fixture.states[0], null)
+      await fixture.tick()
+      assert.deepEqual(json(fixture.states[0]), visible)
+      assert.equal(fixture.states[3], false, 'the recovered chip must wait for a click before reopening')
+    } finally { fixture.dispose() }
+  }
 })
 
 function cardFixture(globals = {}) {
@@ -793,19 +841,6 @@ test('an older activation cannot deliver settings events into its replacement', 
   }
 })
 
-/**
- * Every panel route guards the socket it answers on.
- *
- * The panel routes write the response themselves rather than going through a
- * gateway, so they owe the guard `answerRequest` gives the gateways. A socket
- * with no `error` listener turns a client that hung up mid-answer into an
- * uncaught exception, and in a plugin subprocess that is a dead plugin:
- * `/invoke` can run for the best part of twenty seconds before it answers
- * anything at all, which is exactly the window a user closes the panel in.
- *
- * The assertion is on the listener itself, because the observable it stands
- * for is a process that stays up.
- */
 test('every panel route guards the response socket it writes to', () => {
   const loopback = loadSource('src/loopback.ts')
   const { registerPanelRoutes, PANEL_BASE } = loadSource('src/web-panel.ts', { './loopback.ts': loopback,

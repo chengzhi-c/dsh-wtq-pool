@@ -63,9 +63,9 @@ test('the Trae batch skips only the edition whose device is spent', async () => 
     traeStorageCandidates: () => [],
     discoverTraeCredentials: async () => ({
       credentials: [
-        { label: 'cn-1', edition: 'cn' },
-        { label: 'cn-2', edition: 'cn' },
-        { label: 'solo-1', edition: 'solo' },
+        { label: 'cn-1', edition: 'cn', source: 'desktop' },
+        { label: 'cn-2', edition: 'cn', source: 'desktop' },
+        { label: 'solo-1', edition: 'solo', source: 'desktop' },
       ],
       failures: [],
     }),
@@ -296,13 +296,6 @@ function panelFunctions(names, source, extra) {
   return context
 }
 
-/**
- * A single claim has to change the row the next document serves.
- *
- * `xd.sourceCheckin` answers with `statusDocument`, and that document reads
- * the source row cache rather than probing again. A claim that only updated
- * the upstream left the card on "check in" after a successful click.
- */
 test('a single claim records today on the cached source row', () => {
   const ownRequire = createRequire(path.join(root, 'src/host.ts'))
   const context = vm.createContext({
@@ -315,34 +308,20 @@ test('a single claim records today on the cached source row', () => {
     + '\nmodule.exports.__rows = trae => { traeAccountRows = trae }\n'
     + '\nmodule.exports.__mark = markTraeCheckinRow\n', context)
   const rows = context.module.exports.__rows
-  rows([{ id: 'A-id', label: 'A', region: 'cn', checkin: { active: true, todayCheckedIn: false } },
-    { id: 'B-id', label: 'B', region: 'cn', checkin: { active: true, todayCheckedIn: false } }])
+  rows([{ id: 'A-id', label: 'A', region: 'cn', loginSource: 'desktop', checkin: { active: true, todayCheckedIn: false } },
+    { id: 'B-id', label: 'B', region: 'cn', loginSource: 'desktop', checkin: { active: true, todayCheckedIn: false } }])
   context.module.exports.__mark('A-id', 'cn', { outcome: 'claimed' })
   assert.equal(vm.runInContext('traeAccountRows[0].checkin.todayCheckedIn', context), true,
     'the document the panel reads back has to say the claim happened')
   context.module.exports.__mark('B-id', 'cn', { outcome: 'skipped', deviceCheckedIn: true })
   assert.equal(vm.runInContext('traeAccountRows[1].checkin.deviceCheckedIn', context), true,
     'a device-level refusal has to reach the card too')
-  rows([{ id: 'C-id', label: 'C', region: 'cn', checkin: { active: true, todayCheckedIn: false } }])
+  rows([{ id: 'C-id', label: 'C', region: 'cn', loginSource: 'desktop', checkin: { active: true, todayCheckedIn: false } }])
   context.module.exports.__mark('C-id', 'cn', { outcome: 'skipped', todayCheckedIn: true })
   assert.equal(vm.runInContext('traeAccountRows[0].checkin.todayCheckedIn', context), true,
     'a round already collected in the app has to reach the card as collected')
 })
 
-/**
- * A panel.css that 404s while the host half is still loading is waited out.
- *
- * The card probes `panel.css` to tell a panel the host half is not serving from
- * one whose assets are missing, and the only thing that separates the two is how
- * long the 404s last. A host half that has not registered its routes yet answers
- * 404 for a moment, so the probe retries before it concludes: three 404s in a
- * row are a verdict, and one is a wait.
- *
- * There is no DOM harness in this repo, so the effect is driven through the
- * `React.useEffect` seam the same way the composer cases in the sibling build
- * drive theirs - the shipped effect body, run against a stubbed `fetch` and a
- * `setTimeout` that fires immediately and records the wait it was asked for.
- */
 test('a panel.css that 404s twice before it loads is waited out, not reported missing', async () => {
   const source = sourceOf('src/client/index.tsx')
   const anchor = source.indexOf('const probe = (remaining')
@@ -442,12 +421,12 @@ for (const source of ['trae', 'qoder']) {
   test(`${source} composer refresh answers before its last slow probe finishes`, async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
     const rows = ['A', 'B', 'C'].map(label => ({ id: label, label, region: 'cn' }))
-    const discover = async () => ({ credentials: rows, failures: [] })
+    const discover = async () => ({ credentials: rows.map(row => ({ ...row, source: 'desktop', edition: 'cn' })), failures: [] })
     const probe = credential => new Promise(resolve => {
       setTimeout(() => resolve({ usage: { credits: { total: 42 } } }), credential.label === 'B' ? 16000 : 8000)
     })
     const host = loadHost({
-      './trae-discovery': { discoverTraeCredentials: discover, traeRegionOfCredential: credential => credential.region },
+      './trae-discovery': { ...require('../src/trae-discovery.ts'), discoverTraeCredentials: discover },
       './qoder-credentials': { discoverQoderCredentials: discover },
     })
     Object.assign(host.context, { Date, fixtureRows: rows, fixtureSource: source, discover, probe })
@@ -553,13 +532,6 @@ test('a refused figure goes back to the committed one, not the half-typed text',
     'and the field shows the committed figure, not the half-typed one a repaint left behind')
 })
 
-/**
- * Switching the automatic check-in off must not depend on the hours box.
- *
- * The box can hold stale text from an earlier edit. Requiring it to parse before
- * an OFF would report a failure and leave the timer running while the panel went
- * on showing the schedule as off, which is the one state the user cannot see.
- */
 test('switching the automatic check-in off survives an unreadable hours box', async () => {
   const source = fs.readFileSync(path.join(root, 'renderer', 'panel.js'), 'utf8')
   const context = panelFunctions(['parseCheckinHours', 'setAutoCheckin'], source)
@@ -647,17 +619,6 @@ test('the panel\'s check-in goes through the one pass, not a second copy of it',
   }
 })
 
-
-/**
- * The panel page boots on its own, and its whole script has to stay at the top
- * level for that to mean anything.
- *
- * An unclosed function body swallows every declaration after it: the file still
- * parses, so a syntax check passes, and the page dies on the first call to a
- * name that is now nested inside some other function. That is what happened to
- * `selectTab` and `labelTabs` once, and nothing caught it because every other
- * case here lifts individual functions out of the text.
- */
 test('the panel page boots whole, with its controls at the top level', () => {
   const element = () => ({
     childElementCount: 0, children: [], appendChild() {}, addEventListener() {}, removeEventListener() {},

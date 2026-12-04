@@ -161,15 +161,6 @@ test('the keep-alive counts a refresh the upstream refused', async (t) => {
   }
 })
 
-/**
- * The pass runs on the button and nowhere else.
- *
- * A background interval, or a settings key deciding whether one is armed, is
- * what this case rules out: the keep-alive is a control the user presses, not a
- * duty that runs while nobody is watching. A pass armed at load would show up
- * as a timer the entry created, and the key it would follow as a field of the
- * document the panel reads.
- */
 test('the keep-alive is run by the button and arms no timer of its own', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-keepalive-'))
   const { plugin, timers, settings } = await loadPlugin(t, temporary, { expiresInMs: 60 * 1000 })

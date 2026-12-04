@@ -208,15 +208,6 @@ test('account preference survives a competing panel choice while the former acco
   })
 })
 
-/**
- * A failed settings read must not be answered with an empty document.
- *
- * The settings service is a separate part of the host, so it fails for reasons
- * that have nothing to do with the user's file. The old code turned that failure
- * into `{}` and assigned it over this process's copy of the document; the
- * panel's save helpers spread that copy before writing the one key they are
- * responsible for, so the very next click made the loss permanent.
- */
 test('a failed settings read keeps the last known document instead of wiping it', async () => {
   const host = loadHost({
     settings: {
@@ -331,15 +322,6 @@ test('rescan and doctor open only active edition files', async t => {
   for (const id of ['source-trae', 'source-qoder']) assert.equal(report.findings.find(row => row.id === id).ok, true)
 })
 
-/**
- * A host edit that raced a local save is re-read, not dropped with the stale
- * event payload.
- *
- * The host announces its stored document, and an announcement already in flight
- * when this process saves carries the pre-save copy. Dropping it left an edit
- * made in the host settings page unapplied until something else re-read the
- * file. The host's copy after the save is the merge of both.
- */
 test('a host edit that raced a local save is re-read, not dropped', async () => {
   const host = loadHost({
     settings: {
@@ -377,15 +359,6 @@ test('a host edit that raced a local save is re-read, not dropped', async () => 
   }
 })
 
-/**
- * A save from a partial roster keeps what the page could not show.
- *
- * The panel cannot display a model the current roster read did not list, so it
- * cannot offer to keep or drop it. Treating its absence from the payload as a
- * deliberate removal wiped that model's tick and edits whenever the static
- * fallback stood in for a live list, or a source directory answered with fewer
- * rows than it would carry later.
- */
 test('a save from a partial roster keeps the models the page did not show', async () => {
   const host = loadHost({
     settings: {
@@ -546,14 +519,6 @@ test('a model id of __proto__ is stored and read back like any other', async () 
   }
 })
 
-/**
- * An expiry past `Date`'s range must not fail the whole panel document.
- *
- * `xd.state` formats each row's expiry with `toISOString()`, which throws for a
- * timestamp outside `Date`'s range. A hand-edited or upstream-garbled sentinel
- * (1e15, 1e16) is exactly that, and one bad row would take the entire panel down
- * instead of the one field.
- */
 test('an absurd stored expiry cannot fail the panel document', () => {
   // The control first: this is the value that throws at the format site.
   assert.throws(() => new Date(1e16).toISOString(), RangeError)
@@ -636,16 +601,6 @@ test('a check-in whose program is off is skipped, not claimed', async () => {
   }
 })
 
-/**
- * A Trae model's credit rate has to reach the panel, not stop at the parser.
- *
- * The directory states each model's effective (post-discount) rate and the
- * client already parsed it, but the pool's own model view never carried it
- * across - so a Trae row showed no cost while the IDE showed 0.79x for the same
- * model, and comparing cost between the two sources was impossible. The rate is
- * the observable here: what the panel's cost chip reads, and what the
- * declaration names the model by.
- */
 test('a Trae model that states a credit rate carries it to the panel', () => {
   const host = loadHost()
   try {
@@ -724,13 +679,18 @@ test('a stale composer selection cannot switch accounts after DSH refuses the mo
  * declarations never carried the field, so picking one of those models fell
  * back to the catalog's own default while the saved setting read as accepted.
  */
-test('a saved source default thinking level reaches the declaration', () => {
+test('source declarations retain provider IDs and saved thinking defaults', () => {
   const host = loadHost()
   try {
+    const ids = host.read(`[
+      descriptorFor('cn'), descriptorFor('global'), descriptorForTrae('cn'), descriptorForTrae('ai'),
+      descriptorForQoder('cn'), descriptorForQoder('global'),
+    ].map(row => row.id)`)
+    assert.deepEqual(Array.from(ids), ['wtqpool-cn', 'wtqpool-global', 'wtqpool-trae-cn', 'wtqpool-trae-ai', 'wtqpool-qoder-cn', 'wtqpool-qoder-global'])
     host.read('settings = ' + JSON.stringify({
       modelSelection: {
-        'trae:cn': { overrides: { 'kimi-k3': { defaultThinkingLevel: 'high' } } },
-        'qoder:cn': { overrides: { gmodel: { defaultThinkingLevel: 'max' } } },
+        'trae:cn': { overrides: { 'kimi-k3': { thinkingLevels: ['high', 'low'], defaultThinkingLevel: 'high' } } },
+        'qoder:cn': { overrides: { gmodel: { thinkingLevels: ['max'], defaultThinkingLevel: 'max' } } },
       },
     }))
     host.internals.traeGateways.set('cn', {
@@ -742,6 +702,7 @@ test('a saved source default thinking level reaches the declaration', () => {
       },
     })
     const trae = host.internals.traeDeclarationModels('cn')
+    assert.deepEqual(Array.from(trae[0].thinkingLevels), ['low', 'high'])
     assert.equal(trae[0].defaultThinkingLevel, 'high',
       'the Trae default the panel saved must be the one the host applies')
 
@@ -754,8 +715,12 @@ test('a saved source default thinking level reaches the declaration', () => {
       },
     })
     const qoder = host.internals.qoderDeclarationModels('cn')
+    assert.deepEqual(Array.from(qoder[0].thinkingLevels), ['max'])
     assert.equal(qoder[0].defaultThinkingLevel, 'max',
       'and the Qoder default must reach its declaration too')
+    host.read('settings = {}')
+    assert.equal(host.internals.traeDeclarationModels('cn')[0].defaultThinkingLevel, 'low')
+    assert.equal(host.internals.qoderDeclarationModels('cn')[0].defaultThinkingLevel, 'high')
   } finally {
     host.cleanup()
   }
@@ -791,15 +756,6 @@ test('a Trae helper slot with a variant suffix is not offered as a model', () =>
   }
 })
 
-/**
- * Two dictionary writes in flight at once both survive.
- *
- * A dictionary-shaped setting is read as a whole, edited and written back as a
- * whole. The panel's channels used to do that read before they wrote, so two
- * overlapping calls had the second overwrite the first with the stale copy it
- * had read, and the panel answered success for a change that was already gone.
- * The write queue makes the read part of the same serialised step.
- */
 test('two overlapping dictionary writes both survive', async () => {
   const host = loadHost({ settings: { creditReserves: {}, modelSelection: {} } })
   try {
@@ -817,13 +773,6 @@ test('two overlapping dictionary writes both survive', async () => {
   } finally { host.cleanup() }
 })
 
-/**
- * A write picks up what the host stored while it was waiting in the queue.
- *
- * The host's own settings dialog writes the same document the panel does. A
- * queued write that re-reads before it edits keeps that edit; one that trusted
- * the copy it read when the click happened would write it back out.
- */
 test('a queued write sees the edit the host made while it waited', async () => {
   const host = loadHost({ settings: { creditReserves: { 'account-a': 5 } } })
   try {
@@ -866,16 +815,6 @@ test('a dictionary write that loses a settings read race does not overwrite the 
   } finally { host.cleanup() }
 })
 
-/**
- * The host bounds the panel's save path already enforces are applied on the way
- * in too.
- *
- * A hand-edited or legacy settings document can carry a figure no save could
- * have produced. The read path used to fold those in verbatim: an unbounded
- * credit floor parked an account for good, an out-of-range token budget made the
- * host reject the whole provider declaration, and a stored model id longer than
- * the declaration can publish named a row nothing could route to.
- */
 test('a hand-edited settings document is held to the bounds the panel saves against', async () => {
   const host = loadHost({
     settings: {
@@ -921,17 +860,6 @@ test('a hand-edited settings document is held to the bounds the panel saves agai
   } finally { host.cleanup() }
 })
 
-/**
- * An empty model list disables every model for a vendor gateway too, and an
- * alias the user chose is never read as a placeholder catalog name.
- *
- * `enabledModelIds: []` means "disable everything" for the WorkBuddy catalog,
- * and the panel refuses to save it; for Trae and Qoder the same stored list used
- * to be read as unset, so the two settings with one meaning behaved oppositely.
- * Separately, the placeholder test was fed the display name, so an alias made
- * only of punctuation deleted the model from the roster, the picker and the
- * declaration.
- */
 test('an empty model list disables every model, and a punctuation alias keeps its model', async () => {
   const host = loadHost({ settings: { modelSelection: { 'trae:cn': { enabledModelIds: [] } } } })
   try {

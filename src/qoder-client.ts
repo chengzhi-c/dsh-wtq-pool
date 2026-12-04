@@ -449,7 +449,7 @@ function buildQoderChatBody(source: string, model: string, options: {
     aliyun_user_type: '',
     system: '',
     messages,
-    tools: toQoderTools(input['tools']),
+    tools: input['tool_choice'] === 'none' ? [] : toQoderTools(input['tools']),
     parameters,
     chat_context: {
       chatPrompt: '',

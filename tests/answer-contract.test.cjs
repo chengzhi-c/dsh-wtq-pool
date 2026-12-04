@@ -823,15 +823,6 @@ test('a Trae 4001 that arrives inside the stream still hands the turn over', asy
   } finally { await gateway.close() }
 })
 
-
-/**
- * A 5xx rotates to the next account instead of ending the turn.
- *
- * The first account in `priority` mode answers every request until something
- * takes it out of rotation. A persistent 500 on that account used to break the
- * loop and return 502 while healthy accounts behind it were never tried, so one
- * broken deployment could fail every turn for the rest of the session.
- */
 test('a 5xx rotates to the next account', async () => {
   const dirs = signInDirs('server', 2)
   const calls = []

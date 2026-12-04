@@ -59,16 +59,6 @@ test('the WorkBuddy account header renders its check-in and add-account buttons'
     ['pool.checkinAll', 'login.add'])
 })
 
-
-/**
- * A click can land after the automatic pass already collected the round.
- *
- * The panel's row was stale, so the click finds the round claimed and the host
- * answers `skipped` with `todayCheckedIn`. That is the state the user asked
- * for, and the card updates from the same answer, so the banner must report the
- * collection rather than "already collected today" - the wording that made the
- * click read as a failure until the panel was refreshed.
- */
 test('a click that finds the round already collected reports success', async () => {
   const { notes, adopted, calls, busyKeys } = await claim({ outcome: 'skipped', todayCheckedIn: true })
   assert.deepEqual(calls, [{ channel: 'xd.sourceCheckin', payload: { source: 'trae', accountId: 'account-a', region: 'cn' } }])

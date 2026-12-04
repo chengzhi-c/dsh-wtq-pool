@@ -77,17 +77,7 @@ test('WorkBuddy key retrieval does not inherit host runtime variables', async ()
 
 test('Qoder DPAPI resets PowerShell module search before loading a type', { skip: process.platform !== 'win32' }, async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/qoder-credentials.ts'), 'utf8')
-  const marker = 'const DPAPI_SCRIPT = `'
-  const start = source.indexOf(marker)
-  const reset = "$env:PSModulePath=[IO.Path]::Combine($env:SystemRoot,'System32\\\\WindowsPowerShell\\\\v1.0\\\\Modules')"
-  const resetIndex = source.indexOf(reset, start)
-  const addTypeIndex = source.indexOf('Add-Type', start)
-  assert.notEqual(start, -1)
-  assert.notEqual(resetIndex, -1, 'the script must reset PSModulePath itself')
-  assert.equal(resetIndex < addTypeIndex, true, 'the reset must run before Add-Type')
-
-  const scriptEnd = source.indexOf('`', start + marker.length)
-  const prefix = source.slice(start + marker.length, resetIndex + reset.length)
+  const [, prefix] = /const DPAPI_SCRIPT = `([^`]*?)^Add-Type/m.exec(source)
   const runtimePrefix = prefix.replaceAll('\\\\', '\\')
   const trustedRoot = fs.realpathSync.native('\\\\?\\GLOBALROOT\\SystemRoot')
   const powershell = path.join(trustedRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -98,13 +88,12 @@ test('Qoder DPAPI resets PowerShell module search before loading a type', { skip
         SystemRoot: trustedRoot,
         windir: trustedRoot,
         PATH: path.join(trustedRoot, 'System32'),
-        PSModulePath: path.join(trustedRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules'),
+        PSModulePath: os.tmpdir(),
       },
       windowsHide: true,
     }, (error, stdout) => error === null ? resolve(stdout) : reject(error))
   })
   assert.equal(output.trim(), path.join(trustedRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules'))
-  assert.notEqual(scriptEnd, -1)
 })
 
 test('fixed-volume PowerShell pins its module path before invoking cmdlets', { skip: process.platform !== 'win32' }, () => {

@@ -381,15 +381,6 @@ test('a path outside the plugin directory is refused however it is spelled', asy
   assert.ok(fs.existsSync(file), 'and the file survives')
 })
 
-/**
- * A finished login answers with the document the panel adopts.
- *
- * The panel paints whatever a channel hands back and holds no idle poll, so a
- * login that answered with a name and nothing else left the list showing the
- * pool as it was before the account landed. The toast said "added" beside an
- * unchanged list, which reads as a failed add, and the account had been written
- * and scanned all along.
- */
 test('only the current login writes credentials and returns the panel document', async (t) => {
   const vm = require('node:vm')
   const { createRequire } = require('node:module')
@@ -498,15 +489,6 @@ test('only the current login writes credentials and returns the panel document',
   }
 })
 
-/**
- * Deleting a panel sign-in has to forget what was recorded against its id.
- *
- * The id is a hash of the account's own identity, so signing the same account in
- * again produces the same id. A `disabledAccountIds` entry left behind came back
- * with the new sign-in: the account the user had just added was listed as switched
- * off, was never handed a request, and the panel gave no reason. Same for a credit
- * floor, which parks an account behind a reserve nobody re-entered.
- */
 test('a deleted account is not remembered as switched off when it is added again', async (t) => {
   const vm = require('node:vm')
   const { createRequire } = require('node:module')

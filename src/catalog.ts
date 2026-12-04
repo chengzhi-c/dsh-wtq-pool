@@ -40,20 +40,23 @@ export interface WorkBuddyModelInfo {
   supportsImages: boolean
 }
 
+const FLASH_KIMI_THINKING = { supportedEfforts: ['low', 'high', 'max'], defaultThinkingLevel: 'high' } as const
+
 /** Static fallback used before the first live catalog fetch in China. */
 export const FALLBACK_WORKBUDDY_MODELS_CN: readonly WorkBuddyModelInfo[] = [
-  { id: 'hy4flash-free', name: 'Hy4 Flash Free', contextWindow: 200_000, maxOutputTokens: 128_000, supportsImages: true },
-  { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 200_000, maxOutputTokens: 128_000, supportsImages: false },
-  { id: 'kimi-k3.1-pro', name: 'Kimi K3.1 Pro', contextWindow: 256_000, maxOutputTokens: 128_000, supportsImages: true },
+  { id: 'hy4flash-free', name: 'Hy4 Flash Free', contextWindow: 200_000, maxOutputTokens: 128_000,
+    supportsImages: true, supportedEfforts: ['high'], defaultThinkingLevel: 'high' },
+  { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 200_000, maxOutputTokens: 128_000,
+    supportsImages: false, ...FLASH_KIMI_THINKING, canDisableThinking: true },
+  { id: 'kimi-k3.1-pro', name: 'Kimi K3.1 Pro', contextWindow: 256_000, maxOutputTokens: 128_000,
+    supportsImages: true, ...FLASH_KIMI_THINKING },
 ]
 
 /** Static fallback used before the first live catalog fetch globally. */
 export const FALLBACK_WORKBUDDY_MODELS_GLOBAL: readonly WorkBuddyModelInfo[] = [
-  { id: 'deepseek-v4.1-flash-sg', name: 'DeepSeek V4.1 Flash SG', contextWindow: 200_000, maxOutputTokens: 128_000, supportsImages: false },
+  { id: 'deepseek-v4.1-flash-sg', name: 'DeepSeek V4.1 Flash SG', contextWindow: 200_000, maxOutputTokens: 128_000,
+    supportsImages: false, ...FLASH_KIMI_THINKING },
 ]
-
-/** The China fallback under the original export name. */
-export const FALLBACK_WORKBUDDY_MODELS = FALLBACK_WORKBUDDY_MODELS_CN
 
 /**
  * One model's user-editable fields, exactly as the panel's editor writes them.
@@ -180,6 +183,7 @@ export function applyOverride(
   if (override.supportsImages !== undefined) next.supportsImages = override.supportsImages
   if (override.thinkingLevels !== undefined && override.thinkingLevels.length > 0) {
     next.supportedEfforts = override.thinkingLevels
+    next.canDisableThinking = override.thinkingLevels.includes('off')
   }
   if (override.defaultThinkingLevel !== undefined) {
     next.defaultThinkingLevel = override.defaultThinkingLevel

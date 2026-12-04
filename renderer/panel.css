@@ -998,6 +998,8 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
 /* Each column scrolls on its own, so the roster stays put while a long sheet
    is scrolled. */
 .model-col > .model-rows {
+  /* Keep absolute screen-reader labels inside the list's scroll area. */
+  position: relative;
   /* The roster is a <ul>: its rows are list items, so the marker and the
      indentation the browser gives a list have to come off. */
   list-style: none;

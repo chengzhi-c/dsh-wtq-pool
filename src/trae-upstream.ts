@@ -365,7 +365,8 @@ export function prepareSoloBody(
     config_name: model,
     function: functionName ?? TRAE_SOLO_FUNCTION,
     stream: true,
-    ...Array.isArray(input['tools']) ? { tools: input['tools'] } : {},
+    // SOLO has no tool_choice field; withholding tools enforces the caller's none.
+    ...input['tool_choice'] !== 'none' && Array.isArray(input['tools']) ? { tools: input['tools'] } : {},
     ...wireEffort === undefined ? {} : { reasoning_effort: wireEffort },
     // Max mode is a separate window the upstream only serves when the request
     // asks for it (`v2_max_mode_enabled`, the flag Trae's own client sends when

@@ -28,37 +28,6 @@ function row(id, { dev, max, out = 32000, name = id } = {}) {
   }
 }
 
-
-/** A directory row in the shape `get_detail_param` answers with. */
-function row(id, { dev, max, out = 32000, name = id } = {}) {
-  return {
-    config_name: id,
-    display_config: { display_name: name, multimodal: false },
-    context_window_tokens: { dev, ...max === undefined ? {} : { max } },
-    model_detail_list: [{ max_tokens: out, prompt_max_tokens: dev - out }],
-  }
-}
-
-/** A directory row in the shape `get_detail_param` answers with. */
-function row(id, { dev, max, out = 32000, name = id } = {}) {
-  return {
-    config_name: id,
-    display_config: { display_name: name, multimodal: false },
-    context_window_tokens: { dev, ...max === undefined ? {} : { max } },
-    model_detail_list: [{ max_tokens: out, prompt_max_tokens: dev - out }],
-  }
-}
-
-/** A directory row in the shape `get_detail_param` answers with. */
-function row(id, { dev, max, out = 32000, name = id } = {}) {
-  return {
-    config_name: id,
-    display_config: { display_name: name, multimodal: false },
-    context_window_tokens: { dev, ...max === undefined ? {} : { max } },
-    model_detail_list: [{ max_tokens: out, prompt_max_tokens: dev - out }],
-  }
-}
-
 test('a Max tier above the default window is published beside it', () => {
   const { collectTraeSoloModels } = require('../src/trae-upstream.ts')
   assert.equal(typeof collectTraeSoloModels, 'function',
@@ -88,18 +57,6 @@ test('the strongest row wins regardless of which function answered first', () =>
   assert.equal(model.maxContextWindow, 1000000)
 })
 
-/**
- * A request at the default window never lands on a Max-only function.
- *
- * The candidate filter used to accept any answer that could *reach* the window,
- * Max tier included, and then pick the largest output budget. One row stating
- * `{dev:128000, max:1000000, out:16000}` beside a row stating
- * `{dev:256000, out:8000}` therefore published 256000 with the Max row's 16000
- * output and its function - so a request at 256000 had to be served by a function
- * whose own tier is 128000, i.e. on Max terms, for a window the user never raised.
- * The published output has to belong to an answer that serves the published
- * window on its own tier.
- */
 test('a default-window request is never served by a Max-only row', () => {
   const { collectTraeSoloModels, traeVariantFor } = require('../src/trae-upstream.ts')
   const byId = new Map()
@@ -213,18 +170,6 @@ test('a caller cannot smuggle its own extra_info past the flag', () => {
   assert.equal(body.extra_info, undefined)
 })
 
-/**
- * The Max flag on the wire follows the window the host holds, not the request.
- *
- * This is the half that had no test at all: `publishedWindowOf` -> `serving` ->
- * `v2_max_mode_enabled`. The gateway is driven through an injected `fetchImpl`,
- * so what is asserted is the JSON the upstream really receives.
- *
- * Max mode is billed on the larger tier's terms, so it must be asked for exactly
- * when the declared window exceeds the tier of the function that serves it - not
- * when the prompt happens to be short, and not when the directory has since
- * narrowed.
- */
 test('the Max flag is sent only when the declared window exceeds the serving tier', async () => {
   const { createTraeGateway } = require('../src/trae-gateway.ts')
   const directory = [
@@ -388,21 +333,6 @@ test('the Max tier publishes the budget of the function that serves it', () => {
     'and the raised tier states the budget of the function that serves it')
 })
 
-/**
- * A Trae row that states only the plan default is published with the measured
- * ceiling beside it, and a request at that ceiling goes out in Max mode.
- *
- * `context_window_tokens.dev` reads 200000 for models that then serve far more.
- * Measured against the live chat endpoint in Max mode, a 1005020-token prompt was
- * answered to `finish_reason: stop` on glm-5.3-flash and on deepseek-v4.1-flash,
- * and a 1350030-token prompt was refused with `4022 prompt tokens have exceeded the
- * maximum limit`. Reading only the default published every one of them at a fifth
- * of the room it has, and the panel's window field could not be raised past it.
- *
- * The claim under test runs through the module the gateway actually uses: the
- * roster carries the ceiling, and `traeVariantFor` answers a request above the
- * default with a variant it serves, which is what puts Max mode on the wire.
- */
 test('a directory row that states only the plan default still publishes the server ceiling', () => {
   const { collectTraeSoloModels: collect, traeVariantFor } = require('../src/trae-upstream.ts')
   const byId = new Map()
@@ -423,13 +353,6 @@ test('a directory row that states only the plan default still publishes the serv
   assert.ok(1000000 > serving.contextWindow, 'so a request at the ceiling asks for Max mode')
 })
 
-/**
- * A row that states a larger tier of its own keeps that figure.
- *
- * The directory is the upstream speaking about its own model, so it outranks a
- * ceiling measured on other models. Publishing 1M over a stated 400k would hand the
- * host a budget the row never offered.
- */
 test('a stated tier above the default outranks the measured ceiling', () => {
   const { collectTraeSoloModels: collect } = require('../src/trae-upstream.ts')
   const byId = new Map()

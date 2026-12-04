@@ -135,13 +135,6 @@ test('the sheet button toggles the editor and its roster mark', () => {
   assert.equal(context.selectedSheet, null, 'nothing is left recorded as open')
 })
 
-/**
- * The reported fault, second half: unticking a model left its row marked.
- *
- * Only an enabled model has a sheet, so a mark on an unticked row points at
- * nothing - and the recorded open sheet put it back on the next rebuild, which is
- * how a row the user had just taken out of the selection came back marked.
- */
 test('unticking a model clears the mark and the sheet it recorded', () => {
   const { context, model, advanced, drawn } = loadPanel()
   advanced.listeners.click()
@@ -159,14 +152,6 @@ test('unticking a model clears the mark and the sheet it recorded', () => {
   assert.equal(after.classList.contains('is-editing'), false, 'so a rebuild cannot mark it again')
 })
 
-/**
- * Opening a second sheet closes the first.
- *
- * The roster's mark means "this is the model whose editor is open", so two marked
- * rows cannot both be that. The case opens the first through the same button the
- * user presses, then the second, and reads the first row back - a build that only
- * sets `open` on the new row leaves two sheets expanded and two rows marked.
- */
 test('opening a second sheet closes the first, so one row stays marked', () => {
   const { context, roster, model } = loadPanel()
   const other = { id: 'kimi-k3', name: 'Kimi-K3', contextWindow: 200000, maxOutputTokens: 32000 }
@@ -250,13 +235,6 @@ function loadPanelWithButtons(id) {
   return { context, roster, model, saved }
 }
 
-/**
- * The other half of the report: saving or discarding left the sheet open and the
- * row marked, so the roster still said "being edited" after the edit was over.
- *
- * Both buttons end the draft, and a rebuilt draft restores `open` from
- * `selectedSheet`, so the record has to go with the draft.
- */
 test('saving a draft preserves a special model ID and closes its sheet', async () => {
   const { context, model, saved } = loadPanelWithButtons('__proto__')
   context.draft = context.draftFor([model], {})

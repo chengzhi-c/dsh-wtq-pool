@@ -26,6 +26,22 @@ for (const [source, abroad] of [['trae', 'ai'], ['qoder', 'global']]) {
   })
 }
 
+test('Trae keeps the desktop sign-in for check-in when the same account also uses the CLI', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wtq-trae-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const desktop = { edition: 'cn', source: 'desktop', path: path.join(root, 'storage.json') }
+  const cli = { edition: 'cn', source: 'cli', path: path.join(root, 'trae-jwt-token') }
+  const expires = Date.now() + 60_000
+  const payload = Buffer.from(JSON.stringify({ exp: Math.ceil(expires / 1000) + 3600, data: { user_id: 'fixture' } })).toString('base64url')
+  await fs.writeFile(cli.path, `fixture.${payload}.fixture`)
+  const store = expiredAt => fs.writeFile(desktop.path, JSON.stringify({ 'iCubeAuthInfo://icube.cloudide': JSON.stringify({ userId: 'fixture', token: 'fixture', expiredAt }) }))
+  const sources = async () => (await discoverTraeCredentials([desktop, cli], ['cn'])).credentials.map(c => c.source)
+  await store(expires)
+  assert.deepEqual(await sources(), ['desktop'])
+  await store(expires - 120_000)
+  assert.deepEqual(await sources(), ['cli'])
+})
+
 test('Trae keeps a shared Linux path in its original region unless the document identifies another', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wtq-scope-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))

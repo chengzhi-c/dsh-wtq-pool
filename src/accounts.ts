@@ -590,27 +590,25 @@ async function readDeletedSignInsFile(file: string): Promise<Map<string, Deleted
   const parsed = JSON.parse(await readFile(file, 'utf8')) as { entries?: unknown }
   const tombstones = new Map<string, DeletedSignIn>()
   const entries = parsed?.entries
-  if (entries === null || typeof entries !== 'object' || Array.isArray(entries)) return tombstones
+  if (entries === null || typeof entries !== 'object' || Array.isArray(entries)) {
+    throw new Error('deleted sign-in entries are not an object')
+  }
   for (const [id, value] of Object.entries(entries as Record<string, unknown>)) {
-    const record = deletedSignInFrom(value)
-    if (record !== undefined) tombstones.set(id, record)
+    tombstones.set(id, deletedSignInFrom(value))
   }
   return tombstones
 }
 
-function deletedSignInFrom(value: unknown): DeletedSignIn | undefined {
+function deletedSignInFrom(value: unknown): DeletedSignIn {
   const entry = value as Partial<DeletedSignIn> | null
-  if (entry === null || typeof entry !== 'object') return undefined
+  if (entry === null || typeof entry !== 'object') throw new Error('deleted sign-in entry is not an object')
   const digest = entry.tokenDigest
-  if (typeof digest !== 'string' || digest === '') return undefined
+  if (typeof digest !== 'string' || digest === '') throw new Error('deleted sign-in token digest is missing')
   const issued = entry.lastRefreshAtMs
   const deletedAt = entry.deletedAtMs
   const nonce = entry.nonce
   const alternates = Array.isArray(entry.alternates)
-    ? entry.alternates.flatMap((alternate) => {
-      const record = deletedSignInFrom(alternate)
-      return record === undefined ? [] : [record]
-    })
+    ? entry.alternates.map(deletedSignInFrom)
     : []
   return {
     tokenDigest: digest,
@@ -1455,15 +1453,19 @@ export async function readArchivedCredentials(file: string): Promise<{ stored: M
   } catch {
     throw new Error('credential archive is not valid JSON')
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return result
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('credential archive is not an object')
+  }
   const entries = (parsed as { entries?: unknown }).entries
-  if (!Array.isArray(entries)) return result
+  if (!Array.isArray(entries)) throw new Error('credential archive entries are not an array')
   const horizon = Date.now() - ARCHIVE_RETENTION_MS
   for (const entry of entries) {
-    if (typeof entry !== 'object' || entry === null) continue
-    const record = entry as Record<string, unknown>
-    if (typeof record['id'] !== 'string' || record['id'] === '') continue
-    if (typeof record['accessToken'] !== 'string' || record['accessToken'] === '') continue
+    const record = entry as Record<string, unknown> | null
+    if (record === null || typeof record !== 'object'
+      || typeof record['id'] !== 'string' || record['id'] === ''
+      || typeof record['accessToken'] !== 'string' || record['accessToken'] === '') {
+      throw new Error('credential archive entry is invalid')
+    }
     // Retention is measured from when the credential stops being usable at all,
     // not from when this file was last written: every archive write rewrites
     // the whole document, so a write-time stamp would never expire anything.

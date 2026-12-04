@@ -165,14 +165,6 @@ test('an expired sign-in the plugin wrote is still renewed on the expiry margin'
   }
 })
 
-/**
- * A delete that commits while the upstream is minting a rotation.
- *
- * The tombstone is older than the minted token, so ordering the two by issue
- * time reads this rotation as the user signing in again - exactly the record
- * `endsTombstone` would then clear. What the record names is this account, and
- * no scan has released it, so the rotation must not land in either copy.
- */
 test('a delete that lands during a refresh is not undone by the rotated token', async () => {
   const issuedAt = Date.now() - 7 * 60 * 60 * 1000
   const { pool, file, dataDir } = poolOver('delete-race', { issuedAgo: 7 * 60 * 60 * 1000 })
@@ -203,13 +195,6 @@ test('a delete that lands during a refresh is not undone by the rotated token', 
   }
 })
 
-/**
- * A tombstone that cannot be read is not a tombstone that is absent.
- *
- * The cache may be from before another pool recorded the delete. Returning it
- * as the answer let a rotation write the account back, and the next scan then
- * read the newer token as a re-login and cleared the record.
- */
 test('an unreadable delete record blocks the rotation instead of allowing it', async () => {
   const issuedAt = Date.now() - 7 * 60 * 60 * 1000
   const { pool, file, dataDir } = poolOver('delete-unreadable', { issuedAgo: 7 * 60 * 60 * 1000 })
@@ -256,11 +241,6 @@ test('an unreadable delete record blocks the rotation instead of allowing it', a
   }
 })
 
-/**
- * A write's temporary file is not another writer's to remove while it is young.
- * The rename would fail after the upstream already retired the previous token,
- * and the caller would keep that token only in memory or the archive.
- */
 test('a young sign-in temp is left for the write that created it', async () => {
   const directory = scratch('temp-age')
   const file = path.join(directory, 'workbuddy-panel-temp-uin.info')

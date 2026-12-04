@@ -68,11 +68,6 @@ export class SseDecoder {
       this.buffer = ''
       throw new Error('sse line exceeded ' + MAX_LINE_CHARS + ' characters without a newline')
     }
-    if (this.dataChars > MAX_DATA_CHARS) {
-      this.data = []
-      this.dataChars = 0
-      throw new Error('sse event exceeded ' + MAX_DATA_CHARS + ' characters of data without a separator')
-    }
     return events
   }
 
@@ -114,8 +109,13 @@ export class SseDecoder {
     if (value.startsWith(' ')) value = value.slice(1)
     if (field === 'event') this.event = value
     else if (field === 'data') {
-      this.data.push(value)
       this.dataChars += value.length + 1
+      if (this.dataChars > MAX_DATA_CHARS) {
+        this.data = []
+        this.dataChars = 0
+        throw new Error('sse event exceeded ' + MAX_DATA_CHARS + ' characters of data without a separator')
+      }
+      this.data.push(value)
     }
     return undefined
   }

@@ -40,15 +40,6 @@ function writeAccountSignIn(dir, uin, nickname) {
   }))
 }
 
-/**
- * Switching accounts in the global client must not lose the previous one.
- *
- * The global client writes one live file and no timestamped snapshot, so the
- * second sign-in overwrites the first and the pool used to see a single
- * account however many had signed in. The archive keeps the overwritten
- * credential, and the account keeps serving: an account switch replaces the
- * file, it does not revoke the token already issued from it.
- */
 test('an account overwritten by the next global sign-in is kept and keeps serving', async () => {
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
   const root = scratch('global-switch')
@@ -86,35 +77,27 @@ test('an account overwritten by the next global sign-in is kept and keeps servin
   )
 })
 
-/**
- * The archive writer reads the whole file, merges, and writes it back.
- * A damaged document used to read as empty, so the next scan saved only the
- * live sign-in and dropped every overwritten account the file still held.
- */
 test('a damaged credential archive is left untouched', async () => {
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
   const root = scratch('damaged-archive')
   const authDir = path.join(root, 'auth')
   const dataPath = path.join(root, 'data')
   writeAccountSignIn(authDir, 'uin-live', 'Live')
-  const pool = new WorkBuddyAccountPool({ authDirs: [authDir], dataPath: () => dataPath })
-  await pool.scan()
+  fs.mkdirSync(dataPath, { recursive: true })
   const archive = path.join(dataPath, 'credentials-archive.json')
-  const damaged = '{"version":1,"entries":['
-  fs.writeFileSync(archive, damaged)
-  writeAccountSignIn(authDir, 'uin-next', 'Next')
-  await pool.scan()
-  assert.equal(fs.readFileSync(archive, 'utf8'), damaged, 'a parse failure must not be rewritten as a smaller archive')
+  for (const damaged of [
+    '{"version":1,"entries":[', 'null', '{"version":1,"entries":{}}',
+    '{"version":1,"entries":[{"id":"fixture","accessToken":null,"refreshToken":"recoverable-fixture"}]}',
+  ]) {
+    fs.writeFileSync(archive, damaged)
+    const pool = new WorkBuddyAccountPool({ authDirs: [authDir], dataPath: () => dataPath })
+    assert.equal((await pool.scan()).length, 1)
+    writeAccountSignIn(authDir, 'uin-next', 'Next')
+    await pool.scan()
+    assert.equal(fs.readFileSync(archive, 'utf8'), damaged)
+  }
 })
 
-/**
- * The archive is worth exactly as long as the token it holds.
- *
- * An archived credential that has expired must stop being served, and one
- * whose only renewal path is gone with it must not be served either: both would
- * spend a request on a guaranteed 401. Keeping it listed would be reporting an
- * account the user cannot use.
- */
 test('an archived account stops serving once its token expires', async () => {
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
   const root = scratch('global-switch-expiry')
@@ -140,15 +123,6 @@ test('an archived account stops serving once its token expires', async () => {
   )
 })
 
-/**
- * A scan in flight when the auth directory is repointed must not put the old
- * directory's accounts back.
- *
- * `applyConfig` empties the pool the moment `authFile` moves, and the caller
- * then scans to refill it. A walk that started before the move used to end by
- * assigning the roster it had read from the previous directory, so the pool
- * kept serving sign-ins the user had pointed the plugin away from.
- */
 test('a repointed auth directory is not repopulated by the scan already running', async () => {
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
   const oldDir = writeSignIn(path.join(scratch('repoint'), 'old'))
@@ -420,13 +394,6 @@ for (const fails of [false, true]) test(`a manual rescan reads after the ${fails
   }
 })
 
-/**
- * A caller hang-up must tear the upstream body down.
- *
- * The header deadline detaches its own listener once the headers land, so a
- * client that stops waiting would otherwise leave the upstream generation
- * running to completion and spend the account's credits on output nobody reads.
- */
 test('a caller hang-up cancels the upstream body', async () => {
   const { withIdleWatchdog } = require('../src/upstream.ts')
   const controller = new AbortController()
@@ -444,13 +411,6 @@ test('a caller hang-up cancels the upstream body', async () => {
   await assert.rejects(() => reader.read(), 'the relayed stream must fail rather than hang')
 })
 
-/**
- * An error body abandoned at the size limit must be cancelled.
- *
- * Only the timeout path used to cancel, so an oversized error page left the
- * upstream response unconsumed and its socket held until undici or the peer
- * gave up.
- */
 test('an error body past the size limit is cancelled', async () => {
   const { readErrorBody } = require('../src/upstream.ts')
   let cancelled = false
@@ -489,13 +449,6 @@ test('a nested message does not overwrite the envelope\'s actionable sentence', 
     'queue full', 'a message that is only a JSON wrapper is still replaced by the inner sentence')
 })
 
-/**
- * A caller hang-up must release an error body too.
- *
- * The headers deadline detaches its own listener once the headers land, so a
- * cancelled turn used to wait out the whole error-body deadline with the
- * upstream socket still open.
- */
 test('a caller hang-up releases an error body', async () => {
   const { readErrorBody } = require('../src/upstream.ts')
   const controller = new AbortController()
@@ -692,19 +645,13 @@ test('a finished Qoder turn does not wait for the socket to close', async () => 
   assert.equal(cancelled, true, 'the upstream stream is released with the relay')
 })
 
-/**
- * The roster's provenance decides what may be said about a saved selection:
- * only a roster the vendor answered with can retire a model id.
- *
- * The static fallback is this plugin's own guess. Judging against it reported
- * every model the vendor had added since the fallback was written as retired,
- * so the panel replaced the user's choice with the fallback's list and said so
- * on every start.
- */
 test('the catalog knows whether its roster came from the upstream', () => {
   const { WorkBuddyCatalog } = require('../src/catalog.ts')
   const catalog = new WorkBuddyCatalog()
   assert.equal(catalog.hasLiveRoster(), false, 'the static fallback is not a live roster')
+  const flash = catalog.visible().find(model => model.id === 'deepseek-v4.1-flash')
+  assert.deepEqual(flash.supportedEfforts, ['low', 'high', 'max'], 'a restored session has a thinking menu before the first directory read')
+  assert.equal(flash.defaultThinkingLevel, 'high')
   catalog.update([{ id: 'glm-5.3', name: 'GLM-5.3', contextWindow: 200000, maxOutputTokens: 128000, supportsImages: true }])
   assert.equal(catalog.hasLiveRoster(), true, 'a roster the upstream answered with is live')
   const empty = new WorkBuddyCatalog()
@@ -756,13 +703,7 @@ test('a plain-text upstream body is redacted before it is relayed', () => {
   const envelope = liftUpstreamMessage(JSON.stringify({ error: 'bad token ' + token }))
   assert.doesNotMatch(envelope, new RegExp(token), 'a parsed envelope is redacted as before')
 })
-/**
- * A Qoder signature draws its own request id.
- *
- * The id inside the signed payload and the request-id header are independent
- * draws; collapsing them changes the bytes on every request and no other test
- * would see it.
- */
+
 test('a Qoder signature draws its own request id', () => {
   const { buildCosyAuthHeaders } = require('../src/qoder-upstream.ts')
   const credential = { userID: 'user-1', token: 'token-1', name: 'n', email: 'e@example.com', machineID: 'machine-1' }
@@ -774,7 +715,6 @@ test('a Qoder signature draws its own request id', () => {
   assert.notEqual(call()['X-Request-Id'], headers['X-Request-Id'], 'and each request draws a new one')
 })
 
-
 test('a Trae zero expiry string stays undated instead of becoming January 2000', () => {
   const { normalizeTraeCredential } = require('../src/trae-discovery.ts')
   const parse = expiredAt => normalizeTraeCredential({ token: 'fixture', userId: 'fixture', expiredAt }, 'cn', 'desktop').expiresAtMs
@@ -782,3 +722,89 @@ test('a Trae zero expiry string stays undated instead of becoming January 2000',
   assert.equal(parse('1800000000'), 1800000000000)
   assert.equal(parse('2027-01-01T00:00:00Z'), Date.parse('2027-01-01T00:00:00Z'))
 })
+
+const { prepareSoloBody } = require('../src/trae-upstream.ts')
+const { QoderUpstreamClient } = require('../src/qoder-client.ts')
+const { createQoderGateway } = require('../src/qoder-gateway.ts')
+
+function decodeQoderBody(body) {
+  const encoded = Buffer.from(body).toString()
+  const third = Math.floor(encoded.length / 3)
+  const unrotated = encoded.slice(encoded.length - third) + encoded.slice(third, encoded.length - third) + encoded.slice(0, third)
+  const alphabet = '_doRTgHZBKcGVjlvpC,@aFSx#DPuNJme&i*MzLOEn)sUrthbf%Y^w.(kIQyXqWA!$'
+  const standard = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/='
+  const base64 = [...unrotated].map(character => standard[alphabet.indexOf(character)]).join('')
+  return JSON.parse(Buffer.from(base64, 'base64').toString())
+}
+
+for (const vendor of ['Trae', 'Qoder']) {
+  test(`${vendor} honors tool_choice none without losing conversation history`, async () => {
+    const messages = [
+      { role: 'user', content: 'What is the result?' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'lookup', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'call-1', content: '42' },
+    ]
+    const request = {
+      model: 'fixture', messages,
+      tools: [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object', properties: {} } } }],
+    }
+    let sent
+    const client = new QoderUpstreamClient({
+      region: 'cn', credential: async () => ({ userID: 'fixture-user', token: 'fixture-token' }),
+      fetchImpl: async (_url, init) => {
+        sent = decodeQoderBody(init.body)
+        return new Response('data: [DONE]\n\n')
+      },
+    })
+    const wire = async choice => {
+      const body = JSON.stringify({ ...request, ...choice === undefined ? {} : { tool_choice: choice } })
+      if (vendor === 'Trae') return JSON.parse(prepareSoloBody(body))
+      const answer = await client.chatStream(body, 'fixture')
+      assert.equal(answer.ok, true)
+      await answer.response.text()
+      return sent
+    }
+    assert.equal((await wire(undefined)).tools.length, 1)
+    const restricted = await wire('none')
+    assert.equal(restricted.tools?.length ?? 0, 0, 'a disabled tool must not be registered upstream')
+    assert.equal(restricted.messages.length, 3)
+    assert.equal(restricted.messages[2].tool_call_id, 'call-1')
+  })
+}
+
+for (const code of [401, 403]) {
+  test(`Qoder rotates past an in-stream ${code} without relying on English error text`, async () => {
+    const credentials = [
+      { userID: 'refused', token: 'fixture-refused' },
+      { userID: 'healthy', token: 'fixture-healthy' },
+    ]
+    const attempts = [], held = []
+    const gateway = createQoderGateway({
+      region: 'cn', credentials: async () => credentials,
+      onAttemptFailure: credential => held.push(credential.userID),
+      fetchImpl: async (url, init) => {
+        if (String(url).includes('/model/list')) {
+          return Response.json({ chat: [{ key: 'fixture', display_name: 'Fixture' }] })
+        }
+        const user = new Headers(init.headers).get('cosy-user')
+        attempts.push(user)
+        return new Response(user === 'refused'
+          ? `data: ${JSON.stringify({ body: { choices: [] }, code, message: 'Access denied' })}\n\n`
+          : 'data: {"choices":[{"delta":{"content":"healthy answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } })
+      },
+    })
+    try {
+      await gateway.ready
+      const answer = await fetch(gateway.baseUrl() + '/v1/chat/completions', {
+        method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' },
+        body: JSON.stringify({ model: 'fixture', messages: [{ role: 'user', content: 'hi' }] }),
+      })
+      const body = await answer.text()
+      assert.equal(answer.status, 200, body)
+      assert.match(body, /healthy answer/)
+      assert.deepEqual(attempts, ['refused', 'healthy'])
+      assert.deepEqual(held, ['refused'])
+    } finally { await gateway.close() }
+  })
+}

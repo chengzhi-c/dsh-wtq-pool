@@ -106,7 +106,7 @@ test('a draft carried across a refresh is clamped to the ceiling that is left', 
 
 test('model controls preserve a valid output budget and editable thinking default', () => {
   const model = { id: 'fixture', nativeContextWindow: 128000, maxContextWindow: 1000000,
-    nativeMaxOutputTokens: 64000, maxOutputAtCeiling: 16000, nativeThinkingLevels: ['low', 'high'] }
+    nativeMaxOutputTokens: 64000, maxOutputAtCeiling: 16000, nativeThinkingLevels: ['low', 'high'], defaultThinkingLevel: 'high' }
   const nodes = node => [node, ...node.children.flatMap(nodes)]
   for (const gesture of ['input', 'preset']) {
     const entry = { alias: '', window: null, output: 32000, levels: null, defaultLevel: null,
@@ -115,9 +115,10 @@ test('model controls preserve a valid output budget and editable thinking defaul
     const controls = nodes(sheet)
     const select = controls.find(node => node.tagName === 'select')
     assert.deepEqual(select.children.map(option => option.value), ['low', 'high'])
-    select.value = 'high'
+    assert.equal(select.value, 'high', 'the untouched selector shows the catalog default')
+    select.value = 'low'
     select.listeners.change()
-    assert.equal(entry.defaultLevel, 'high')
+    assert.equal(entry.defaultLevel, 'low')
     assert.equal(controls.filter(node => node.attributes['aria-label'] === 'models.maxOutput').length, 1)
     if (gesture === 'input') {
       const input = controls.find(node => node.attributes['aria-label'] === 'models.window')

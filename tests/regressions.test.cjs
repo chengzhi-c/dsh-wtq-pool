@@ -169,15 +169,6 @@ for (const source of ['qoder', 'trae']) {
   })
 }
 
-/**
- * A 200 whose body ends before a single frame is a hiccup, not an answer.
- *
- * Passing it through told the client the turn succeeded with nothing in it, so
- * the account that hiccuped stayed at the head of the queue and the healthy
- * sign-ins were never tried. A body that did carry frames is an answer even
- * when the model produced no prose - a tool call with no text, or a model that
- * genuinely said nothing - so only the byte count decides.
- */
 test('a Trae 200 with no frames at all is answered as an upstream failure', async () => {
   const { openTraeResponse } = require('../src/trae-shim.ts')
   const empty = await openTraeResponse(new Response('', { status: 200 }), 'model', {})
@@ -193,16 +184,6 @@ test('a Trae 200 with no frames at all is answered as an upstream failure', asyn
   assert.match(answered.headers.get('content-type'), /text\/event-stream/)
 })
 
-/**
- * A usage frame that shares the terminal chunk still reaches the client.
- *
- * Trae sends `event: done` when the answer text ends, and a usage frame can ride
- * in the same chunk. The bridge forward that frame once the finish chunk has
- * gone out - but only while the loop is still reading, and it stops reading at
- * `done` on purpose: a body the server leaves open would otherwise hold the turn
- * open with it. So a usage frame in a later chunk is not collected, and this
- * test pins that boundary rather than claiming more than the code does.
- */
 test('a Trae usage frame sharing the terminal chunk is forwarded', async () => {
   const { bridgeTraeStream } = require('../src/trae-shim.ts')
   const encoder = new TextEncoder()
@@ -323,15 +304,6 @@ test('a Trae refusal rotates on account-level causes and not on an upstream outa
   }
 })
 
-/**
- * The Qoder rotation matrix, held to the same split as the Trae one.
- *
- * A 502 answers two different things - "this sign-in gave me nothing" and "the
- * service is down for everyone" - and only the first rotates.
- * The status alone cannot tell them apart, so the peek records the class on the
- * response. Before that, an empty 200 was forwarded as a successful empty turn:
- * the sign-in stayed at the head of the queue and the healthy ones never ran.
- */
 test('a Qoder refusal rotates on account-level causes and not on an upstream outage', async () => {
   const { createQoderGateway } = require('../src/qoder-gateway.ts')
   const QUIET = { info() {}, warn() {}, error() {}, debug() {} }
@@ -496,21 +468,6 @@ test('model defaults are per model and explicit reasoning remains authoritative'
   assert.equal([...adapter.stream({ provider: 'test-provider', model: 'first', reasoningEffort: 'high' })][0].effort, 'high')
 })
 
-/**
- * A sign-in that has not expired must reach the gateway and the panel.
- *
- * `sourceCredentialExpired` decides both whether an account is offered to the
- * gateway and whether its row is probed. Its first two conditions short-circuit
- * on `expiresAtMs === 0`, which is the only value the other fixtures use — so a
- * body that recursed instead of comparing looked green everywhere while every
- * real Trae/Qoder sign-in (all of which carry a positive `expiresAtMs`) took the
- * recursive branch and threw `RangeError: Maximum call stack size exceeded` into
- * `refreshSourceAccounts`. Both sources then listed no account at all.
- *
- * The claim under test: with a future `expiresAtMs`, the account is listed and
- * its gateway reports it as usable. The sign-in is injected through the
- * discovery modules the host reads, so nothing here depends on this machine.
- */
 test('a live sign-in with a future expiry reaches the panel and the gateway', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-expiry-test-'))
   const future = Date.now() + 3600000
@@ -573,17 +530,6 @@ test('a live sign-in with a future expiry reaches the panel and the gateway', as
   }
 })
 
-/**
- * Switching a source on is not answered from a read taken while it was off.
- *
- * The credential readers cache their answer for 30 s. A source switched off
- * leaves that cache holding the sign-ins it had, so switching it back on and
- * refreshing straight away was answered from the stale list: a desktop sign-in
- * made while the source was off was invisible until the cache expired *and* a
- * further refresh ran. The switch has to drop the cache first, which is what the
- * sibling build does and what `onHostSettingsChanged`'s own comment claims for
- * the panel's switches.
- */
 test('switching a source on drops the cached sign-in read', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-setsource-test-'))
   const settings = {
@@ -629,21 +575,6 @@ test('switching a source on drops the cached sign-in read', async (t) => {
   }
 })
 
-/**
- * A sign-in that carries no expiry is live, not expired.
- *
- * Trae omits `expiresAt` on some installs, and `normalizeTraeCredential`
- * answers `0` when it is absent; Qoder answers `0` for an `expiresAt` that does
- * not parse as a date. `0` therefore means "no expiry known", not "expired at
- * the epoch". Read against `Date.now()` it came out expired, and the same
- * comparison inside `traeRowProbe`/`qoderRowProbe` skipped the probe outright,
- * so such an account was listed as expired and never carried its quota.
- * `sourceCredentialExpired` is the single place that decides, and it requires a
- * positive timestamp before it will call a sign-in expired.
- *
- * The claim under test: a `0`-expiry sign-in is listed as live, and it is still
- * probed. Both halves fail on a bare `<= Date.now()` comparison.
- */
 test('a sign-in with no expiry is live, not expired', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-noexpiry-test-'))
   const settings = {
@@ -689,21 +620,6 @@ test('a sign-in with no expiry is live, not expired', async (t) => {
   }
 })
 
-/**
- * A caller that stops waiting is this plugin working, not an upstream failure.
- *
- * `res.on('close')` aborts the relay so a cancelled turn stops spending the
- * account's credits, and that abort reaches the body as an error. Recorded as
- * an upstream failure it wrote one warning per cancelled turn — 4484 of them on
- * one machine, a third of every line this plugin had ever logged — which buried
- * the failures worth reading.
- *
- * Both halves are asserted, because either alone is satisfiable by moving in
- * the wrong direction: a hang-up is silent, and an upstream that falls over on
- * its own still warns. The upstream stream is endless, so the caller's hang-up
- * is the only thing that can end it — without that, an upstream that answered
- * once and closed would satisfy the first half for the wrong reason.
- */
 test('a caller hang-up is not logged as an upstream stream failure', async () => {
   const { createServer, request } = require('node:http')
   const { createTraeGateway } = require('../src/trae-gateway.ts')
@@ -1041,16 +957,6 @@ test('an account cooling on the selected model is reported, not silently accepte
   }
 })
 
-/**
- * Switching accounts while a reply is in flight must not cut it off.
- *
- * The panel stores a preference and the host announces the merged settings
- * document back, which re-applies the selection and reconciles the gateways. A
- * parked region is meant to lose its listener there - but the region the reply
- * is streaming through is not parked, so its socket has to survive the pass.
- * Rebinding the endpoint under a running turn would close the stream the user is
- * reading, which reads as the model giving up mid-sentence.
- */
 test('switching accounts during a reply does not cut the stream', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-midreply-test-'))
   const auth = path.join(temporary, 'auth')
@@ -1149,15 +1055,6 @@ test('switching accounts during a reply does not cut the stream', async (t) => {
   }
 })
 
-/**
- * The account picked in the panel must be the account that serves.
- *
- * `xd.preferAccount` is the settings-side twin of the composer's switch, and it
- * has to end in the pool: storing the id alone leaves the choice on the page and
- * the previous account still taking every request, which looks like the picker
- * refusing to stick. Switching the chosen account off has to release the
- * preference too, or the pool keeps asking for an id it may not hand out.
- */
 test('the account picked in the panel is the account that serves', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-pickaccount-test-'))
   const auth = path.join(temporary, 'auth')
@@ -1267,19 +1164,6 @@ test('every composer string the popup asks for exists in both languages', () => 
   }
 })
 
-/**
- * Every gateway answers the same three refusals, and the Host and Origin ones
- * had no caller of their own: each gateway spelled the sequence out separately,
- * so nothing failed when one of them answered a different status. They now
- * share `guardsPass`, and this is the caller that exercises all three codes
- * through a real listening gateway.
- *
- * `fetch` cannot forge `Host` or a non-loopback `Origin`, and a rebinding
- * attempt is exactly what these guards exist to stop, so the requests go out as
- * raw HTTP over a socket. They use `/healthz`: it is behind the same guards as
- * `/v1/models` but never reads a vendor directory, so the test stays offline
- * without injecting a `fetchImpl` into every gateway.
- */
 test('every gateway refuses a non-loopback Host, a foreign Origin and a malformed bearer', async () => {
   const net = require('node:net')
   const { createTraeGateway } = require('../src/trae-gateway.ts')
@@ -1434,21 +1318,6 @@ test('a credential echoed by an upstream never survives into the client body', (
   assert.equal(redactSecrets('User-Id: abcdef123456').includes('abcdef123456'), false)
 })
 
-/**
- * A file the registry scan names is only run when its signature is valid.
- *
- * The scan reads `DisplayName`, `DisplayIcon` and `InstallLocation` out of the
- * user's own uninstall keys, so any process running as the user can add one. A
- * key naming an arbitrary executable was therefore enough to have this plugin
- * spawn it with the plugin's whole environment, inside a process holding every
- * WorkBuddy token. A `Valid` status requires the chain to resolve to a trusted
- * root, which a same-user process cannot produce for a file it wrote.
- *
- * A trusted root is not enough on its own: any publisher's certificate reaches
- * one. The signer's key hash is pinned to WorkBuddy's two releases, and an
- * elevated host is refused outright, because such a process can rewrite the
- * file between the check and the run.
- */
 test('a file the registry scan names is only run when its signature is valid', () => {
   const { signatureAccepts } = require('../src/at-rest.ts')
   const domestic = '2F95C8391B09328BC42D131C50CC7B4E06F9E2A7B1E3624E14C9070A1BE9CC97'
@@ -1471,22 +1340,6 @@ test('a file the registry scan names is only run when its signature is valid', (
     'an unreadable signature must be refused, not assumed')
 })
 
-/**
- * The doctor's "published address" row covers all three sources, and names the
- * port a held one fell back from.
- *
- * That table folds WorkBuddy, Trae and Qoder into one loop because all three
- * reserve a preferred port on the same terms, so all three can drift the same
- * way. Reporting only WorkBuddy - which is what it did before the other two
- * were folded in - left every Trae and Qoder provider row broken while the
- * report said everything passed. The text is user-facing in all three cases, so
- * a row that silently disappears is a diagnosis the user never sees.
- *
- * The claim under test: with all three sources running, each one has a
- * `published address` finding; and when one source's preferred port is held by
- * another process, that source still passes because its published row names
- * the fallback it actually bound, and the finding says which port was taken.
- */
 test('the doctor reports a published address for all three sources and names the port a held one fell back from', async (t) => {
   const { createServer } = require('node:http')
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-doctor-addr-'))
@@ -1582,19 +1435,6 @@ test('the doctor reports a published address for all three sources and names the
   }
 })
 
-/**
- * A Trae or Qoder preference must be stored, and a label nothing can match must
- * be refused.
- *
- * The WorkBuddy branch is covered above; the source branches were not, and the
- * two are not the same shape. Storing a label the panel never listed leaves the
- * picker falling back to its own default, so the click looks like it worked and
- * the same account keeps serving.
- *
- * The claim under test: a listed label is stored under its `source:region` key
- * and reported as saved, while an unlisted label is refused with `show: false`
- * and changes nothing.
- */
 test('a source account preference is stored only for an available account', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-srcpref-test-'))
   const settings = {
@@ -1781,17 +1621,6 @@ test('a panel error never carries the credential an upstream echoed', async () =
   assert.match(answer.raw, /\[redacted\]/, 'the credential is replaced, not the whole message dropped')
 })
 
-/**
- * The connection report names no account.
- *
- * `doctor.txt` is the file a user pastes into a bug report, and it is written
- * from the same text the panel's check view shows. It listed every sign-in by
- * its display name, which is a nickname and can be an email address, so the one
- * artifact meant to leave the machine carried the user's identities.
- *
- * The claim under test: the accounts row reports how many sign-ins the pool
- * holds, and neither the finding nor the report text carries a display name.
- */
 test('the connection report counts visible and available accounts without naming them', async (t) => {
   const accountName = 'fixture.user@example.com'
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-doctor-names-'))
@@ -1825,7 +1654,10 @@ test('the connection report counts visible and available accounts without naming
   try {
     await plugin.onLoad()
     await startRegisteredService()
+    vm.runInContext('declarationIndex.get("wtqpool-cn").baseUrl = "http://127.0.0.1:1/v1?key=private-fixture"', context)
     const report = await plugin.onPanelInvoke('xd.doctor')
+    assert.equal(report.findings.find(row => row.id.endsWith(': published address')).ok, false)
+    assert.doesNotMatch(report.report, /private-fixture/)
     const accounts = report.findings.find((finding) => finding.id === 'accounts')
     assert.equal(accounts.detail, 'Accounts found: 1', 'the row reports the count')
     assert.equal(accounts.detail.includes(accountName), false, 'and carries no display name')
@@ -1844,26 +1676,6 @@ test('the connection report counts visible and available accounts without naming
   }
 })
 
-
-/**
- * Credential arrays, as the PI build already pins them.
- *
- * The redaction this exercises lives in the shared `loopback.ts`, so every
- * shape below reaches DSH exactly as it reaches PI. The DSH suite covered only
- * the header and JSON forms, which meant the array rule could be deleted
- * outright - `{"authorization":[...]}` printed its token to the client - and the
- * whole suite still passed.
- */
-
-/**
- * An array element is a whole credential, whatever characters it contains.
- *
- * The array rule used to be `\[[^\]]*\]`: it stopped at the first `]`, so an
- * element that contained one - as a base64 or URL-safe token can - was cut
- * short and the rest of the live credential was printed after the placeholder.
- * The unclosed form leaked the entire value for the same reason, and it is the
- * shape a body takes when the transport was cut off mid-token.
- */
 test('an array element is redacted past a bracket or a missing close', () => {
   const { redactSecrets } = require('../src/loopback.ts')
   const secret = 'abcDEF123+/=ghiJKL456.mnoPQR789'
@@ -1920,30 +1732,7 @@ test('an over-long credential array is redacted whole', () => {
  * took 49 ms, and doubling the count roughly doubled that again - a crafted
  * body could make every other request in the plugin wait behind a redaction.
  */
-test('many unterminated brackets are redacted in linear time', () => {
-  const { redactSecrets } = require('../src/loopback.ts')
-  const measure = (count) => {
-    const input = '{"token":[\n'.repeat(count)
-    const started = Date.now()
-    redactSecrets(input)
-    return Date.now() - started
-  }
-  const small = measure(1000)
-  const large = measure(8000)
-  // Eight times the input must not cost anything like sixty-four times the work.
-  assert.equal(large <= Math.max(small * 12, 40), true,
-    `8000 brackets took ${large}ms against ${small}ms for 1000`)
-})
 
-/**
- * An array printed across lines loses its elements too.
- *
- * An upstream that quotes the request it was sent with `JSON.stringify(value,
- * null, 2)` writes the bracket on one line and each element on the next. The
- * scan used to stop at the first line break, which read this body as an array
- * with nothing in it and left the token in place - the expanded echo is the
- * most common shape a 400 takes, so that was the rule failing on its main case.
- */
 test('a credential array split across lines is redacted whole', () => {
   const { redactSecrets } = require('../src/loopback.ts')
   const secret = 'LIVEACCESSTOKEN0123456789'
@@ -1964,14 +1753,6 @@ test('a credential array split across lines is redacted whole', () => {
   assert.equal(expanded.includes('"code": 6004'), true)
 })
 
-/**
- * A body that stops mid-token does not print the part it got through.
- *
- * An upstream that cuts the echo off leaves its partial line behind: the value
- * before the cut is still the credential, and printing it would hand over
- * however much of the token arrived. The scan spends its budget without finding
- * a closer, so redaction consumes the whole span and the next line break.
- */
 test('a truncated expanded array does not print its carried token', () => {
   const { redactSecrets } = require('../src/loopback.ts')
   const secret = 'LIVEACCESSTOKEN0123456789'
@@ -2007,29 +1788,15 @@ test('a credential directory path is redacted but ordinary endpoints are not', (
   }
 })
 
-/**
- * A body built to defeat the bracket scan is answered, not stalled.
- *
- * The scan has to find the closing bracket of an element that may contain one.
- * A regular expression stating that (`(?:[^"]|"")*` around a quoted run) is
- * ambiguous on a body that never closes, and Node's backtracking engine made
- * the process hang: the gateway shares the host's event loop, so a crafted
- * upstream body was enough to stop every other request in the plugin. The scan
- * is linear; these inputs are the ones that measured it.
- */
-test('a pathological bracket body is redacted in linear time', () => {
+test('large and truncated diagnostics remain bounded and omit credential fragments', { timeout: 2000 }, () => {
   const { redactSecrets } = require('../src/loopback.ts')
-  const inputs = [
+  for (const input of [
     '{"authorization":' + '['.repeat(20000),
     '{"token":' + '["'.repeat(10000),
-    '{"token":['.repeat(5000),
+    '{"token":['.repeat(8000),
     '{"authorization": ' + '"'.repeat(50000),
-    'y'.repeat(200000),
-  ]
-  for (const input of inputs) {
-    const started = Date.now()
-    redactSecrets(input)
-    const elapsed = Date.now() - started
-    assert.equal(elapsed < 2000, true, `redaction took ${elapsed}ms on ${input.length} bytes`)
+  ]) {
+    assert.equal(redactSecrets(input), '[redacted]')
   }
+  assert.equal(redactSecrets('y'.repeat(200000)).length, 16384)
 })

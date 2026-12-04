@@ -399,12 +399,6 @@ test('an abandoned reclaim is recovered once its claim can be removed', async ()
   }
 })
 
-/**
- * An abandoned record is keyed by path, not by the lock that was there when it
- * was written. Another process may have reclaimed the path since and created a
- * live lock; with the file unreadable there is no token to prove otherwise, so
- * deleting it would let both processes into the critical section.
- */
 test('an abandoned record does not claim an unreadable lock under another owner', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wtq-lock-abandoned-other-'))
   const lock = path.join(directory, 'document.lock')
@@ -491,11 +485,6 @@ test('an unreadable live claim is not treated as abandoned', async () => {
   }
 })
 
-/**
- * A terminal claim whose file cannot be deleted used to leave room for the
- * next generation on every retry: a temporary denial turned into a directory
- * growing by one claim per 25 ms for the whole wait.
- */
 test('a terminal claim that cannot be removed stops new generations', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wtq-lock-claim-denied-'))
   const lock = path.join(directory, 'document.lock')
@@ -600,14 +589,6 @@ test('main lock release retries a transient failure and reports an exhausted rel
   })
 })
 
-/**
- * A release that cannot delete its file must not lock this process out of it.
- *
- * The record left behind names this live pid and its own start time, so every
- * later acquire read it as a held lock and timed out for the rest of the
- * process's life - no credential archive or tombstone write could land again.
- * Marking the record abandoned is what lets the stale path reclaim it.
- */
 test('a release that cannot delete the lock leaves it recoverable', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wtq-lock-selfrelease-'))
   const lock = path.join(directory, 'document.lock')

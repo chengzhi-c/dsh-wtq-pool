@@ -162,8 +162,8 @@ export function classifyQoderFailure(failure: QoderFailure): { status: number; k
       error: new QoderQueueRejection(queueSeconds(frame), failure.message),
     }
   }
-  if (/Login expired|TOKEN_EXPIRE|token is not active/i.test(text) || code === '105') {
-    return { status: 401, kind: 'authentication', error: new QoderSignInExpiredError(failure.message) }
+  if (/Login expired|TOKEN_EXPIRE|token is not active/i.test(text) || code === '105' || code === '401' || code === '403') {
+    return { status: code === '403' ? 403 : 401, kind: 'authentication', error: new QoderSignInExpiredError(failure.message) }
   }
   if (code === '1210') {
     return { status: 400, kind: 'client', error: new Error(failure.message) }

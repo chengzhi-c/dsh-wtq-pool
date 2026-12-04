@@ -67,16 +67,6 @@ for (const source of ['trae', 'qoder']) {
   })
 }
 
-/**
- * A partial startup republishes only the rows of gateways that are still warming.
- *
- * A Qoder gateway whose directory has not answered yet is the one case a row is
- * republished for: dropping it would cost a roster the gateway already had. One
- * that has answered and published nothing is definitively signed out or
- * unreachable, so its saved row must go - keeping it published a stale model
- * list for as long as the source stayed switched on, and the client kept
- * picking a model the account could no longer serve.
- */
 test('a partial startup keeps the row of a warming gateway and drops an answered one', () => {
   const source = fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')
   const fn = sourceFunction(source, 'syncDeclaration')
@@ -139,17 +129,6 @@ test('a cold source keeps its saved row at the preferred port', () => {
   ])
 })
 
-/**
- * A gateway that answered on the placeholder has nothing to republish.
- *
- * The placeholder is the address a runtime is created with, before its listener
- * binds. A gateway still sitting on it has tried and failed to bind, so
- * republishing its saved roster would point the host at a port nothing is
- * listening on - every request refused, while the panel reports no drift.
- * WorkBuddy's branch always refused that case; the Trae and Qoder branches
- * published their preferred port instead, which is the same dead address for
- * those sources.
- */
 test('a gateway stuck on the placeholder does not republish its saved row', () => {
   const source = fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')
   const functions = ['syncDeclaration', 'warmingDescriptor']
@@ -184,16 +163,6 @@ test('a gateway stuck on the placeholder does not republish its saved row', () =
   }
 })
 
-/**
- * What "warming" means, decided by the real function rather than a stub of it.
- *
- * The case above pins `syncDeclaration` against a `warmingGatewayIds` it
- * provides itself, so it does not say which runtimes count as warming.
- * This one runs the shipped function over a fake runtime map: a runtime that is
- * still connecting has not landed its roster yet, so its row is worth
- * republishing; a runtime that has settled signed out has answered, and its row
- * is a stale model list for as long as the source stays switched on.
- */
 test('a runtime still connecting is warming and a settled signed-out one is not', () => {
   const source = fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')
   const fn = sourceFunction(source, 'warmingGatewayIds')
@@ -1139,13 +1108,6 @@ test('DSH manual credit refresh restarts polling from the fresh answer', async (
   assert.equal(restarted, 1, 'a manual read must not leave unread credits on the slow timer')
 })
 
-/**
- * A failing model roster is retried a bounded number of times per gateway.
- *
- * The previous chain re-armed itself every retry, and each retry triggered a
- * refresh pass whose failures started the chain from attempt one again. A
- * gateway stuck on a bad sign-in therefore retried without end.
- */
 test('A failing model roster retries per gateway and stops at the attempt cap', () => {
   const source = fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')
   const body = transpile(sourceFunction(source, 'scheduleModelRetries') + '\n' + sourceFunction(source, 'clearModelRetries'))

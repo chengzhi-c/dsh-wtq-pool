@@ -195,7 +195,10 @@ async function invoke(channel: string, payload: Record<string, unknown>): Promis
     body: JSON.stringify({ channel, payload }),
     signal: AbortSignal.timeout(INVOKE_TIMEOUT_MS),
   })
-  const body = await response.json().catch(() => ({})) as { result?: unknown; error?: unknown }
+  const body = await response.json().catch((error: unknown) => {
+    if (response.ok) throw error
+    return {}
+  }) as { result?: unknown; error?: unknown }
   if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : `HTTP ${response.status}`)
   return (body.result ?? {}) as ComposerDocument
 }
@@ -378,17 +381,16 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
     let stopped = false
     let timer = 0
     let request = 0
-    let startedAt = Date.now()
+    let startedAt: number | null = null
     // Re-armed rather than fixed-interval: the readout asks again quickly while
     // a balance of ours is still unread, and slowly once it has one - or once
     // the route turns out not to be ours, in which case there is nothing coming
     // and no reason to keep asking.
-    const schedule = (current: ComposerDocument | null): void => {
-      const ours = current !== null && current.ours === true
-      const settled = current !== null && typeof current.total === 'number'
-      const warming = ours && Date.now() - startedAt < WARMUP_WINDOW_MS
+    const schedule = (retrySoon: boolean): void => {
+      startedAt = retrySoon ? (startedAt ?? Date.now()) : null
+      const warming = startedAt !== null && Date.now() - startedAt < WARMUP_WINDOW_MS
       window.clearTimeout(timer)
-      timer = window.setTimeout(pull, settled || !warming ? REFRESH_INTERVAL_MS : WARMUP_INTERVAL_MS)
+      timer = window.setTimeout(pull, warming ? WARMUP_INTERVAL_MS : REFRESH_INTERVAL_MS)
     }
     const pull = (): void => {
       const current = ++request
@@ -402,20 +404,23 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
           // the user happened to pick another model.
           if (next.enabled === false) {
             setPoints(null)
-            schedule(null)
+            setOpen(false)
+            schedule(false)
             return
           }
           const shown = next.show === true ? next : null
           setPoints(shown)
-          schedule(next)
+          if (shown === null) setOpen(false)
+          schedule(next.ours === true && typeof next.total !== 'number')
         })
         .catch(() => {
           if (stopped || current !== request) return
           setPoints(null)
-          schedule(null)
+          setOpen(false)
+          schedule(true)
         })
     }
-    restartPollRef.current = () => { window.clearTimeout(timer); startedAt = Date.now(); pull() }
+    restartPollRef.current = () => { window.clearTimeout(timer); startedAt = null; pull() }
     pull()
     return () => {
       stopped = true

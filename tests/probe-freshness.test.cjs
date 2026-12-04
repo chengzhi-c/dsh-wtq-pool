@@ -115,6 +115,34 @@ for (const source of ['workbuddy', 'workbuddy batch', 'trae']) test(`${source} s
   }
 })
 
+test('switching a desktop account to CLI immediately removes check-in while keeping its balance', async t => {
+  const { context } = await fixture(t, {})
+  const account = { source: 'desktop', edition: 'cn', userId: 'fixture', expiresAtMs: 0 }
+  context.discoverSourceCredentials = async source => ({ credentials: source === 'trae' ? [account] : [], failures: [] })
+  const api = require('../src/trae-upstream.ts').TraeSoloUpstreamClient.prototype
+  const status = t.mock.method(api, 'fetchCheckinStatus', async () => ({ enable: true }))
+  const usage = { packs: [], remainingAmount: 15 }
+  const balance = t.mock.method(api, 'fetchUsageSummary', async () => usage)
+  const generation = vm.runInContext('loadGeneration', context)
+  await context.refreshSourceAccounts(generation)
+  const row = vm.runInContext('traeAccountRows[0]', context)
+  assert.equal(row.checkin.active, true)
+  account.source = 'cli'
+  let started, release
+  const reading = new Promise(resolve => { started = resolve })
+  balance.mock.mockImplementation(() => { started(); return new Promise(resolve => { release = resolve }) })
+  const pending = context.refreshSourceAccounts(generation)
+  await reading
+  try {
+    assert.equal(row.checkin, undefined)
+    await assert.rejects(context.traeClaimOne(row.id, 'cn'), error => error.code === 'NOT_FOUND')
+    context.markTraeCheckinRow(row.id, 'cn', { outcome: 'claimed' })
+    assert.equal(row.checkin, undefined, 'a late desktop claim cannot restore the CLI check-in')
+  } finally { release({ ...usage, remainingAmount: 23 }); await pending }
+  assert.equal(status.mock.callCount(), 1)
+  assert.equal(row.usage.credits.total, 23)
+})
+
 test('travel skips accounts without a buddy', async t => {
   let mutations = 0
   const { context, account } = await fixture(t, {

@@ -113,7 +113,7 @@ export function createSourcePool(host: SourcePoolHost): SourcePool {
   /** Unknown expiry sorts last, so it never beats a real deadline. */
   function packUrgency(source: string, region: string, id: string, now: number): number {
     const at = sourceCreditExpiry.get(accountStateKey(source, region, id))
-    return typeof at === "number" && at > now ? at : Infinity
+    return at !== undefined && at > now ? at : Infinity
   }
 
   /** Where each source region's rotation stands. Advanced once per chat, never by a directory or health read. */
@@ -128,7 +128,8 @@ export function createSourcePool(host: SourcePoolHost): SourcePool {
   function noteSourceFailure(source: string, region: string, id: string, retryAfter?: string | null): void {
     const stated = retryAfterHeader(retryAfter)
     const waitMs = stated === undefined ? host.cooldownMs() : Number(stated) * 1000
-    sourceFailureHold.set(accountStateKey(source, region, id), Date.now() + waitMs)
+    const key = accountStateKey(source, region, id)
+    sourceFailureHold.set(key, Math.max(sourceFailureHold.get(key) ?? 0, Date.now() + waitMs))
   }
 
   /** Whether one sign-in is inside the hold a failure put on it. */
@@ -146,7 +147,8 @@ export function createSourcePool(host: SourcePoolHost): SourcePool {
 
   /** A sign-in with no expiry is still usable. Only a timestamp that has passed is dead. */
   function sourceCredentialExpired(credential: SourceCredential, now: number): boolean {
-    return typeof credential.expiresAtMs === "number" && credential.expiresAtMs > 0 && credential.expiresAtMs <= now
+    const expiry = credential.expiresAtMs
+    return expiry !== undefined && expiry > 0 && expiry <= now
   }
 
   /**
@@ -181,49 +183,30 @@ export function createSourcePool(host: SourcePoolHost): SourcePool {
     const queue = preferred
       ? credentials.slice(preferredIndex).concat(credentials.slice(0, preferredIndex))
       : credentials.slice()
-    const rank = (credential: T): number => {
-      const expired = sourceCredentialExpired(credential, now) ? 1 : 0
-      // A sign-in the upstream just refused is tried last among the live ones:
-      // the request still falls back to it when it is all there is, but a
-      // healthy one answers first instead of every request paying the failure.
-      const held = expired === 0 && sourceFailureActive(source, region, idOf(credential), now) ? 1 : 0
-      return expired * 2 + held
+    const healthy: T[] = [], held: T[] = [], expired: T[] = []
+    for (const credential of queue) {
+      if (sourceCredentialExpired(credential, now)) expired.push(credential)
+      else if (sourceFailureActive(source, region, idOf(credential), now)) held.push(credential)
+      else healthy.push(credential)
     }
-    const ordered = queue.sort((left, right) => rank(left) - rank(right))
-    if (!preferred && host.sourceDistribution(source) === "expiry") {
-      const live = ordered.filter((credential) => !sourceCredentialExpired(credential, now))
-      const rest = ordered.filter((credential) => sourceCredentialExpired(credential, now))
-      // Urgency decides the order, but only among the accounts that can still
-      // answer: a sign-in the upstream just refused is demoted by `rank` for the
-      // same reason it is kept out of the rotation, and re-sorting the whole
-      // live set by pack urgency put it straight back in the lead whenever it
-      // happened to hold the soonest-expiring pack.
-      const healthy = live.filter((credential) => !sourceFailureActive(source, region, idOf(credential), now))
-      const held = live.filter((credential) => sourceFailureActive(source, region, idOf(credential), now))
+    const distribution = host.sourceDistribution(source)
+    if (!preferred && distribution === "expiry") {
+      // Credit urgency must not promote a cooling account ahead of a healthy one.
       const byUrgency = (left: T, right: T) =>
         packUrgency(source, region, idOf(left), now) - packUrgency(source, region, idOf(right), now)
       healthy.sort(byUrgency)
       held.sort(byUrgency)
-      return healthy.concat(held, rest)
     }
-    // Rotation may only shuffle the accounts that can still answer: leading with
-    // an expired token would spend the request on a failure first. A sign-in the
-    // upstream just refused is demoted by `rank` for the same reason, so it stays
-    // out of the shuffled segment entirely rather than being shuffled back into
-    // the lead on the turn the cursor lands on it.
-    const live = ordered.filter((credential) => !sourceCredentialExpired(credential, now))
     const peek = rotate === "peek"
-    if ((rotate !== true && !peek) || preferred || live.length < 2 || host.sourceDistribution(source) !== "round-robin") return ordered
-    const healthy = live.filter((credential) => !sourceFailureActive(source, region, idOf(credential), now))
-    const held = live.filter((credential) => sourceFailureActive(source, region, idOf(credential), now))
-    if (healthy.length < 2) return ordered
+    if ((rotate !== true && !peek) || preferred || healthy.length < 2 || distribution !== "round-robin") {
+      return healthy.concat(held, expired)
+    }
     const key = host.sourceRegionKey(source, region)
     const step = (sourceRotation.get(key) ?? 0) % healthy.length
     // A preview names the account this request would use without consuming the
     // turn: a panel read must not decide which account the next chat lands on.
     if (!peek) sourceRotation.set(key, step + 1)
-    const rest = ordered.filter((credential) => sourceCredentialExpired(credential, now))
-    return healthy.slice(step).concat(healthy.slice(0, step), held, rest)
+    return healthy.slice(step).concat(healthy.slice(0, step), held, expired)
   }
 
   return {

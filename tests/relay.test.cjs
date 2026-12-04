@@ -5,15 +5,6 @@ require('./ts-loader.cjs')
 
 const encoder = new TextEncoder()
 
-/**
- * Upstream frames with no client-visible output still keep the client's
- * connection alive.
- *
- * Trae's queue and progress events and Qoder's acknowledgements were decoded
- * and dropped. The upstream stayed busy and the watchdog kept the request
- * open, but the downstream socket received no bytes at all until the first
- * token, so a client with an idle read timeout gave up on a healthy turn.
- */
 test('queue and progress frames keep the downstream stream alive', async () => {
   const { bridgeTraeStream } = require('../src/trae-shim.ts')
   const { bridgeQoderStream } = require('../src/qoder-shim.ts')
@@ -33,16 +24,6 @@ test('queue and progress frames keep the downstream stream alive', async () => {
   }
 })
 
-/**
- * The in-band error frame never carries a credential.
- *
- * A stream that has already sent its 200 cannot change the status, so a failure
- * after the first output is reported as an error frame inside the stream. That
- * frame is the one path a stream error's text takes to the client without
- * passing through `writeOpenAIError`, and an upstream that quotes the request it
- * was sent puts a live token in the text. A caller reading a failed stream is
- * exactly the reader who pastes it into a bug report.
- */
 test('an in-band stream error never carries a credential', async () => {
   const { bridgeTraeStream } = require('../src/trae-shim.ts')
   const { bridgeQoderStream } = require('../src/qoder-shim.ts')
@@ -79,14 +60,6 @@ test('an in-band stream error never carries a credential', async () => {
   }
 })
 
-/**
- * A bridge that stops early releases the upstream it was reading.
- *
- * A caller that hangs up, and a decoder that gives up on an unterminated line,
- * both leave the bridge with a reader nobody will drain. Holding it keeps the
- * upstream socket open until its own idle timeout - once per turn, on a pool
- * whose whole purpose is the number of concurrent turns.
- */
 test('a bridge that stops early releases its upstream reader', async () => {
   const { bridgeTraeStream } = require('../src/trae-shim.ts')
   const { bridgeQoderStream } = require('../src/qoder-shim.ts')
@@ -125,16 +98,6 @@ test('a bridge that stops early releases its upstream reader', async () => {
   }
 })
 
-/**
- * A peek that fails releases the upstream reader.
- *
- * `openTraeResponse`/`openQoderResponse` read ahead to learn whether the
- * upstream will fail before it starts producing. When that read itself throws -
- * a reset mid-peek, or the decoder's own over-long-line guard - a reader left
- * holding the connection kept the upstream socket open after the caller had
- * already been answered, once per turn, for a pool whose whole purpose is the
- * number of concurrent turns.
- */
 test('a peek that fails releases the upstream reader', async () => {
   const { openTraeResponse } = require('../src/trae-shim.ts')
   const { openQoderResponse } = require('../src/qoder-shim.ts')
@@ -160,15 +123,6 @@ test('a peek that fails releases the upstream reader', async () => {
   }
 })
 
-/**
- * A non-2xx answer whose body is cut off still carries its real status.
- *
- * Both vendors answer a refusal with a body the connection then drops before
- * finishing. Reading that body to find out what went wrong rejects, and a
- * handler that let the rejection decide the status reported a transport failure
- * instead of the rate limit the upstream had actually named - so a throttled
- * account was never rotated off, and every later turn met the same wall.
- */
 test('a truncated refusal body keeps the status the upstream chose', async () => {
   const { openTraeResponse } = require('../src/trae-shim.ts')
   const { openQoderResponse } = require('../src/qoder-shim.ts')
@@ -190,16 +144,6 @@ test('a truncated refusal body keeps the status the upstream chose', async () =>
   }
 })
 
-/**
- * A login-expired frame buried under a details object still reads as one.
- *
- * Qoder nests the real message below `details`/`error`. Unwrapping walked into
- * that object and replaced the message with a dump of it, so a frame saying
- * `Login expired` described itself as `{"reqId":1}`, the sign-in-expired branch
- * stopped matching, and the turn answered 502 instead of 401 - the client was
- * never told to re-authenticate, and the user re-ran the same request against
- * the same dead sign-in.
- */
 test('a Qoder failure nested under details keeps the message a user can act on', () => {
   const { unwrapFailure } = require('../src/qoder-sse.ts')
   const nested = unwrapFailure({ errorCode: '10605', message: 'Login expired', details: { reqId: 1 } })
@@ -229,14 +173,7 @@ test('a Qoder retry hint is read from wherever the frame carries it', () => {
   }), 45)
   assert.equal(retryAfterSecondsOf({ message: 'no hint here' }), 0)
 })
-/**
- * A turn cut off by the output budget is still reported as truncated.
- *
- * Both bridges answered `tool_calls` whenever the turn had emitted one, so an
- * upstream `length` disappeared: the client read a truncated reply as a finished
- * one and acted on tool arguments that were themselves cut off. Only the verdict
- * that carries nothing of its own may be replaced.
- */
+
 test('a truncated tool-call turn keeps the upstream finish_reason', async () => {
   const { bridgeQoderStream } = require('../src/qoder-shim.ts')
   const { bridgeTraeStream } = require('../src/trae-shim.ts')

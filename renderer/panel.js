@@ -246,7 +246,7 @@ var EN = {
   "auto.rowGrowth": "Growth: streak tiers {streak} · draws {lottery} · failed {failed}",
   "auto.rowKeepAlive": "Token keep-alive {when}: {refreshed} refreshed · {fresh} already fresh · {failed} failed · {noToken} with no refresh token",
   "auto.rowTravelCounts": "{label}: {departed} sent · {claimed} claimed",
-  "auto.hint": "Collects WorkBuddy and Trae check-in rewards and WorkBuddy streak rewards. Streak rewards may consume make-up cards and lottery draws. Cat travel is available for domestic accounts only. Claimed slots are skipped; missed slots are collected during a later run that day.",
+  "auto.hint": "Collects daily rewards for WorkBuddy and domestic Trae desktop accounts, plus WorkBuddy streak rewards. Streak rewards may consume make-up cards and lottery draws. Cat travel is available for domestic accounts only. Claimed slots are skipped; missed slots are collected during a later run that day.",
   "keepAlive.runNow": "Refresh now",
   "keepAlive.running": "Refreshing…",
   "keepAlive.label": "Refresh sign-ins",
@@ -558,7 +558,7 @@ var ZH = {
   "auto.rowCounts": "{label}：领取 {claimed} · 跳过 {skipped} · 失败 {failed}",
   "auto.rowGrowth": "成长：连登 {streak} 档 · 抽奖 {lottery} 次 · 失败 {failed} 次",
   "auto.rowTravelCounts": "{label}：派出 {departed} · 领奖 {claimed}",
-  "auto.hint": "按设定时间领取 WorkBuddy、Trae 签到奖励及 WorkBuddy 连登奖励。连登奖励可能消耗补签卡和抽奖次数；猫猫旅行仅限国内账号。已领取的时段会跳过，遗漏的时段将在当天后续运行中补领。",
+  "auto.hint": "按设定时间为 WorkBuddy 和 Trae 国内桌面账号签到，并领取 WorkBuddy 连登奖励。连登奖励可能消耗补签卡和抽奖次数；猫猫旅行仅限国内账号。已领取的时段会跳过，遗漏的时段将在当天后续运行中补领。",
   "auto.rowKeepAlive": "令牌保活 {when}：刷新 {refreshed} 个 · 已是最新 {fresh} 个 · 失败 {failed} 个 · 无刷新令牌 {noToken} 个",
   "keepAlive.runNow": "立即刷新",
   "keepAlive.running": "刷新中…",
@@ -1360,6 +1360,7 @@ function accountDisclosure(source, account, status) {
   var name = el("span", "acct-label", account.label);
   name.title = account.label;
   summary.appendChild(name);
+  if (account.app && account.app !== account.label) summary.appendChild(el("span", "muted", account.app));
   if (account.active || account.preferred || state?.[source]?.preferred?.[account.region] === account.id) {
     summary.appendChild(el("span", "badge next", t(account.active ? "badge.next" : "badge.preferred")));
   }
@@ -1398,9 +1399,6 @@ function sourceAccountCard(account, kind) {
   var card = accountDisclosure(kind, account, status);
   var head = el("div", "card-head");
   if (account.email) head.appendChild(el("span", "muted", account.email));
-  // Which app this sign-in came from: one Trae account keeps a copy in every
-  // app it was signed into, and the scanner folds them into a single row.
-  if (account.app && account.app !== account.label) head.appendChild(el("span", "muted", account.app));
   head.appendChild(el("span", "region-tag", kind === "trae"
     ? (account.region === "ai" ? t("region.global") : t("region.cn"))
     : (account.region === "global" ? t("region.global") : t("region.cn"))));
@@ -1592,7 +1590,7 @@ function renderSourceStrip(source) {
   }
   host.appendChild(sourceRegionNav(source, regions, accounts));
   var rules = section.note ? t(section.note) : "";
-  if (section.checkinNote && region === "cn") rules += "\n" + t(section.checkinNote);
+  if (offerCheckin && section.checkinNote) rules += "\n" + t(section.checkinNote);
   if (rules) host.firstChild.appendChild(helpNote(t(section.title), rules));
   if (regionParked(source, region)) {
     host.appendChild(parkedRegionBlock(source, region));
@@ -4063,9 +4061,8 @@ function modelSheetBody(model, entry) {
       option.textContent = level;
       defaultSelect.appendChild(option);
     });
-    var chosenDefault = entry.defaultLevel !== null ? entry.defaultLevel : (levels[0] || "off");
-    if (levels.indexOf(chosenDefault) < 0) chosenDefault = levels[0] || "off";
-    defaultSelect.value = chosenDefault;
+    var chosenDefault = entry.defaultLevel ?? model.defaultThinkingLevel;
+    defaultSelect.value = levels.includes(chosenDefault) ? chosenDefault : levels[0];
     defaultSelect.addEventListener("change", function () {
       entry.defaultLevel = defaultSelect.value;
       paintSaveBar();

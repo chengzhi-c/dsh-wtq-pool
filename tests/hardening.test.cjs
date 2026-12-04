@@ -52,14 +52,6 @@ test('detaching one settings handler leaves the other one attached', () => {
     'the handler that was detached must not fire, and the one that was not must')
 })
 
-/**
- * A refreshed token must not be swapped back out on the next scan.
- *
- * The on-disk snapshot keeps the issue time it was written with, so without a
- * stamp of its own a refreshed credential ties with the very file it replaced
- * and then loses the expiry tiebreaker to it: the next scan put the revoked
- * token back and every request rode it until it was refreshed again.
- */
 test('a refreshed token is not swapped back for the dead one on disk', async () => {
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
   const temporary = scratch('refresh-stamp')
@@ -95,14 +87,6 @@ test('a refreshed token is not swapped back for the dead one on disk', async () 
   assert.equal(refreshes, 1, 'the scan must not need a second refresh to undo the first')
 })
 
-/**
- * A sealed sign-in the at-rest key cannot open is not a sign-out.
- *
- * WorkBuddy 5.6+ seals `accessToken` in a `$wbEncrypted` envelope whose key
- * lives in the installed app. With the app not running the field reads as
- * empty, which used to read as "not signed in": the pool reported an empty
- * pool for an account that was usable a moment ago.
- */
 test('a sealed sign-in the key cannot open keeps the account the pool already has', async (t) => {
   // The key fetch asks the installed desktop app; there is none here and the
   // case is about what the pool does with an unopenable field.
@@ -273,12 +257,7 @@ test('a marker in the body only refines a status that is itself undecided', () =
  * attached once as well: re-running that branch attached a fresh pair per
  * chunk, so a long upload grew the listener list without bound.
  */
-/**
- * A JSON endpoint can answer a refused sign-in as HTTP 200 with a business
- * code, and some spell that code as a string. Reading the status as success
- * served the dead sign-in again on every request; reading only the numeric
- * code left the string form unclassified.
- */
+
 test('a JSON endpoint business code is classified on HTTP 200', async () => {
   const upstream = require('../src/upstream.ts')
   const credential = {
@@ -580,16 +559,6 @@ test('a discovery answer is reused inside its TTL and dropped by a rescan', asyn
   }
 })
 
-/**
- * A settings document an earlier version wrote still reaches the editor.
- *
- * The schema is `z.any()`, so the host does not strip the top-level
- * `imageModelIds` / `contextBudgets` an older build wrote. Without the fold
- * they were read as nothing: a hand-edited or older settings file silently
- * lost the user's per-model image toggle and context window. The bar is the
- * one `parseOverride` applies on save, so a figure no save could have produced
- * is refused here too rather than stored.
- */
 test('a settings document written by an earlier version still reaches the editor', async () => {
   const host = loadHost()
   const folded = host.internals.normalizeSelection({
@@ -660,16 +629,6 @@ test('the collected check-in slots survive a restart and stay three days deep', 
   }
 })
 
-/**
- * The panel page is served with a strict policy, and a page on another site
- * cannot frame it.
- *
- * The policy is a response header rather than the page's own `<meta>`, which
- * `panelHtml` strips: one copy serves both embeddings, and a meta that
- * survived the strip would intersect with the header and block the bridge's
- * inline script. `frame-ancestors 'self'` is what stops a foreign page from
- * framing the panel's mutating controls - the host card frames it same-origin.
- */
 test('the panel page carries a strict policy and refuses a cross-site asker', async () => {
   const { registerPanelRoutes, PANEL_BASE } = require('../src/web-panel.ts')
   const { createServer, request } = require('node:http')
@@ -838,16 +797,6 @@ function loadHost(overrides = {}) {
   return { plugin: module.exports, internals: module.exports.__internals }
 }
 
-/**
- * A transport failure is a 502 the client can act on, not a 500 about a status
- * code.
- *
- * A fetch that never reaches the upstream reports status 0, and `writeHead(0)`
- * throws: the answer the client got was a 500 carrying `Invalid status code: 0`
- * instead of the transport error that actually happened. That regression came
- * back once already, so the mapping is pinned against a `fetchImpl` that throws
- * for every credential.
- */
 test('a Trae transport failure is answered 502 with the transport message', async () => {
   const { createTraeGateway } = require('../src/trae-gateway.ts')
   const credentials = [
@@ -886,14 +835,6 @@ test('a Trae transport failure is answered 502 with the transport message', asyn
   } finally { await gateway.close() }
 })
 
-/**
- * The credit readout stops polling for good when the feature is switched off.
- *
- * `show: false` alone is indistinguishable from another plugin's model, which is
- * a wait rather than a stop: the readout would keep asking every five minutes
- * for a balance that is never coming. `enabled: false` is the one field that
- * tells it to give up, and it has to come from the channel the readout polls.
- */
 test('the composer readout is told to stop polling when the feature is off', async () => {
   // `onLoad` is what adopts the bridge's document into the module, so both halves
   // go through it; the readout then answers from the document the user saved.
@@ -922,15 +863,6 @@ test('the composer readout is told to stop polling when the feature is off', asy
   }
 })
 
-/**
- * A directory read that just failed is not walked again inside the backoff.
- *
- * Each attempt walks five upstream functions, each with its own 30s timeout, so
- * a black-holed directory host otherwise stalled every chat request for the
- * length of the whole walk before it could answer 503. The backoff is what makes
- * the second request inside the window answer at once, and it has to be visible
- * in the calls the upstream actually receives.
- */
 test('a Trae directory read that just failed is not retried inside the backoff', async () => {
   const { createTraeGateway } = require('../src/trae-gateway.ts')
   let directoryReads = 0
@@ -985,21 +917,6 @@ test('a Qoder frame whose choices is not a list is not forwarded as a chunk', ()
   assert.equal(decodeQoderFrame('{"choices":[{"delta":{"content":"hi"}}]}').type, 'chunk')
 })
 
-
-
-/**
- * The cached OSCrypt key survives the reader that zeroes its own copy.
- *
- * The reader zeroes the buffer it was handed, and the cache used to hand out
- * the very buffer it kept: the first read in a process worked and every later
- * one decrypted with an empty key, which reads as an unopenable sign-in for
- * the rest of the process. A machine only saw it once the discovery TTL had
- * expired, because until then the cached answer was served without a read.
- *
- * The blob is a real AES-256-GCM ciphertext under a known key, and the DPAPI
- * unwrap is the stubbed seam (the one that would need the installed app), so
- * the decipher and the cache are the real code.
- */
 test('Qoder reads keep cached keys intact and follow a rotated wrapper with the same mtime', async () => {
   const { EventEmitter } = require('node:events')
   const { createCipheriv } = require('node:crypto')
@@ -1125,14 +1042,6 @@ test('a chat stream outlives its response-headers deadline', async () => {
   assert.equal(served, 1, 'one request, one stream')
 })
 
-/**
- * A body that stops sending mid-turn fails the stream, through the client.
- *
- * The watchdog was reachable only by lifting the function out of the shipped
- * module, which proved the function and nothing about the wiring: the fetch's
- * own deadline always fired first, so the watchdog never ran at all. This goes
- * through the client, so the body really is the one the watchdog wraps.
- */
 test('a silent body fails the stream through the client that opened it', async () => {
   const { WorkBuddyUpstreamClient } = require('../src/upstream.ts')
   const credential = {
@@ -1150,14 +1059,6 @@ test('a silent body fails the stream through the client that opened it', async (
     'a body that stops sending must end the relay in an error the client can see')
 })
 
-/**
- * A chat request that never answers is cut at the headers deadline.
- *
- * The deadline exists for the upstream that accepts the POST and then goes
- * quiet, which used to hold the turn until the host's own fetch timeout. It has
- * to fire while the request is still waiting for headers, and it has to surface
- * as the transport failure the failover rotates on.
- */
 test('a chat request that never answers is cut at the headers deadline', async () => {
   const { WorkBuddyUpstreamClient } = require('../src/upstream.ts')
   const credential = {
@@ -1175,14 +1076,6 @@ test('a chat request that never answers is cut at the headers deadline', async (
   assert.match(result.message, /transport error/, 'the answer must carry the deadline as its reason')
 })
 
-/**
- * A connection that dies during the peek still rotates to the next sign-in.
- *
- * The peek reads ahead before anything reaches the client, and a transport
- * failure inside it escaped `attemptOnce` altogether: the turn was answered
- * with a plugin-level 500 and the second sign-in was never tried, even though a
- * transport failure belongs to no sign-in and every one of them is worth a try.
- */
 test('a connection that dies during the peek still rotates to the next sign-in', async () => {
   const { createTraeGateway } = require('../src/trae-gateway.ts')
   const first = { accessToken: 'token-a', userId: 'user-a', host: 'https://api.trae.cn', edition: 'cn', source: 'desktop', expiresAtMs: Date.now() + 3600000 }
@@ -1221,17 +1114,6 @@ test('a connection that dies during the peek still rotates to the next sign-in',
   } finally { await gateway.close() }
 })
 
-/**
- * A Trae refusal is recognised on the event names the shape decoder files as
- * content and as a terminator.
- *
- * The refusal recogniser only looked at frames the decoder could not place, and
- * Trae sends the subscription gate on `event: output` and `event: done` as
- * readily as on a bare frame: those were answered as an empty 200 turn with no
- * error at all. The other direction matters just as much - a bare code in the
- * 400..1004 band is bookkeeping, and reading it as a refusal turned healthy
- * turns into 4xx answers.
- */
 test('a Trae refusal is recognised wherever the frame put it, and only there', () => {
   const { decodeTraeEvent } = require('../src/trae-sse.ts')
   const { traeFailureOf } = require('../src/trae-shim.ts')
@@ -1255,15 +1137,6 @@ test('a Trae refusal is recognised wherever the frame put it, and only there', (
     'a frame that carries output is content, whatever else it says')
 })
 
-/**
- * A Qoder refusal spelled as a bare string is still a failure.
- *
- * The unwrap read the code from `errorCode`/`code` and the message from
- * `message`/`errorMessage`, and only descended into `error`/`details` when they
- * were objects. Qoder spells a refusal `{"choices":[],"error":"Login expired"}`
- * as often as it spells one with a code, and those frames were dropped as
- * unnamed, which answered the client with an empty turn and no error.
- */
 test('a Qoder refusal spelled as a bare string is still a failure', () => {
   const { decodeQoderFrame } = require('../src/qoder-sse.ts')
   assert.equal(decodeQoderFrame('{"choices":[],"error":"Login expired"}').type, 'failure',
@@ -1309,13 +1182,6 @@ test('an upstream rate limit carries its own wait time to the client', async () 
   } finally { await gateway.close() }
 })
 
-/**
- * A Qoder session that records no expiry is not read as long dead.
- *
- * The numeric fallback ran `Date.parse` over whatever was left, and `0` parses
- * as the year 2000: a layout that spells "no expiry" as 0 had its sign-in
- * dropped out of rotation for looking decades old.
- */
 test('a Qoder session that records no expiry stays in rotation', () => {
   const { parseQoderAuthSession } = require('../src/qoder-credentials.ts')
   const session = (expiresAt) => JSON.stringify({ token: 'fixture-token', user: { id: 'fixture-user' }, expiresAt })
@@ -1370,13 +1236,6 @@ test('a Qoder stream whose lines end on a bare carriage return is read', () => {
   assert.equal(plain.ended, true)
 })
 
-/**
- * A stream that ends on a bare carriage release still carries its `[DONE]`.
- *
- * The tail of the buffer was handed to the line consumer with the `\r` still
- * attached, so the literal did not match and the turn ran to EOF instead of
- * ending on the upstream's own marker.
- */
 test('a Trae stream ending on a bare carriage return still ends on its marker', () => {
   const { SseDecoder, decodeTraeEvent } = require('../src/trae-sse.ts')
   const decoder = new SseDecoder()
@@ -1385,13 +1244,6 @@ test('a Trae stream ending on a bare carriage return still ends on its marker', 
   assert.equal(decodeTraeEvent(events[0]).type, 'done', 'and it must read as the end of the turn')
 })
 
-/**
- * An upstream refusal that carries no sentence lifts to nothing.
- *
- * `{}`, `{"error":{}}` and a page of HTML all lifted to themselves, and the
- * gateway's own fallback sentence never fired because the lifted text was not
- * empty: the client read a serialized document where a reason should be.
- */
 test('an upstream refusal that carries no sentence lifts to nothing', () => {
   const { liftUpstreamMessage } = require('../src/loopback.ts')
   assert.equal(liftUpstreamMessage('{}'), '', 'an empty document has no sentence to lift')
@@ -1403,14 +1255,6 @@ test('an upstream refusal that carries no sentence lifts to nothing', () => {
     'and a body that is already a sentence survives unchanged')
 })
 
-/**
- * A caller that already hung up gets no upstream request.
- *
- * The deadline controller only forwarded aborts that arrived after it was
- * built, so a hang-up that landed in the window between the gateway's check and
- * the fetch still sent the request: the turn was paid for by nobody, and the
- * relay kept writing to a socket the client had closed.
- */
 test('a caller that already hung up gets no upstream request', async () => {
   const { WorkBuddyUpstreamClient } = require('../src/upstream.ts')
   const credential = {
@@ -1437,13 +1281,6 @@ test('a caller that already hung up gets no upstream request', async () => {
   assert.equal(served, 1)
 })
 
-/**
- * A stream that ends releases its watchdog timer.
- *
- * The timer was armed again after every chunk and never cleared on the last
- * one, so every finished turn left one counting down for the full idle window,
- * holding the reader and the upstream response with it.
- */
 test('a stream that ends releases its watchdog timer', async () => {
   // The dsh suite runs the sources themselves, so the watchdog is called as
   // shipped - with its idle window passed in - and the timers it uses are
@@ -1514,14 +1351,6 @@ test('source accounts stay behind healthy accounts until the HTTP-date wait expi
   assert.deepEqual(order(), ['limited', 'healthy'])
 })
 
-/**
- * A Trae refusal spelled with a bare string is still a refusal.
- *
- * The recogniser read the message out of `message`/`errorMessage` and only
- * descended into `error`/`details` when they were objects. Trae spells a refusal
- * `{"error":"Login expired"}` as often as it spells one with a code, and those
- * frames passed as an empty turn.
- */
 test('a Trae refusal spelled with a bare string is still a refusal', () => {
   const { decodeTraeEvent } = require('../src/trae-sse.ts')
   const { traeFailureOf, describeTraeFailure } = require('../src/trae-shim.ts')
@@ -1579,16 +1408,6 @@ test('a Trae queue frame is answered as the rate limit it is', async () => {
   } finally { await gateway.close() }
 })
 
-/**
- * A refusal the vendor fragments across many chunks is still a refusal.
- *
- * The relay reads ahead a bounded number of chunks looking for a failure before
- * it commits a status, and a peek that stops early answers a failure as a
- * truncated success: the client gets a 200 whose body ends mid-sentence, which
- * reads as an upstream outage rather than as the sign-in it is about. Neither
- * vendor promises a refusal in one piece - a chunk boundary can fall anywhere -
- * so the peek has to keep reading until it has actually seen one.
- */
 test('a Trae refusal the vendor fragments across many chunks is still a refusal', async () => {
   const { createTraeGateway } = require('../src/trae-gateway.ts')
   const signin = {
@@ -1631,19 +1450,6 @@ test('a Trae refusal the vendor fragments across many chunks is still a refusal'
   } finally { await gateway.close() }
 })
 
-/**
- * A refusal that arrives after the first content byte is relayed, not re-spelled.
- *
- * Once the client has bytes, the status is committed: HTTP cannot change it, and
- * answering a second status mid-body would be the client's bug to parse. The
- * refusal is still forwarded as an event so the client can act on it.
- *
- * This boundary is enforced twice, and the redundancy is deliberate rather than
- * accidental: the peek's event loop stops looking as soon as it has seen output,
- * and the relay separately refuses to re-spell a status once output has started.
- * Either alone is enough, which is why removing only one of them leaves this case
- * green - the pair is what makes the boundary survive a change to either.
- */
 test('a Trae refusal after the first content byte is forwarded, not re-spelled', async () => {
   const { createTraeGateway } = require('../src/trae-gateway.ts')
   const signin = {
@@ -1698,23 +1504,6 @@ test('a Qoder acknowledgement is not read as a refusal', () => {
     'and a code that carries words is a refusal whatever its number')
 })
 
-
-
-/**
- * The daily check-in decision, in Beijing time whatever the host's zone is.
- *
- * The reward windows are defined in Beijing time, so an hour has to mean the
- * same instant everywhere: reading the host's local hour would make "9 o'clock"
- * slip by a day on a laptop set to another zone, and the day's credits would
- * either never collect or collect twice. This rule had no test at all - breaking
- * the hour list, the slot id and the due-slot decision together left both suites
- * green.
- *
- * The instants below are chosen because at least one other zone disagrees with
- * Shanghai about the calendar day or the hour, which is what makes them prove
- * anything. The comparison is computed rather than assumed, so the test says so
- * itself if it ever stops being discriminating.
- */
 test('the check-in hour is read in Beijing time, not the host zone', () => {
   const { zonedDayHour, checkinSlotId, CHECKIN_TIME_ZONE } = require('../src/checkin-time.ts')
   assert.equal(CHECKIN_TIME_ZONE, 'Asia/Shanghai', 'the zone is the one the reward windows are defined in')
@@ -1806,15 +1595,6 @@ test('a check-in slot is due once its hour has passed, earliest unconsumed first
     "a slot spent yesterday does not spend today's")
 })
 
-/**
- * The zone is read from the constant, not from the machine.
- *
- * The assertion above cannot prove this on its own: a machine already set to
- * UTC+8 gives the same answer whether the code reads Shanghai or reads the local
- * zone, so a regression there would look green. This runs the same instants in
- * child processes under four other zones and requires the Shanghai answer every
- * time, which is the only form of the claim that is falsifiable everywhere.
- */
 test('the check-in zone holds on a machine set to any other zone', () => {
   const { execFileSync } = require('node:child_process')
   const { zonedDayHour } = require('../src/checkin-time.ts')
@@ -1844,14 +1624,6 @@ test('the check-in zone holds on a machine set to any other zone', () => {
   }
 })
 
-/**
- * A check-in pass that starts after a stop runs, instead of reporting zero.
- *
- * The service stop aborts the flag every account loop reads, so an entry that
- * starts afterwards must re-arm it. Without the re-arm the pass broke out of
- * every loop at once, reported "checked in 0 account(s)" and marked the day's
- * slot as spent: the day's credits were lost silently.
- */
 test('a check-in pass that starts after a stop still collects', async () => {
   const source = transpile(fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8'))
   // The same brace-aware walk the pi suite uses, on the transpiled text.
@@ -2022,14 +1794,6 @@ test('a transport failure rotates and a caller hang-up does not', async () => {
     'a network failure must be classed so the shim tries the next sign-in')
 })
 
-/**
- * The upstream's own `Retry-After` reaches the pool.
- *
- * The body parser only covers the spellings it knows, so a 429 that states
- * its window in the standard header fell back to the configured cooldown:
- * the account came back into rotation while the limit was still standing and
- * the next request hit the same wall.
- */
 test('an upstream Retry-After header reaches the pool', async () => {
   const { WorkBuddyUpstreamClient, retryAfterSeconds } = require('../src/upstream.ts')
   assert.equal(retryAfterSeconds(new Headers({ 'retry-after': '90' })), 90)
@@ -2119,15 +1883,6 @@ function sourceFailureContext(cooldownMs) {
   })
 }
 
-/**
- * A sign-in the upstream just refused is not the one the next request pays for.
- *
- * The WorkBuddy pool cools an account the moment the upstream refuses it. The
- * Trae and Qoder gateways rotated only inside one request, so with a single
- * sign-in every request paid one failed round trip while the client was being
- * told to wait hours. The hold is demotion, not exclusion: the request still
- * falls back to a held sign-in when it is all there is.
- */
 test('a sign-in the upstream just refused leads no request until its wait ends', () => {
   const context = sourceFailureContext(() => 60_000)
   const live = [
@@ -2145,13 +1900,6 @@ test('a sign-in the upstream just refused leads no request until its wait ends',
 
 })
 
-/**
- * A sign-in held for nothing leads again.
- *
- * A failure with no stated wait takes the user's own cooldown, and once that
- * has passed the sign-in is back in front: a hold that never ended would park
- * an account for the life of the process.
- */
 test('a hold with no stated wait ends at the cooldown', () => {
   const context = sourceFailureContext(() => 0)
   const live = [{ label: 'account-a', expiresAtMs: 0 }, { label: 'account-b', expiresAtMs: 0 }]
@@ -2163,13 +1911,6 @@ test('a hold with no stated wait ends at the cooldown', () => {
   assert.equal(context.sourceFailureHold.size, 0, 'the expired entry does not linger in the map')
 })
 
-/**
- * A caller hang-up on Trae and Qoder is the client's doing, not the sign-in's.
- *
- * Both clients answered every transport error as `server`, so a cancelled turn
- * read as a network fault, spent a rotation on a request the client had already
- * dropped, and wrote a 502 to a socket that was gone.
- */
 test('a caller hang-up on Trae and Qoder is classed as the client\'s doing', async () => {
   const { TraeSoloUpstreamClient } = require('../src/trae-upstream.ts')
   const { QoderUpstreamClient } = require('../src/qoder-client.ts')
@@ -2392,15 +2133,6 @@ function balanced(source, from) {
   throw new Error('unbalanced block at ' + from)
 }
 
-/**
- * A forced refresh does not free the slot the background pass is still using.
- *
- * The click runs its own pass so it answers with figures it fetched itself, but
- * releasing the slot when ITS work ended left the background pass running with
- * nothing marking the slot as taken. A panel open or a settings change landing
- * in that window started a third pass beside it: the two reconciled the same
- * gateways, both wrote the declaration, and every account was probed twice.
- */
 test('a forced refresh holds the pass slot until the background pass has finished', async () => {
   const source = fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')
   const from = source.indexOf('async function refreshAll(')
@@ -2479,17 +2211,6 @@ test('a forced refresh holds the pass slot until the background pass has finishe
   assert.equal(slot(), null, 'the slot is freed once both passes have finished')
 })
 
-/**
- * A sealed field the at-rest key was written with opens, and one written under
- * another key does not.
- *
- * The envelope is built here rather than mocked, because the layout is the
- * contract: the AAD names the suite and the key id, which is what makes a field
- * sealed under a rotated key refuse by name instead of decrypting into garbage,
- * and what makes an edited ciphertext fail the GCM tag instead of yielding a
- * token nobody issued. Nothing here asks the installed app for its key, so the
- * case runs on a machine with no WorkBuddy install at all.
- */
 test('a WorkBuddy field sealed under the at-rest key opens, and one sealed under another does not', () => {
   const { createCipheriv, createHash } = require('node:crypto')
   const { openEncryptedField } = require('../src/at-rest.ts')
@@ -2547,16 +2268,6 @@ test('a WorkBuddy field sealed under the at-rest key opens, and one sealed under
   }, key), /authenticate/i, 'an edited ciphertext must fail the tag, not decrypt to a token nobody issued')
 })
 
-/**
- * A credential whose refresh token has expired still reaches the pool.
- *
- * The two tokens expire on their own clocks, and the access token routinely has
- * hours left when the refresh one is spent. Reading the whole document as
- * unreadable then took the account out of the pool for that window, and the
- * panel reported "no WorkBuddy sign-in found" over a token that was still
- * serving. Blanking the refresh token lands the request path in the no-refresh
- * branch instead, which warns once and keeps serving.
- */
 test('a credential whose refresh token has expired still reaches the pool', async () => {
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
   const HOUR = 3600000
@@ -2590,18 +2301,8 @@ test('a credential whose refresh token has expired still reaches the pool', asyn
   assert.equal(live.refreshExpiresAtMs, future, 'and so is the expiry it carries')
 })
 
-/**
- * The upstream's own default effort reaches the model row it belongs to.
- *
- * `defaultEffort` is the level the upstream opens a new session on, and
- * dropping it published the plugin's own fallback instead: a model that starts
- * at `high` opened at the lowest offered level, and the first turn of every
- * session was answered at the wrong depth. A model that declares no default
- * must carry no field at all, or the host would publish a level the upstream
- * never named.
- */
 test('the upstream default effort reaches the model row it belongs to', () => {
-  const { toModelInfo, catalogFromUpstream, FALLBACK_WORKBUDDY_MODELS } = require('../src/catalog.ts')
+  const { toModelInfo, catalogFromUpstream, FALLBACK_WORKBUDDY_MODELS_CN } = require('../src/catalog.ts')
   const declared = toModelInfo({
     id: 'fixture-model',
     name: 'Fixture',
@@ -2623,21 +2324,10 @@ test('the upstream default effort reaches the model row it belongs to', () => {
     'the live list is mapped through the same function, so the default reaches the picker either way')
   // A read that failed is not the upstream saying it has no models, and the
   // fallback is what a fresh install serves, so an empty list must keep it.
-  assert.equal(catalogFromUpstream([]), FALLBACK_WORKBUDDY_MODELS,
+  assert.equal(catalogFromUpstream([]), FALLBACK_WORKBUDDY_MODELS_CN,
     'an empty live list must keep the static fallback rather than publish an empty picker')
 })
 
-/**
- * A refusal is answered in the class the upstream actually used.
- *
- * All four classifiers are pure and each one decides the status the client is
- * answered with, so a class read one band off turns a rate limit into a client
- * error the client never retries, or an upstream outage into the caller's own
- * mistake. Trae reports its outages inside the stream on the same `event: error`
- * frame a bad request uses, so the leading digit of its code is the class; Qoder
- * spells its own as strings and delivers a spent allowance together with queue
- * markers, so the daily check has to run before the queue one.
- */
 test('a Trae or Qoder refusal is answered in the class the upstream used', () => {
   const { classifyTraeUpstreamError } = require('../src/trae-upstream.ts')
   const { classifyQoderUpstreamError } = require('../src/qoder-client.ts')
@@ -3007,16 +2697,6 @@ test('a rotating mode names the account the composer readout will show', async (
   assert.equal(first?.id, order[0], 'the first request takes the head of the rotation')
 })
 
-/**
- * A 401 the upstream spells without a session marker still rotates.
- *
- * The loopback endpoint authenticates nothing, so the upstream is the only
- * party that could refuse the bearer, and a 401 is always about this account's
- * sign-in. Reading the unrecognised ones as `client` answered 400 and broke the
- * rotation on the first account: a stale sign-in then served every turn as a
- * hard failure while the refresh-and-retry path written for exactly this never
- * ran, and the healthy accounts behind it were never tried.
- */
 test('a 401 without a session marker rotates and refreshes', async () => {
   const { WorkBuddyUpstreamClient, classifyUpstreamError } = require('../src/upstream.ts')
   assert.equal(classifyUpstreamError(401, ''), 'session_dead',
@@ -3076,14 +2756,6 @@ test('a 401 without a session marker rotates and refreshes', async () => {
   }
 })
 
-/**
- * A rate-limit reset that has already passed does not shadow a live header.
- *
- * The body parse is read first and returns a past timestamp unchanged, so a
- * stale or clock-skewed reset won the `??` and the header was never consulted.
- * `penalize` then took the "already past" branch and applied the 60 s default,
- * which returned a still-limited account to the head of the queue.
- */
 test('a reset that has already passed does not shadow a live Retry-After', async () => {
   const { WorkBuddyUpstreamClient } = require('../src/upstream.ts')
   const client = new WorkBuddyUpstreamClient({ fetchImpl: async () => new Response('{"resetAt":1}', {
@@ -3112,14 +2784,6 @@ test('a reset that has already passed does not shadow a live Retry-After', async
     'a live wait lands as the account-wide cooldown the shim sends')
 })
 
-/**
- * A stream that fails mid-turn ends in a shape the client can finish on.
- *
- * Destroying the socket left a 200 with a truncated body and no terminator,
- * which is a turn the caller can only end by timing out and cannot tell from a
- * cancel. The two sibling gateways already end theirs with an in-band error
- * frame, a finish chunk and `[DONE]`.
- */
 test('a WorkBuddy stream that fails mid-flight ends with a terminator', async () => {
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
   const dir = scratch('midflight')
@@ -3169,14 +2833,6 @@ test('a WorkBuddy stream that fails mid-flight ends with a terminator', async ()
   }
 })
 
-/**
- * A credential that has died with nothing to refresh it is not picked.
- *
- * `available()` filtered cooldowns and switches but not expiry, so an expired
- * sign-in with no refresh token led every request: each one paid a failed
- * refresh round trip and then a guaranteed 401 before the hold moved traffic
- * to the healthy account behind it.
- */
 test('an expired sign-in with no refresh token leads no request', async () => {
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
   const dir = scratch('expired-lead')
@@ -3207,14 +2863,6 @@ test('an expired sign-in with no refresh token leads no request', async () => {
     'an expired token that still has a refresh token stays eligible')
 })
 
-
-/**
- * A sign-in that leaves the pool takes its balance and expiry with it.
- *
- * Both maps are keyed by account id and were never pruned, so a signed-out and
- * re-signed-in account inherited its old figures: the reserve floor kept it
- * unpickable and `expiry` mode ranked it on a pack that no longer existed.
- */
 test('a departing account leaves no balance or expiry behind', async () => {
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
   const dir = scratch('departed')
@@ -3255,13 +2903,6 @@ test('a departing account leaves no balance or expiry behind', async () => {
     'the account is served, which only holds while no stale pack expiry ranks it out')
 })
 
-/**
- * The caller's abort listener is detached once the headers phase is over.
- *
- * One listener was added per `chatStream` call and never removed. A rotation
- * that exhausts its attempts adds one per account on the same caller signal,
- * which is how Node's listener warning used to fire on every exhausted turn.
- */
 test('a headers deadline detaches the caller abort listener it added', () => {
   const { headersDeadline } = require('../src/upstream.ts')
   const caller = new AbortController()
@@ -3279,16 +2920,6 @@ test('a headers deadline detaches the caller abort listener it added', () => {
   pending.arrived()
 })
 
-/**
- * A Trae refusal that carries no code still rotates.
- *
- * Trae answers a stale login inside the stream, on the same `event: error`
- * frame a bad request uses, and often with no code at all. Answering it as a
- * 502 server failure is the one class the gateway does not rotate on, so every
- * request paid one round trip and the healthy sign-ins beside it were never
- * tried. The Qoder path in this same plugin classifies the identical frame as
- * an authentication failure.
- */
 test('a code-less Trae login refusal rotates', () => {
   const { classifyTraeFailure } = require('../src/trae-shim.ts')
   const expired = classifyTraeFailure({ message: 'Login expired' })
@@ -3302,14 +2933,6 @@ test('a code-less Trae login refusal rotates', () => {
     'and a queue frame keeps naming its own wait')
 })
 
-/**
- * The model directory is read with the next sign-in when the first is refused.
- *
- * The directory is a per-account read like any other: a revoked sign-in answers
- * 401 on its remote directory, and reading with the first one only
- * left the whole gateway answering 503 and publishing no provider row while a
- * healthy sign-in sat beside it unused.
- */
 test('a Trae directory read falls back to the next sign-in', async () => {
   const { createTraeGateway } = require('../src/trae-gateway.ts')
   let refused = 0
@@ -3398,6 +3021,14 @@ test('an SSE event that never separates is bounded', () => {
     tail.push(': ' + 'x'.repeat(4 * 1024 * 1024))
     tail.finish()
   }, /exceeded/, 'an unterminated raw frame has the same bound as a complete one')
+  for (const ending of ['\n\n', '']) {
+    const decoder = new SseDecoder()
+    assert.throws(() => {
+      decoder.push('data: ' + 'x'.repeat(4 * 1024 * 1024) + ending)
+      decoder.finish()
+    }, /sse event exceeded/)
+  }
+
 })
 
 test('raw SSE frames preserve comments, CRLF, multiline data and an unterminated tail', () => {
@@ -3414,16 +3045,6 @@ test('raw SSE frames preserve comments, CRLF, multiline data and an unterminated
   ])
 })
 
-
-/**
- * Each Trae storage file is probed once, under the first edition that names it.
- *
- * Two editions spell the same path on a case-sensitive filesystem, and probing
- * it twice produced two credentials from one install. When the storage document
- * named neither a region nor a host, the candidate's edition decided, so one
- * install published two provider rows and one region's gateway routed a foreign
- * token to the wrong endpoint.
- */
 test('a Trae storage file is probed under one edition only', () => {
   const { traeStorageCandidates } = require('../src/trae-discovery.ts')
   for (const [platform, home, env] of [
@@ -3443,16 +3064,6 @@ test('a Trae storage file is probed under one edition only', () => {
     'the international edition keeps its own candidates')
 })
 
-/**
- * A Qoder model publishes the window it can actually be handed.
- *
- * `context_config` lists the sizes Qoder's own client can select (1M / 400K /
- * 200K) and marks the one currently chosen. Publishing the chosen one capped a
- * model that offers a million tokens at a fifth of it, and the host compacts
- * against exactly this number, so every conversation was trimmed at 200K no
- * matter which model served it. Verified against the live directory: a prompt
- * of a million tokens was accepted by `qmodel`.
- */
 test('a Qoder model publishes the largest window its catalog offers', () => {
   const { qoderModelOf } = require('../src/qoder-client.ts')
   const row = (key, maxInputTokens, config) => qoderModelOf({
@@ -3516,15 +3127,6 @@ test('a Qoder directory publishes its named models and drops the unnamed routes'
     'the four codenames are dropped; Auto and the named models are published')
 })
 
-/**
- * A forced pass does not collapse onto a background read that skipped the roster.
- *
- * `connect` skips the fetch whenever the cached roster is still fresh, so a
- * forced click that returned the background pass's promise answered with the
- * figures it already had. The button exists precisely for the case where a
- * background read failed, and `catalogFetchedAtMs` is stamped even on failure,
- * which kept the roster stale for the whole TTL.
- */
 test('a forced pass re-reads a roster the background pass skipped', async () => {
   const source = fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')
   // `connect` is the seam: it records the `force` flag it was handed, and the
@@ -3608,14 +3210,6 @@ test('a repointed auth file schedules the scan that refills the pool', async () 
     'a change that empties nothing reports nothing')
 })
 
-/**
- * An error body is bounded in time as well as in size.
- *
- * The headers deadline is disarmed before the caller reaches a non-2xx answer,
- * so an upstream that answered 429 and then trickled its error page held the
- * attempt until undici's own body timeout, and a rotation pays that once per
- * account before it can answer at all.
- */
 test('a failed response body is bounded in time', async () => {
   const { readErrorBody, ERROR_BODY_TIMEOUT_MS } = require('../src/upstream.ts')
   assert.ok(ERROR_BODY_TIMEOUT_MS >= 1000 && ERROR_BODY_TIMEOUT_MS <= 12000,
@@ -3707,15 +3301,6 @@ test('the panel keeps polling while every account is cooling', () => {
     'and nothing at all when nothing is cooling')
 })
 
-/**
- * A check-in read for a cooling account must not erase the balance a full read
- * already cached.
- *
- * The panel serves the cache first, so the check-in-only entry looked fresh for
- * the rest of the TTL and the credits stayed blank. Keeping the old credits in
- * the merged entry also keeps `probesStale` from deciding there is nothing left
- * to read.
- */
 test('a check-in-only probe keeps the cached balance and cannot satisfy a full read', async () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'host.ts'), 'utf8')
   const start = source.indexOf('async function accountProbe(')
@@ -3864,13 +3449,6 @@ test('a gateway refusal names no account label', async () => {
   }
 })
 
-/**
- * A probe that started before a claim must not restore the pre-claim answer.
- *
- * The claim handlers delete the cache entry and read again. Without a check at
- * write time the older probe can finish afterwards and put "not checked in"
- * back for a whole TTL, bringing the claim button back just after a success.
- */
 test('a probe invalidated by a claim does not write its pre-claim answer back', async () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'host.ts'), 'utf8')
   const start = source.indexOf('async function accountProbe(')
@@ -3956,20 +3534,6 @@ module.exports = { accountProbe }',
   assert.equal(probeCache.get(account.id).checkinOnly, false)
 })
 
-/**
- * A chat request carries the conversation header family.
- *
- * The international gateway runs a channel check that refuses a request
- * carrying no conversation id at all: business code 11128,
- * `conversation id missing`, answered as a 400 whose tip says the call failed
- * channel verification. A request carrying the header family below is answered
- * instead of refused; one without a conversation id is refused every time.
- *
- * The shapes and the pairings follow the 5.8.4 client capture, and every id is
- * fresh per request: the upstream keeps no history by the conversation id, so
- * there is nothing to gain from deriving it and a stable value would be one
- * more thing for the check to notice.
- */
 test('a chat request carries the conversation header family', async () => {
   const { WorkBuddyUpstreamClient } = require('../src/upstream.ts')
   const international = {
@@ -4039,15 +3603,6 @@ test('a chat request carries the conversation header family', async () => {
     'the international request uses the captured desktop UA')
 })
 
-/**
- * An international turn opens with a system prompt even when the host did not.
- *
- * The international gateway refuses a request whose first message is not a
- * system prompt (code 11128, "first message is not system prompt"), and a host
- * that starts with the user's turn sends none. The injected prompt is neutral
- * and nonempty because Kimi rejects an empty placeholder. The CN gateway does
- * not require a leading system turn, so its body is left alone.
- */
 test('an international turn opens with a system prompt', async () => {
   const { WorkBuddyUpstreamClient } = require('../src/upstream.ts')
   const sent = []
@@ -4089,18 +3644,6 @@ test('an international turn opens with a system prompt', async () => {
     'the CN request carries the host\'s body exactly')
 })
 
-/**
- * A request that names no thinking effort is not refused for the omission.
- *
- * `glm-5.1` rejects the whole request with HTTP 400 / 11133 ("the request
- * parameters were rejected by the model provider") when `reasoning_effort` is
- * absent, while the same request carrying `off` or any rung of its ladder is
- * served. A client that expresses no preference - a plain OpenAI client, or the
- * host on a model whose off level is not a name its map carries - therefore got
- * a refusal where an answer was due. The gateway retries once with the model's
- * own declared default, and only for that refusal: a genuinely malformed request
- * keeps its 400 and is not spent upstream twice.
- */
 test('a request that names no thinking effort gets the model default, once', async () => {
   const { WorkBuddyUpstreamClient } = require('../src/upstream.ts')
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
@@ -4146,8 +3689,6 @@ test('a request that names no thinking effort gets the model default, once', asy
     },
   })
   const catalog = new WorkBuddyCatalog()
-  // The declared ladder comes from the upstream roster; the static fallback
-  // states none, so the fixture states the row the live directory really carries.
   catalog.update([{
     id: 'glm-5.1', name: 'GLM-5.1', contextWindow: 200000, maxOutputTokens: 48000,
     supportedEfforts: ['off', 'low', 'medium', 'high', 'xhigh', 'max'], defaultThinkingLevel: 'medium',
@@ -4210,15 +3751,6 @@ test('a request that names no thinking effort gets the model default, once', asy
   }
 })
 
-/**
- * A 400 that is not the parameter refusal is answered as it came.
- *
- * 11133 is a general invalid-parameter code, so the retry is gated on it being
- * that code *and* the request having named no effort. A different refusal - a
- * bad `temperature`, an unsupported field - must reach the caller after one
- * upstream call: retrying it would spend an account's request to produce the
- * same error, and would replace the first answer with the second.
- */
 test('a refusal that is not the parameter rejection is not retried', async () => {
   const { WorkBuddyUpstreamClient } = require('../src/upstream.ts')
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
@@ -4270,14 +3802,6 @@ test('a refusal that is not the parameter rejection is not retried', async () =>
   }
 })
 
-/**
- * A declared default the model does not accept is not sent.
- *
- * Answering the refusal with a level the upstream also refuses would spend a second
- * call to produce the same error. The catalog is the only source of the default, and
- * it can disagree with the ladder it states - a row written by hand, or an upstream
- * that lists a level its own default is not on.
- */
 test('a default outside the model ladder is not retried with', async () => {
   const { WorkBuddyUpstreamClient } = require('../src/upstream.ts')
   const { WorkBuddyAccountPool } = require('../src/accounts.ts')
@@ -4331,14 +3855,6 @@ test('a default outside the model ladder is not retried with', async () => {
   }
 })
 
-/**
- * A service stop releases the refresh slot.
- *
- * The pass that holds the slot releases it when its own work ends, but a pass
- * suspended in a network await keeps it for up to the remainder of its budget.
- * The freshly loaded plugin's first background pass was dropped for that whole
- * window while the panel polled for something that was never coming.
- */
 test('a service stop releases the refresh slot', async () => {
   const source = fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')
   const state = {
@@ -4404,9 +3920,10 @@ test('Trae check-in batches preserve the first safe refusal and stop when cancel
   const source = fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')
   const safeMessage = require('../src/loopback.ts').safeMessage
   const credentials = [
-    { label: 'one', region: 'cn', edition: 'cn' },
-    { label: 'two', region: 'cn', edition: 'solo' },
-    { label: 'three', region: 'cn', edition: 'cn' },
+    { label: 'cli', source: 'cli', region: 'cn', edition: 'cn' },
+    { label: 'one', source: 'desktop', region: 'cn', edition: 'cn' },
+    { label: 'two', source: 'desktop', region: 'cn', edition: 'solo' },
+    { label: 'three', source: 'desktop', region: 'cn', edition: 'cn' },
   ]
   const claim = async (credential) => credential.label === 'three'
     ? { outcome: 'claimed' }
@@ -4470,4 +3987,19 @@ test('a nickname-only sign-in is not adopted into a new copy on every scan', asy
   assert.equal((await pool.scan()).length, 1)
   assert.equal((await pool.scan()).length, 1,
     'a snapshot with no uin/uid keeps serving from where it lies; it must not spawn a copy per scan')
+})
+
+test('concurrent source refusals retain the longest active cooldown', t => {
+  let now = 1_800_000_000_000
+  t.mock.method(Date, 'now', () => now)
+  const pool = sourceFailureContext(() => 60_000)
+  const credentials = [{ id: 'limited' }, { id: 'healthy' }]
+  const order = () => pool.orderSourceCredentials('trae', 'cn', credentials, item => item.id, false).map(item => item.id)
+  pool.noteSourceFailure('trae', 'cn', 'limited', '3600')
+  now += 1_000
+  pool.noteSourceFailure('trae', 'cn', 'limited', '1')
+  now += 2_000
+  assert.deepEqual(order(), ['healthy', 'limited'])
+  now += 3_600_000
+  assert.deepEqual(order(), ['limited', 'healthy'])
 })
