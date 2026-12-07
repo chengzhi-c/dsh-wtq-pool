@@ -109,6 +109,7 @@ test('Qoder account totals include every dedicated resource package', async (t) 
 })
 
 for (const source of ['trae', 'qoder']) test(`${source} manual model refresh bypasses the directory cache`, async (t) => {
+  t.mock.method(require('../src/pi-compat.ts').pi, 'declareProviders', () => ({ ok: true, changed: false }))
   let id = 'old-model'
   const client = source === 'trae' ? TraeSoloUpstreamClient : QoderUpstreamClient
   t.mock.method(client.prototype, 'fetchModels', async () => {

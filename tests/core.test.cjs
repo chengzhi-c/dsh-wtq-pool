@@ -512,13 +512,13 @@ for (const source of ['qoder', 'trae']) {
 test('a Qoder turn ends for the client when the upstream holds the socket open', async () => {
   const { QoderUpstreamClient } = require('../src/qoder-client.ts')
   const { openQoderResponse } = require('../src/qoder-shim.ts')
-  for (const withUsage of [true, false]) {
+  for (const [withUsage, withContent] of [[true, true], [false, true], [true, false]]) {
     let controller, cancelled = false, timer
     const upstream = new ReadableStream({
       start(next) {
         controller = next
-        next.enqueue(encoder.encode('data: {"choices":[{"delta":{"role":"assistant","content":"PONG"}}]}\n\n'))
-        next.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"-WTQ"},"finish_reason":"stop"}]}\n\n'))
+        next.enqueue(encoder.encode('data: ' + JSON.stringify({ choices: [{ delta: { role: 'assistant', ...withContent ? { content: 'PONG' } : {} } }] }) + '\n\n'))
+        next.enqueue(encoder.encode('data: ' + JSON.stringify({ choices: [{ delta: withContent ? { content: '-WTQ' } : {}, finish_reason: 'stop' }] }) + '\n\n'))
         if (withUsage) next.enqueue(encoder.encode('data: {"choices":[],"usage":{"total_tokens":42}}\n\n'))
       },
       cancel() { cancelled = true },
@@ -537,8 +537,10 @@ test('a Qoder turn ends for the client when the upstream holds the socket open',
         read,
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('finished Qoder turn stayed open')), 5000) }),
       ])
-      assert.match(body, /PONG/)
-      assert.match(body, /-WTQ/)
+      if (withContent) {
+        assert.match(body, /PONG/)
+        assert.match(body, /-WTQ/)
+      }
       if (withUsage) assert.match(body, /"total_tokens":42/)
       assert.match(body, /"finish_reason":"stop"/)
       assert.equal((body.match(/data: \[DONE\]/g) || []).length, 1)
@@ -608,41 +610,6 @@ test('a nested queue wait survives the outer display sentence', () => {
   assert.equal(retryAfterSecondsOf(frame), 60, 'and its wait is read through the nesting')
   assert.equal(decodeQoderFrame(JSON.stringify(frame)).retryAfterSeconds, 60,
     'the decoder carries the same wait to the gateway')
-})
-
-test('a generic outer sentence does not hide a nested sign-in refusal from the classifier', () => {
-  const { unwrapFailure } = require('../src/qoder-sse.ts')
-  const { classifyQoderFailure } = require('../src/qoder-shim.ts')
-  const failure = unwrapFailure({ message: 'Request failed', details: { message: 'Login expired' } })
-  const classified = classifyQoderFailure({
-    code: failure.code,
-    message: failure.detail,
-    signals: failure.signals,
-  })
-  assert.equal(classified.status, 401, 'the nested sentence still says the sign-in is gone')
-  assert.equal(classified.kind, 'authentication')
-})
-
-test('a finished Qoder turn does not wait for the socket to close', async () => {
-  const { openQoderResponse } = require('../src/qoder-shim.ts')
-  const encoder = new TextEncoder()
-  let cancelled = false
-  const upstream = new ReadableStream({
-    start(controller) {
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'))
-      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'))
-      controller.enqueue(encoder.encode('data: {"choices":[],"usage":{"total_tokens":7}}\n\n'))
-    },
-    cancel() { cancelled = true },
-  })
-  const answer = await Promise.race([
-    openQoderResponse(new Response(upstream, { status: 200 }), 'qfmodel'),
-    new Promise((resolve) => { setTimeout(() => resolve({ timeout: true }), 1000) }),
-  ])
-  assert.notEqual(answer.timeout, true, 'a finish frame ends the peek even when the upstream holds the socket')
-  assert.equal(answer.status, 200)
-  await answer.body.cancel().catch(() => {})
-  assert.equal(cancelled, true, 'the upstream stream is released with the relay')
 })
 
 test('the catalog knows whether its roster came from the upstream', () => {

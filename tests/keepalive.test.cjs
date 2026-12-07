@@ -101,21 +101,6 @@ async function loadPlugin(t, temporary, options = {}) {
   }
 }
 
-test('the keep-alive refreshes a token that is close to expiry', async (t) => {
-  const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-keepalive-'))
-  const { plugin, spent } = await loadPlugin(t, temporary, { expiresInMs: 60 * 1000 })
-  try {
-    const answer = await plugin.onPanelInvoke('xd.keepAlive')
-    assert.deepEqual(JSON.parse(JSON.stringify(answer.keepAlive)), {
-      at: answer.keepAlive.at, refreshed: 1, fresh: 0, failed: 0, noToken: 0,
-    }, 'one account inside the margin is refreshed')
-    assert.ok(spent.some(([name]) => name === 'refreshToken'), 'and the refresh endpoint was actually called')
-  } finally {
-    await plugin.onUnload()
-    fs.rmSync(temporary, { recursive: true, force: true })
-  }
-})
-
 test('the keep-alive leaves a token that still has time on it alone', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-keepalive-'))
   const { plugin, spent } = await loadPlugin(t, temporary, { expiresInMs: 6 * 60 * 60 * 1000 })
@@ -163,13 +148,14 @@ test('the keep-alive counts a refresh the upstream refused', async (t) => {
 
 test('the keep-alive is run by the button and arms no timer of its own', async (t) => {
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-keepalive-'))
-  const { plugin, timers, settings } = await loadPlugin(t, temporary, { expiresInMs: 60 * 1000 })
+  const { plugin, timers, settings, spent } = await loadPlugin(t, temporary, { expiresInMs: 60 * 1000 })
   try {
     assert.equal(timers.size, 0, 'no timer is armed while the plugin sits idle')
     assert.ok(!('tokenKeepAlive' in settings), 'and the settings file holds no such key either')
 
     const answer = await plugin.onPanelInvoke('xd.keepAlive')
-    assert.equal(answer.keepAlive.refreshed, 1, 'the pass runs when it is asked to')
+    assert.deepEqual(answer.keepAlive, { at: answer.keepAlive.at, refreshed: 1, fresh: 0, failed: 0, noToken: 0 })
+    assert.ok(spent.some(([name]) => name === 'refreshToken'))
     assert.equal(timers.size, 0, 'and it arms nothing on the way out')
     const state = await plugin.onPanelInvoke('xd.state')
     assert.ok(!('tokenKeepAlive' in state),

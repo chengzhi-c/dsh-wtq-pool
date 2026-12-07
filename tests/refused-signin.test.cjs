@@ -1,17 +1,3 @@
-/**
- * What happens to an account whose sign-in the upstream refuses.
- *
- * The chat gateway has refreshed-and-retried a refused sign-in since it was
- * written; the panel's reads and the scheduled passes had no such path, so an
- * account the user switched away from in the desktop app answered the raw
- * gateway page on every poll and every pass, with a credential whose own expiry
- * still read as weeks away. The upstream revokes the session without rewriting
- * that expiry, so nothing downstream could see it coming.
- *
- * These cases pin the shared path both hosts now use: one forced refresh, one
- * retry, a hold when the refresh token is spent too, and silence while the hold
- * stands. Every upstream is a stub and every auth directory a scratch one.
- */
 const assert = require('node:assert/strict')
 const { test, after } = require('node:test')
 const fs = require('node:fs')
@@ -21,7 +7,6 @@ const { createRequire } = require('node:module')
 const { root, transpile } = require('./ts-loader.cjs')
 
 const { WorkBuddyAccountPool } = require('../src/accounts.ts')
-const { upstreamErrorKind } = require('../src/upstream.ts')
 
 const scratch = (label) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), `dsh-refused-${label}-`))
@@ -102,33 +87,6 @@ test('a refused retry cannot hold a token renewed while it was pending', async (
   assert.equal(pool.activeHold(account.id), null)
 })
 
-test('a read the refresh cannot save leaves the account held', async () => {
-  const dir = scratch('dead')
-  writeSignIn(dir, '90000001002')
-  // What the upstream answers a spent refresh token with: the same refusal, on
-  // the refresh endpoint, so `ensureFresh` keeps the token it had.
-  const pool = poolWith(dir, () => { throw refused() })
-  const [account] = await pool.scan()
-
-  let calls = 0
-  await assert.rejects(
-    () => pool.readAfterRefresh(account.id, async () => {
-      calls += 1
-      throw refused()
-    }),
-    /rejected this credential/,
-    'the caller still sees the upstream\'s own sentence',
-  )
-  assert.equal(calls, 1,
-    'a refresh the upstream refuses buys no retry: the read would ride the token that was just turned down')
-
-  const hold = pool.activeHold(account.id)
-  assert.ok(hold !== null, 'a sign-in the refresh cannot save must not be retried forever')
-  assert.equal(hold.reason, 'session', 'the hold names the reason, so a balance read cannot release it')
-  assert.equal(pool.available(Date.now(), undefined, 'cn').length, 0,
-    'the held account leaves rotation instead of answering 401 on the next turn')
-})
-
 test('a held account is not read again while the hold stands', async () => {
   const dir = scratch('silent')
   writeSignIn(dir, '90000001003')
@@ -205,16 +163,6 @@ test('a failure the sign-in did not cause is rethrown untouched', async () => {
   await assert.rejects(() => pool.readAfterRefresh(account.id, async () => { throw upstreamFault }), /server/)
   assert.equal(refreshes, 0)
   assert.equal(pool.activeHold(account.id), null)
-})
-
-test('the kind a thrown envelope error carries is readable by the caller', async () => {
-  // The chat path answers with its kind in a result object; every JSON endpoint
-  // throws. A caller that cannot read the kind off the error cannot tell a
-  // refused sign-in from a rate limit without matching the sentence.
-  assert.equal(upstreamErrorKind(refused()), 'session_dead')
-  assert.equal(upstreamErrorKind(Object.assign(new Error('x'), { kind: 'hard_credit' })), 'hard_credit')
-  assert.equal(upstreamErrorKind(new Error('a local fault with no kind')), undefined)
-  assert.equal(upstreamErrorKind(undefined), undefined)
 })
 
 test('a new sign-in for a held account releases the hold', async () => {

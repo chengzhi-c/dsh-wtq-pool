@@ -1,3 +1,4 @@
+const functions = require('./functions.cjs')
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -5,22 +6,6 @@ const path = require('node:path')
 const vm = require('node:vm')
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'panel.js'), 'utf8')
-
-/** The named panel function, evaluated with the globals it reads. */
-function panelFunction(name) {
-  const from = source.indexOf(`function ${name}(`)
-  assert.notEqual(from, -1, `${name} must exist in the panel`)
-  let depth = 0
-  let index = source.indexOf('{', from)
-  for (; index < source.length; index += 1) {
-    if (source[index] === '{') depth += 1
-    else if (source[index] === '}') {
-      depth -= 1
-      if (depth === 0) break
-    }
-  }
-  return source.slice(from, index + 1)
-}
 
 async function claim(result) {
   const notes = []
@@ -39,7 +24,7 @@ async function claim(result) {
     render: () => busyKeys.push(context.checkinBusy),
     t: (key) => key,
   })
-  vm.runInContext(panelFunction('sourceCheckinKey') + '\n' + panelFunction('claimSourceCheckin'), context)
+  vm.runInContext(functions(source, ['sourceCheckinKey']) + '\n' + functions(source, ['claimSourceCheckin']), context)
   await context.claimSourceCheckin('trae', { id: 'account-a', label: 'A', region: 'cn' })
   return { notes: notes.filter((value) => value !== null), adopted, calls, busyKeys }
 }
@@ -53,7 +38,7 @@ test('the WorkBuddy account header renders its check-in and add-account buttons'
     busy: null, checkinBusy: null, loginBusy: false,
     claimAllCheckins() {}, startLogin() {}, reopenLogin() {},
   })
-  vm.runInContext(panelFunction('renderWorkbuddyHead'), context)
+  vm.runInContext(functions(source, ['renderWorkbuddyHead']), context)
   context.renderWorkbuddyHead()
   assert.deepEqual(host.children.filter(node => node.tag === 'button').map(node => node.textContent),
     ['pool.checkinAll', 'login.add'])
@@ -85,7 +70,7 @@ test('the source picker selects by account ID and can clear the preference', asy
     runBusy: (_key, work) => work(),
     invoke: async (channel, payload) => calls.push(JSON.parse(JSON.stringify({ channel, payload }))),
   })
-  vm.runInContext(panelFunction('sourcePreferredPicker') + '\n' + panelFunction('setPreferredSourceAccount'), context)
+  vm.runInContext(functions(source, ['sourcePreferredPicker']) + '\n' + functions(source, ['setPreferredSourceAccount']), context)
   const picker = context.sourcePreferredPicker('qoder', 'cn', [
     { id: 'account-a', label: 'Shared name' }, { id: 'account-b', label: 'Shared name' },
   ]).children[1]

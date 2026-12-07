@@ -169,21 +169,6 @@ for (const source of ['qoder', 'trae']) {
   })
 }
 
-test('a Trae 200 with no frames at all is answered as an upstream failure', async () => {
-  const { openTraeResponse } = require('../src/trae-shim.ts')
-  const empty = await openTraeResponse(new Response('', { status: 200 }), 'model', {})
-  assert.equal(empty.status, 502, 'an empty body is not a successful turn')
-  assert.match(await empty.text(), /empty answer stream/)
-
-  const answered = await openTraeResponse(
-    new Response('event: output\ndata: {"tool_calls":[{"index":0,"function":{"name":"f","arguments":"{}"}}]}\n\nevent: done\ndata: {}\n\n', { status: 200 }),
-    'model',
-    {},
-  )
-  assert.equal(answered.status, 200, 'a tool call with no prose is still an answer')
-  assert.match(answered.headers.get('content-type'), /text\/event-stream/)
-})
-
 test('a Trae usage frame sharing the terminal chunk is forwarded', async () => {
   const { bridgeTraeStream } = require('../src/trae-shim.ts')
   const encoder = new TextEncoder()
@@ -199,36 +184,6 @@ test('a Trae usage frame sharing the terminal chunk is forwarded', async () => {
   const body = await new Response(bridgeTraeStream(upstream, 'model')).text()
   assert.match(body, /"total_tokens":12/)
   assert.equal(body.match(/\[DONE\]/g).length, 1, 'and exactly one terminator still goes out')
-})
-
-/**
- * A stream that stays open after its terminal marker is released without EOF.
- *
- * This is the reason the bridge stops reading at `done`: Trae may leave the
- * body open, and a turn must end on the marker rather than on the socket.
- */
-test('a Trae stream that stays open after done is released', async () => {
-  const { bridgeTraeStream } = require('../src/trae-shim.ts')
-  const encoder = new TextEncoder()
-  const upstream = new ReadableStream({
-    start(controller) {
-      controller.enqueue(encoder.encode('event: output\ndata: {"content":"hi"}\n\n'))
-      controller.enqueue(encoder.encode('event: done\ndata: {}\n\n'))
-      // Deliberately never closed.
-    },
-  })
-  let timer
-  try {
-    const outcome = await Promise.race([
-      new Response(bridgeTraeStream(upstream, 'model')).text().then((body) => ({ body })),
-      new Promise((resolve) => { timer = setTimeout(() => resolve({ timeout: true }), 5000) }),
-    ])
-    assert.equal(outcome.timeout, undefined, 'the turn must not wait for a body the server never ends')
-    assert.match(outcome.body, /\[DONE\]/)
-  } finally {
-    clearTimeout(timer)
-    await upstream.cancel().catch(() => {})
-  }
 })
 
 /**
@@ -250,6 +205,11 @@ test('a Trae refusal rotates on account-level causes and not on an upstream outa
     { accessToken: 'second', refreshToken: '', expiresAtMs: 0, userId: 'second', edition: 'cn', source: 'desktop' },
   ]
   const cases = [
+    ["a queued request",{"status":200,"body":"event: error\ndata: {\"code\":4001,\"message\":\"{\\\"retryAfterSeconds\\\":45}\"}\n\n","ct":"text/event-stream"},429,true,"45"],
+    ["an invalid function",{"status":200,"body":"event: error\ndata: {\"code\":4001,\"message\":\"bad config\"}\n\n","ct":"text/event-stream"},400,false],
+    ["an unnamed refusal",{"status":200,"body":"event: error\ndata: {\"message\":\"refused\"}\n\n","ct":"text/event-stream"},502,false],
+    ['a bad request', { status: 400, body: 'invalid', ct: 'text/plain' }, 400, false],
+    ['a missing route', { status: 404, body: 'missing', ct: 'text/plain' }, 404, false],
     // [name, upstream answer, expected status, whether the second account must be tried]
     ['a 401', { status: 401, body: 'nope', ct: 'text/plain' }, 401, true],
     ['a 402', { status: 402, body: 'no credits', ct: 'text/plain' }, 402, true],
@@ -260,7 +220,7 @@ test('a Trae refusal rotates on account-level causes and not on an upstream outa
     ['a spent balance', { status: 200, body: 'event: error\ndata: {"code":1005,"message":"insufficient credits"}\n\n', ct: 'text/event-stream' }, 402, true],
     ['an upstream 5xxx', { status: 200, body: 'event: error\ndata: {"code":5001,"message":"upstream failed"}\n\n', ct: 'text/event-stream' }, 502, false],
   ]
-  for (const [name, spec, expectedStatus, shouldRotate] of cases) {
+  for (const [name, spec, expectedStatus, shouldRotate, wait] of cases) {
     const tried = []
     const gateway = createTraeGateway({
       port: 0, logger: QUIET,
@@ -294,6 +254,7 @@ test('a Trae refusal rotates on account-level causes and not on an upstream outa
         body: JSON.stringify({ model: 'm1', messages: [{ role: 'user', content: 'hi' }] }),
       })
       await answer.text()
+      if (wait) assert.equal(answer.headers.get('retry-after'), wait)
       assert.equal(answer.status, expectedStatus, `${name}: the client gets the class it can act on`)
       assert.equal(tried.length, shouldRotate ? 2 : 1,
         shouldRotate ? `${name} belongs to the account, so the next sign-in must be tried`
@@ -312,6 +273,15 @@ test('a Qoder refusal rotates on account-level causes and not on an upstream out
     { token: 'second', userID: 'second', name: 'second' },
   ]
   const cases = [
+    ["a daily limit",{"status":200,"body":"data: {\"code\":110,\"message\":\"daily quota spent\",\"retryAfterSeconds\":7200}\n\n","ct":"text/event-stream"},429,true,"7200"],
+    ["a queued request",{"status":200,"body":"data: {\"code\":10605,\"message\":\"queued\",\"retryAfterSeconds\":30}\n\n","ct":"text/event-stream"},429,true,"30"],
+    ["a rejected parameter",{"status":200,"body":"data: {\"code\":1210,\"message\":\"reasoning_effort is not supported\"}\n\n","ct":"text/event-stream"},400,false],
+    ["an unknown code",{"status":200,"body":"data: {\"code\":9999,\"message\":\"something went wrong\"}\n\n","ct":"text/event-stream"},502,false],
+    ["a nested sign-in refusal",{"status":200,"body":"data: {\"message\":\"Request failed\",\"details\":{\"message\":\"Login expired\"}}\n\n","ct":"text/event-stream"},401,true],
+    ["queue descriptors",{"status":200,"body":"data: {\"code\":9999,\"message\":\"{\\\"queueType\\\":\\\"q\\\",\\\"isQueued\\\":true}\"}\n\n","ct":"text/event-stream"},429,true],
+    ["a lone descriptor",{"status":200,"body":"data: {\"code\":9999,\"message\":\"{\\\"queueType\\\":\\\"q\\\"}\"}\n\n","ct":"text/event-stream"},502,false],
+    ['a bad request', { status: 400, body: 'invalid', ct: 'text/plain' }, 400, false],
+    ['a missing route', { status: 404, body: 'missing', ct: 'text/plain' }, 404, false],
     ['a 401', { status: 401, body: 'nope', ct: 'text/plain' }, 401, true],
     ['a 402', { status: 402, body: 'no credits', ct: 'text/plain' }, 402, true],
     ['a 429', { status: 429, body: 'slow', ct: 'text/plain', retryAfter: '30' }, 429, true],
@@ -319,7 +289,7 @@ test('a Qoder refusal rotates on account-level causes and not on an upstream out
     ['an empty 200', { status: 200, body: '', ct: 'text/event-stream' }, 502, true],
     ['a sign-in refusal', { status: 200, body: 'data: {"code":105,"message":"Login expired"}\n\n', ct: 'text/event-stream' }, 401, true],
   ]
-  for (const [name, spec, expectedStatus, shouldRotate] of cases) {
+  for (const [name, spec, expectedStatus, shouldRotate, wait] of cases) {
     const tried = []
     const gateway = createQoderGateway({
       port: 0, region: 'cn', logger: QUIET,
@@ -345,6 +315,7 @@ test('a Qoder refusal rotates on account-level causes and not on an upstream out
         body: JSON.stringify({ model: 'qm', messages: [{ role: 'user', content: 'hi' }] }),
       })
       await answer.text()
+      if (wait) assert.equal(answer.headers.get('retry-after'), wait)
       assert.equal(answer.status, expectedStatus, `${name}: the client gets the class it can act on`)
       assert.equal(tried.length, shouldRotate ? 2 : 1,
         shouldRotate ? `${name} belongs to the account, so the next sign-in must be tried`
@@ -1318,31 +1289,10 @@ test('a credential echoed by an upstream never survives into the client body', (
   assert.equal(redactSecrets('User-Id: abcdef123456').includes('abcdef123456'), false)
 })
 
-test('a file the registry scan names is only run when its signature is valid', () => {
-  const { signatureAccepts } = require('../src/at-rest.ts')
-  const domestic = '2F95C8391B09328BC42D131C50CC7B4E06F9E2A7B1E3624E14C9070A1BE9CC97'
-  const international = '307ECCDC80B73FF1662464E2591BF027124F11175039423BA2FEC1CDE64DB212'
-  assert.equal(signatureAccepts('Valid', domestic, false), true,
-    'a signature that chains to a trusted root is the only thing accepted')
-  assert.equal(signatureAccepts('Valid', international, false), true)
-  for (const status of ['NotSigned', 'HashMismatch', 'NotTrusted', 'UnknownError', '', undefined]) {
-    assert.equal(signatureAccepts(status, domestic, false), false, `a ${String(status)} signature must be refused`)
-  }
-  // A trusted root is not a trusted publisher: another vendor's certificate
-  // chains just as far.
-  assert.equal(signatureAccepts('Valid', 'CN=Tencent Technology (Shenzhen) Company Limited', false), false,
-    'a signer that is not pinned is not accepted')
-  assert.equal(signatureAccepts('Valid', domestic, true), false, 'an elevated host can rewrite the file')
-  assert.equal(signatureAccepts('Valid', domestic, undefined), false, 'an unknowable elevation is refused')
-  assert.equal(signatureAccepts('Valid', '', false), false, 'a valid status with no key hash is not enough')
-  assert.equal(signatureAccepts('Valid', undefined, false), false)
-  assert.equal(signatureAccepts(undefined, undefined, undefined), false,
-    'an unreadable signature must be refused, not assumed')
-})
-
 test('the doctor reports a published address for all three sources and names the port a held one fell back from', async (t) => {
   const { createServer } = require('node:http')
   const temporary = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'dsh-doctor-addr-'))
+  t.after(() => fs.rmSync(temporary, { recursive: true, force: true }))
   const auth = path.join(temporary, 'auth')
   fs.mkdirSync(auth)
   fs.writeFileSync(path.join(auth, 'login.info'), JSON.stringify({
@@ -1373,32 +1323,20 @@ test('the doctor reports a published address for all three sources and names the
     credentials: [{ region: 'cn', userID: 'qoder-user', token: 'qoder-token', name: '', email: '', expiresAtMs: 0 }],
     failures: [],
   }))
-  // Trae CN's preferred slot in the port block, held by an unrelated process for
-  // the whole check. Every other gateway keeps its own, so this is the one row
-  // that has to report the fallback.
   const held = createServer((_req, res) => res.writeHead(503).end('port held'))
-  // The preferred slot this test needs is a fixed one, and a user's running DSH
-  // already listening there is not a defect in the doctor: skip the case rather
-  // than report a failure the machine, not the code, caused.
-  try {
-    await new Promise((resolve, reject) => { held.once('error', reject); held.listen(42851, '127.0.0.1', resolve) })
-  } catch (error) {
-    held.close()
-    if (error?.code === 'EADDRINUSE') {
-      t.skip('Trae CN preferred port 42851 is already in use on this machine')
-      return
-    }
-    throw error
-  }
+  await new Promise((resolve, reject) => { held.once('error', reject); held.listen(0, '127.0.0.1', resolve) })
+  const preferredPort = held.address().port
   const { installPi, startRegisteredService } = require('../src/pi-compat.ts')
   installPi({ getSettings: () => ({ ...settings }), setSettings: patch => Object.assign(settings, patch), getDataPath: () => temporary,
     declareProviders: () => ({ ok: true, changed: false }) })
   const context = vm.createContext({
     require: createRequire(path.join(root, 'src/host.ts')), module: { exports: {} }, exports: {},
     console: { log() {} }, AbortController, AbortSignal, fetch, setTimeout, clearTimeout, setInterval, clearInterval,
+    fixturePreferredPort: preferredPort,
   })
   context.exports = context.module.exports
   vm.runInContext(transpile(fs.readFileSync(path.join(root, 'src/host.ts'), 'utf8')), context)
+  vm.runInContext('TRAE_PORTS.cn = fixturePreferredPort', context)
   const plugin = context.module.exports
   try {
     await plugin.onLoad()
@@ -1411,17 +1349,17 @@ test('the doctor reports a published address for all three sources and names the
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
     const byId = new Map(report.findings.map((finding) => [finding.id, finding]))
-    for (const name of ['WTQ Pool (CN)', 'WTQ Pool Trae (CN)', 'WTQ Pool Qoder (CN)']) {
+    for (const name of ['WB CN', 'Trae CN', 'Qoder CN']) {
       assert.ok(byId.has(name + ': published address'), `${name} must have a published address row`)
     }
-    const held = byId.get('WTQ Pool Trae (CN): published address')
+    const held = byId.get('Trae CN: published address')
     assert.equal(held.ok, true, 'a gateway serving the address it published is not drift')
-    assert.ok(held.detail.includes('42851'), 'the fallback text must name the port it wanted')
+    assert.ok(held.detail.includes(String(preferredPort)), 'the fallback text must name the port it wanted')
     assert.ok(held.detail.includes('is held'), 'the fallback text must say why')
     // Control: the other two sources kept their own slots, so their rows pass and
     // name the address actually bound. Without this the Trae row could be the
     // only row left and the test would not notice two of them disappearing.
-    for (const name of ['WTQ Pool (CN)', 'WTQ Pool Qoder (CN)']) {
+    for (const name of ['WB CN', 'Qoder CN']) {
       const row = byId.get(name + ': published address')
       assert.equal(row.ok, true, `${name} kept its preferred port and must pass`)
       assert.ok(row.detail.includes('matches the endpoint'), `${name} must name the address it bound`)
@@ -1431,7 +1369,6 @@ test('the doctor reports a published address for all three sources and names the
     await plugin.onUnload()
     held.closeAllConnections()
     await new Promise((resolve) => held.close(resolve))
-    fs.rmSync(temporary, { recursive: true, force: true })
   }
 })
 

@@ -1,19 +1,3 @@
-/**
- * What the plugin does with a sign-in the desktop client left behind.
- *
- * The client keeps one live sign-in and a stack of superseded snapshots beside
- * it. A snapshot's token is a session the client stopped using, so nothing
- * renews it: it serves until its access token expires and then the account is
- * gone, holding a refresh token the client's own rotation already spent. That
- * is the whole reason an account that worked an hour ago answers 401 minutes
- * after the user switched to another one.
- *
- * These cases pin the takeover: the snapshot is copied into the directory the
- * plugin writes, the copy is what serves from then on, and it is renewed like
- * any other sign-in the plugin owns. They also pin the boundary — the live
- * sign-in stays the client's, because two holders of one session refreshing on
- * their own schedules is how both end up with a spent refresh token.
- */
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const fs = require('node:fs')
@@ -41,7 +25,6 @@ function machine(label, { snapshots = [], live = null, issuedAgo = 19 * DAY } = 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), `dsh-adopt-${label}-`))
   const desktop = path.join(dataDir, 'desktop')
   fs.mkdirSync(desktop, { recursive: true })
-  const files = []
   const write = (name, uid, nickname) => {
     const file = path.join(desktop, name)
     fs.writeFileSync(file, JSON.stringify({
@@ -53,7 +36,6 @@ function machine(label, { snapshots = [], live = null, issuedAgo = 19 * DAY } = 
       },
       account: { uin: uid, nickname },
     }, null, 2))
-    files.push(file)
     return file
   }
   for (const [uid, nickname] of snapshots) write(`workbuddy-desktop-2026-10-06T10-07-06-${uid}.info`, uid, nickname)
@@ -382,43 +364,25 @@ test('an identity-less snapshot is not copied again on every scan', async () => 
   }
 })
 
-test('a snapshot the client left behind is taken over as the plugin own sign-in', async () => {
-  const { pool, dataDir, signins } = machine('takeover', { snapshots: [['90000002001', 'Left Behind']] })
-  const [account] = await pool.scan()
+test('an adopted snapshot preserves its age, survives rescanning and renews its own copy', async () => {
+  const { pool, dataDir, desktop, signins } = machine('takeover', { snapshots: [['90000002001', 'Left Behind']] })
   try {
+    const original = path.join(desktop, fs.readdirSync(desktop)[0])
+    const originalBytes = fs.readFileSync(original)
+    const [account] = await pool.scan()
     const own = fs.readdirSync(signins)
-    assert.equal(own.length, 1, 'the snapshot was copied into the directory the plugin writes')
-    assert.match(own[0], /^workbuddy-panel-/, 'under the plugin own sign-in name')
-    assert.equal(account.credential.sourcePath, path.join(signins, own[0]),
-      'the copy is what serves, not the snapshot it was copied from')
-    assert.equal(account.label, 'Left Behind', 'and it keeps the account it came from')
-  } finally {
-    await cleanup(dataDir)
-  }
-})
+    assert.equal(own.length, 1)
+    assert.match(own[0], /^workbuddy-panel-/)
+    assert.equal(account.credential.sourcePath, path.join(signins, own[0]))
+    assert.equal(account.label, 'Left Behind')
+    const copied = JSON.parse(fs.readFileSync(account.credential.sourcePath, 'utf8'))
+    assert.ok(copied.auth.lastRefreshTime < Date.now() - 18 * DAY)
 
-test('the taken-over sign-in carries the issue time of the token it copied', async () => {
-  const { pool, dataDir, signins } = machine('issued', { snapshots: [['90000002002', 'Aged']] })
-  await pool.scan()
-  try {
-    const onDisk = JSON.parse(fs.readFileSync(path.join(signins, fs.readdirSync(signins)[0]), 'utf8'))
-    // Stamping the copy as new would hide how old the sign-in is and delay its
-    // first renewal by a whole window.
-    assert.ok(onDisk.auth.lastRefreshTime < Date.now() - 18 * DAY,
-      'the issue time travels with the token rather than being reset to now')
-  } finally {
-    await cleanup(dataDir)
-  }
-})
-
-test('the taken-over sign-in is renewed on age like any other the plugin owns', async () => {
-  const { pool, dataDir, signins } = machine('renew', { snapshots: [['90000002003', 'Renewable']] })
-  const [account] = await pool.scan()
-  try {
-    assert.equal(await pool.ensureFresh(account), 'refreshed',
-      'an adopted sign-in with weeks of life left is still renewed once it is old enough')
-    const onDisk = JSON.parse(fs.readFileSync(path.join(signins, fs.readdirSync(signins)[0]), 'utf8'))
-    assert.equal(onDisk.auth.accessToken, 'renewed-token', 'and the renewal reaches the file')
+    const [rescanned] = await pool.scan()
+    assert.deepEqual(fs.readdirSync(signins), own)
+    assert.equal(await pool.ensureFresh(rescanned), 'refreshed')
+    assert.equal(JSON.parse(fs.readFileSync(rescanned.credential.sourcePath, 'utf8')).auth.accessToken, 'renewed-token')
+    assert.deepEqual(fs.readFileSync(original), originalBytes)
   } finally {
     await cleanup(dataDir)
   }
@@ -449,19 +413,6 @@ test('an account the client is signed into is not taken over from its own snapsh
   try {
     assert.equal(fs.existsSync(signins), false,
       'the client is using this account, so a second holder of the session would fight its refreshes')
-  } finally {
-    await cleanup(dataDir)
-  }
-})
-
-test('a snapshot is taken over once, not again on every scan', async () => {
-  const { pool, dataDir, signins } = machine('once', { snapshots: [['90000002007', 'Once']] })
-  await pool.scan()
-  try {
-    const first = fs.readdirSync(signins)
-    assert.equal(first.length, 1)
-    await pool.scan()
-    assert.deepEqual(fs.readdirSync(signins), first, 'the second scan finds the copy already there')
   } finally {
     await cleanup(dataDir)
   }
@@ -760,6 +711,9 @@ test('a refreshed desktop sign-in is not offered for deletion', async () => {
     assert.equal(pool.ownsSignIn(account.id), false,
       'the app still holds that session: the panel must not offer to delete the account')
     assert.equal(await pool.removeOwnSignIn(account.id), false, 'and the delete is refused')
+    const [rescanned] = await pool.scan()
+    assert.equal(pool.ownsSignIn(rescanned.id), false)
+    assert.equal(await pool.removeOwnSignIn(rescanned.id), false)
     assert.equal(fs.readdirSync(desktop).length, 1, "the app's own file survives")
   } finally {
     await cleanup(dataDir)
@@ -803,26 +757,6 @@ test('a sign-in the plugin holds itself is not reported as a lost desktop sign-i
     // age, so the row must not tell the user to sign in again in WorkBuddy.
     assert.equal(account.archived, undefined,
       'the pool holds and renews this copy: the note about a lost desktop sign-in does not apply')
-  } finally {
-    await cleanup(dataDir)
-  }
-})
-
-test('a rescan after the pool renews the app sign-in still refuses the delete', async () => {
-  const { pool, dataDir, desktop } = machine('claimed-live-rescan', {
-    snapshots: [],
-    live: ['90000002043', 'Claimed'],
-  })
-  const [account] = await pool.scan()
-  try {
-    assert.equal(await pool.ensureFresh(account, true), 'refreshed', 'the pool renewed the desktop sign-in')
-    // The scan that follows serves the pool's copy, so a set keyed on the serving
-    // copy would lose track of the account and offer a delete one scan later.
-    const [again] = await pool.scan()
-    assert.equal(pool.ownsSignIn(again.id), false,
-      'the app still holds that session, wherever the served copy lives')
-    assert.equal(await pool.removeOwnSignIn(again.id), false, 'and the delete stays refused')
-    assert.equal(fs.readdirSync(desktop).length, 1, "the app's own file survives")
   } finally {
     await cleanup(dataDir)
   }
@@ -1839,44 +1773,6 @@ test('an identity-less snapshot and the plugin copy of one session are one accou
     assert.equal(after.length, 1,
       'the rotated token must not let the old desktop snapshot back in as a second account')
     assert.equal(after[0].credential.sourcePath, ownFile)
-  } finally {
-    await cleanup(dataDir)
-  }
-})
-
-test('a 1.2.3 tombstone still hides the sign-in it was written for', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-adopt-legacy-tombstone-'))
-  const desktop = path.join(dataDir, 'desktop')
-  fs.mkdirSync(desktop, { recursive: true })
-  const auth = {
-    accessToken: 'token-legacy-delete',
-    refreshToken: 'refresh-legacy-delete',
-    expiresAt: Date.now() + DAY,
-    domain: 'www.codebuddy.cn',
-  }
-  const file = path.join(desktop, 'workbuddy-desktop-old.info')
-  fs.writeFileSync(file, JSON.stringify({ auth, account: { nickname: 'Legacy delete' } }))
-  const previous = legacyWorkBuddyAccountId({
-    nickname: 'Legacy delete', sourcePath: file,
-  })
-  assert.notEqual(previous, workbuddyAccountId({ nickname: 'Legacy delete', sourcePath: file }),
-    'the fixture must exercise the key the upgrade changed')
-  fs.writeFileSync(path.join(dataDir, 'deleted-signins.json'), JSON.stringify({
-    entries: {
-      [previous]: {
-        tokenDigest: createHash('sha256')
-          .update(`workbuddy\0deleted\0${auth.accessToken}`)
-          .digest('hex').slice(0, 32),
-        lastRefreshAtMs: 0,
-        deletedAtMs: Date.now() - 1000,
-      },
-    },
-  }))
-  const pool = new WorkBuddyAccountPool({ authDirs: [desktop], dataPath: () => dataDir })
-  try {
-    const accounts = await pool.scan()
-    assert.equal(accounts.length, 0,
-      'the row the user deleted must not come back under the new key')
   } finally {
     await cleanup(dataDir)
   }

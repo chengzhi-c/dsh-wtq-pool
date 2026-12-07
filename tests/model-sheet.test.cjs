@@ -1,3 +1,4 @@
+const functions = require('./functions.cjs')
 /**
  * The roster's "being edited" mark, driven through the sheet's own button.
  *
@@ -19,19 +20,6 @@ const path = require('node:path')
 const vm = require('node:vm')
 
 const root = path.join(__dirname, '..')
-
-/** Lift one top-level function out of the panel by matching its braces. */
-function lift(source, name) {
-  const from = source.indexOf(`function ${name}(`)
-  assert.notEqual(from, -1, `${name} must exist in the panel`)
-  let depth = 0
-  let index = source.indexOf('{', from)
-  for (; index < source.length; index += 1) {
-    if (source[index] === '{') depth += 1
-    else if (source[index] === '}') { depth -= 1; if (depth === 0) break }
-  }
-  return source.slice(from, index + 1)
-}
 
 /** Just enough DOM for a roster row, a sheet row and their class lists. */
 function makeDom() {
@@ -99,7 +87,7 @@ function loadPanel(id = 'glm-5.3') {
     'outputCeilingFor', 'effectiveWindow', 'effectiveOutput',
     'tagOf', 'modelListRow', 'modelSheetRow', 'toggleModelSheet', 'paintEditingRow',
     'closeSheetOf', 'openSheetOf', 'sheetIsOpen', 'currentModelKey']) {
-    context[name] = vm.runInContext(`(${lift(source, name)})`, context)
+    context[name] = vm.runInContext(`(${functions(source, [name])})`, context)
   }
   // The row the roster already drew, and the sheet row that carries the button.
   roster.children.push(context.modelListRow(model, { [model.id]: true }))
@@ -200,7 +188,7 @@ test('unticking through the header drops the sheet too', () => {
     return { hidden: true }
   }
   const source = fs.readFileSync(path.join(root, 'renderer', 'panel.js'), 'utf8')
-  context.toggleAllVisible = vm.runInContext('(' + lift(source, 'toggleAllVisible') + ')', context)
+  context.toggleAllVisible = vm.runInContext('(' + functions(source, ['toggleAllVisible']) + ')', context)
   context.toggleAllVisible()
 
   assert.equal(context.draft[model.id].enabled, false, 'the header unticked it')
@@ -230,7 +218,7 @@ function loadPanelWithButtons(id) {
   })
   const source = fs.readFileSync(path.join(root, 'renderer', 'panel.js'), 'utf8')
   for (const name of ['draftFor', 'isDirty', 'publishedModels', 'saveModels', 'discardDraft']) {
-    context[name] = vm.runInContext('(' + lift(source, name) + ')', context)
+    context[name] = vm.runInContext('(' + functions(source, [name]) + ')', context)
   }
   return { context, roster, model, saved }
 }
@@ -303,7 +291,7 @@ test('a late model roster read preserves saved settings and can be retried on th
     invoke: () => reply, state: { sources: { trae: true } },
     adoptAndMaybePoll(next) { context.state = next; context.stateRevision += 1 }, note() {},
   })
-  vm.runInContext(lift(source, 'requestModelRoster'), context)
+  vm.runInContext(functions(source, ['requestModelRoster']), context)
   context.requestModelRoster()
   context.adoptAndMaybePoll({ sources: { trae: false } })
   finish({ sources: { trae: true } })

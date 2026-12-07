@@ -1,19 +1,4 @@
-/**
- * The capability surface the plugin core is written against.
- *
- * The core (`host.ts`) was written for a host that hands the plugin process a
- * `pi` object: settings, events, commands, a clipboard, a panel and a provider
- * declaration channel. DeepSeek Harness exposes the same capabilities as Cordis
- * services on the plugin `Context` instead, spread across different service
- * names and shapes.
- *
- * Rather than rewrite the core against each of those services, this module
- * adapts the Cordis context to the shape the core already speaks. `index.ts`
- * calls {@link installPi} once at activation; every method below forwards to
- * the bridge it installs.
- *
- * @module dsh-wtq-pool/pi-compat
- */
+/** Adapt the shared core's PI interface to the Cordis services in index.ts. */
 
 import { safeMessage } from './loopback'
 
@@ -47,83 +32,41 @@ export interface DeclarationResult {
   providerCount?: number
 }
 
-/**
- * The host capabilities the core needs.
- *
- * Every member is optional: a host line that lacks one reports a clear refusal
- * at the call site instead of failing the whole activation.
- */
+/** Installed by apply() before the core loads. */
 export interface PiBridge {
   /** The settings document the user has saved for this plugin. */
-  getSettings?: () => Promise<Record<string, unknown>> | Record<string, unknown>
+  getSettings: () => Promise<Record<string, unknown>> | Record<string, unknown>
   /** Merge a partial patch into the settings document; throws when refused. */
-  setSettings?: (patch: Record<string, unknown>) => Promise<void> | void
+  setSettings: (patch: Record<string, unknown>) => Promise<void> | void
   /** Edit only these keys and return the reserves committed by the settings service. */
-  setCreditReserve?: (ids: string[], reserve: number) => Promise<Record<string, number>>
+  setCreditReserve: (ids: string[], reserve: number) => Promise<Record<string, number>>
   /** A writable directory this plugin may keep its own files in. */
-  getDataPath?: () => Promise<string> | string
+  getDataPath: () => Promise<string> | string
   /** Subscribe to settings edits made outside this process. */
-  onSettingsChanged?: (handler: (next: Record<string, unknown>) => void) => void
+  onSettingsChanged: (handler: (next: Record<string, unknown>) => void) => void
   /** Detach the handler {@link onSettingsChanged} installed. */
-  offSettingsChanged?: (handler: (next: Record<string, unknown>) => void) => void
+  offSettingsChanged: (handler: (next: Record<string, unknown>) => void) => void
   /** Publish the provider rows; the core calls this on every declaration pass. */
-  declareProviders?: (descriptors: ProviderDescriptor[]) => DeclarationResult
+  declareProviders: (descriptors: ProviderDescriptor[]) => DeclarationResult
 }
 
-let bridge: PiBridge = {}
+let bridge: PiBridge
 
 /** Install the host bridge. Called once, before the core's `onLoad`. */
 export function installPi(next: PiBridge): void {
   bridge = next
 }
 
-/** Report a host without this capability: an optional member is a refusal. */
-function absent(): never {
-  throw new Error('this host does not expose that capability')
-}
-
-/**
- * The object the core is written against.
- *
- * Methods forward to {@link installPi}'s bridge. A capability the host does not
- * provide throws rather than silently succeeding, so the core's own error
- * handling decides what a missing capability means at that call site - and its
- * call sites already wrap these in try/catch.
- */
 export const pi = {
   plugin: {
-    getSettings: (): Promise<Record<string, unknown>> => {
-      if (bridge.getSettings === undefined) return Promise.reject(new Error('no settings service'))
-      return Promise.resolve(bridge.getSettings())
-    },
-    setSettings: async (patch: Record<string, unknown>): Promise<void> => {
-      if (bridge.setSettings === undefined) absent()
-      await bridge.setSettings(patch)
-    },
-    setCreditReserve: async (ids: string[], reserve: number): Promise<Record<string, number>> => {
-      if (bridge.setCreditReserve === undefined) absent()
-      return await bridge.setCreditReserve(ids, reserve)
-    },
-    getDataPath: async (): Promise<string> => {
-      if (bridge.getDataPath === undefined) absent()
-      return await bridge.getDataPath()
-    },
+    getSettings: async (): Promise<Record<string, unknown>> => bridge.getSettings(),
+    setSettings: async (patch: Record<string, unknown>): Promise<void> => bridge.setSettings(patch),
+    setCreditReserve: async (ids: string[], reserve: number): Promise<Record<string, number>> => bridge.setCreditReserve(ids, reserve),
+    getDataPath: async (): Promise<string> => bridge.getDataPath(),
   },
   events: {
-    on: (name: string, handler: (next: Record<string, unknown>) => void): void => {
-      if (name === 'plugin:settingsChanged' && bridge.onSettingsChanged !== undefined) {
-        bridge.onSettingsChanged(handler)
-        return
-      }
-      absent()
-    },
-    off: (name: string, handler: (next: Record<string, unknown>) => void): void => {
-      if (name === 'plugin:settingsChanged' && bridge.offSettingsChanged !== undefined) {
-        bridge.offSettingsChanged(handler)
-        return
-      }
-      absent()
-    },
+    on: (_name: 'plugin:settingsChanged', handler: (next: Record<string, unknown>) => void): void => bridge.onSettingsChanged(handler),
+    off: (_name: 'plugin:settingsChanged', handler: (next: Record<string, unknown>) => void): void => bridge.offSettingsChanged(handler),
   },
   services: {
     /** Cordis starts the core's registered service after onLoad completes. */
@@ -131,36 +74,18 @@ export const pi = {
       services.set(service.id, { start: service.start })
     },
   },
-  /**
-   * Publish provider rows.
-   *
-   * The host registers providers at runtime rather than reading them from a
-   * file, so the callers see the same argument and the same result shape with
-   * nothing to reconcile on disk.
-   */
-  declareProviders: (descriptors: ProviderDescriptor[]): DeclarationResult => {
-    if (bridge.declareProviders === undefined) return { ok: false, changed: false, error: 'no provider channel' }
-    return bridge.declareProviders(descriptors)
-  },
+  declareProviders: (descriptors: ProviderDescriptor[]): DeclarationResult => bridge.declareProviders(descriptors),
 }
 
 /** The hooks the services above registered, in registration order. */
 const services = new Map<string, { start: () => unknown }>()
 
-/**
- * Run every service the core registered, if it did.
- *
- * One service's failure must not skip the ones after it: they are registered
- * independently, and a service that never started is a gateway that never
- * bound, which the panel then reports as missing with no reason attached.
- */
+/** Start registered services independently so one failure cannot skip another. */
 export async function startRegisteredService(): Promise<void> {
   for (const service of services.values()) {
     try {
       await service.start()
     } catch (error) {
-      // Redacted like every other message this plugin hands out: a start
-      // rejection can quote the credential or the absolute path it was reading.
       console.warn('[dsh-wtq-pool] service failed to start:', safeMessage(error))
     }
   }

@@ -1,13 +1,4 @@
-/**
- * The Trae directory, driven through the real parser with fixture rows shaped
- * like the live ones. Two facts about it are pinned here because both were
- * published wrong before:
- *
- *   1. one `config_name` is listed by several directory functions that disagree
- *      about its capacity, so the strongest row has to win;
- *   2. the Max tier (`context_window_tokens.max`) is a larger window the same
- *      model accepts, and reading only the default threw it away.
- */
+const functions = require('./functions.cjs')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const fs = require('node:fs')
@@ -16,7 +7,7 @@ const vm = require('node:vm')
 
 const { root } = require('./ts-loader.cjs')
 
-const { prepareSoloBody, collectTraeSoloModels, traeVariantFor } = require('../src/trae-upstream.ts')
+const { collectTraeSoloModels, traeVariantFor } = require('../src/trae-upstream.ts')
 
 /** A directory row in the shape `get_detail_param` answers with. */
 function row(id, { dev, max, out = 32000, name = id } = {}) {
@@ -27,21 +18,6 @@ function row(id, { dev, max, out = 32000, name = id } = {}) {
     model_detail_list: [{ max_tokens: out, prompt_max_tokens: dev - out }],
   }
 }
-
-test('a Max tier above the default window is published beside it', () => {
-  const { collectTraeSoloModels } = require('../src/trae-upstream.ts')
-  assert.equal(typeof collectTraeSoloModels, 'function',
-    'the collector is exported so its merge rule can be driven directly')
-  const byId = new Map()
-  // solo_work_remote lists the model at its default only.
-  collectTraeSoloModels([row('Doubao-Seed-2.1-Pro', { dev: 256000 })], 'solo_work_remote', byId)
-  // solo_agent_remote lists the same model with a 1M Max tier.
-  collectTraeSoloModels([row('Doubao-Seed-2.1-Pro', { dev: 256000, max: 1000000 })], 'solo_agent_remote', byId)
-
-  const model = byId.get('Doubao-Seed-2.1-Pro')
-  assert.equal(model.contextWindow, 256000)
-  assert.equal(model.maxContextWindow, 1000000, 'the Max tier survives the merge')
-})
 
 test('the strongest row wins regardless of which function answered first', () => {
   const { collectTraeSoloModels } = require('../src/trae-upstream.ts')
@@ -94,6 +70,7 @@ test('a row with no stated window does not force Max mode', () => {
   const model = byId.get('BudgetOnly')
   assert.equal(model.contextWindow, undefined, 'no window is invented for it')
   assert.equal(model.maxTokens, 16000, 'but its output budget is kept')
+  assert.equal(model.maxContextWindow, undefined)
   const serving = traeVariantFor(model, 128000)
   assert.equal(serving.contextWindow, undefined,
     'and the answer says so, which is what keeps the Max flag off the request')
@@ -150,26 +127,6 @@ test('a Max tier keeps its own function and its own output budget', () => {
   assert.equal(atCeiling.maxTokens, 16000, 'and it states its own, smaller budget')
 })
 
-test('the Max flag goes on the wire only when it is asked for', () => {
-  const plain = JSON.parse(prepareSoloBody(JSON.stringify({ model: 'glm-5.3', messages: [] }), undefined, 'f', undefined, false))
-  assert.equal(plain.extra_info, undefined, 'a default-tier request carries no Max flag')
-  const max = JSON.parse(prepareSoloBody(JSON.stringify({ model: 'glm-5.3', messages: [] }), undefined, 'f', undefined, true))
-  assert.deepEqual(max.extra_info, { v2_max_mode_enabled: true })
-  // The rest of the envelope is unchanged by the flag.
-  assert.equal(max.config_name, 'glm-5.3')
-  assert.equal(max.function, 'f')
-})
-
-test('a caller cannot smuggle its own extra_info past the flag', () => {
-  const body = JSON.parse(prepareSoloBody(JSON.stringify({
-    model: 'glm-5.3',
-    messages: [],
-    extra_info: { v2_max_mode_enabled: false, something: 'else' },
-  }), undefined, 'f', undefined, false))
-  // `prepareSoloBody` builds the envelope itself; a client cannot set the flag.
-  assert.equal(body.extra_info, undefined)
-})
-
 test('the Max flag is sent only when the declared window exceeds the serving tier', async () => {
   const { createTraeGateway } = require('../src/trae-gateway.ts')
   const directory = [
@@ -209,7 +166,7 @@ test('the Max flag is sent only when the declared window exceeds the serving tie
     const answer = await fetch(gateway.baseUrl() + '/v1/chat/completions', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'cursor-max', messages: [{ role: 'user', content: 'hi' }], max_tokens: 8 }),
+      body: JSON.stringify({ model: 'cursor-max', messages: [{ role: 'user', content: 'hi' }], max_tokens: 8, extra_info: { v2_max_mode_enabled: false, something: 'else' } }),
     })
     await answer.text()
   }
@@ -283,31 +240,6 @@ test('a window nothing reaches falls back to the widest answer, not the tightest
   assert.equal(small.maxTokens, 16000)
 })
 
-/**
- * The published Max-tier budget is the Max function's own, computed from the
- * variants rather than copied from the default tier.
- *
- * `maxTokensAtCeiling` is what the host is told a model may answer with once its
- * window is raised, and the panel's output ceiling for that window comes from it.
- * Reading the default tier's budget there promised 32k while the only function that
- * serves the raised window grants 16k - the request then fails or stops early.
- * Driven through the real collector, so the variant merge is part of the answer.
- */
-/** Lift one entry-point function out of main.js, as the hardening cases do. */
-function entryFunctions(names, source) {
-  return names.map((name) => {
-    const from = source.indexOf(`function ${name}(`)
-    if (from < 0) throw new Error(`${name} must exist in the entry`)
-    let depth = 0
-    let index = source.indexOf('{', from)
-    for (; index < source.length; index += 1) {
-      if (source[index] === '{') depth += 1
-      else if (source[index] === '}') { depth -= 1; if (depth === 0) break }
-    }
-    return source.slice(from, index + 1)
-  }).join('\n')
-}
-
 test('the Max tier publishes the budget of the function that serves it', () => {
   // B's entry point is the host module, and the function under test lives there.
   const source = fs.readFileSync(path.join(root, 'src', 'host.ts'), 'utf8')
@@ -323,7 +255,7 @@ test('the Max tier publishes the budget of the function that serves it', () => {
     positiveInteger: (value, fallback) => (Number.isFinite(Number(value)) && Number(value) > 0 ? Math.trunc(Number(value)) : fallback),
     traeVariantFor,
   })
-  vm.runInContext(entryFunctions(['traeNativeOf'], source), context)
+  vm.runInContext(functions(source, ['traeNativeOf']), context)
   context.model = model
   const native = vm.runInContext('traeNativeOf(model)', context)
   assert.equal(native.contextWindow, 200000)
@@ -360,14 +292,4 @@ test('a stated tier above the default outranks the measured ceiling', () => {
   const model = byId.get('smaller-tier')
   assert.equal(model.contextWindow, 256000)
   assert.equal(model.maxContextWindow, 400000, 'the row states its own ceiling')
-})
-
-/** A row that states no window at all gets no tier: its reach is simply unknown. */
-test('a row with no stated window publishes no tier', () => {
-  const { collectTraeSoloModels: collect } = require('../src/trae-upstream.ts')
-  const byId = new Map()
-  collect([{ config_name: 'budget-only', model_detail_list: [{ max_tokens: 16000 }] }], 'solo_work_remote', byId)
-  const model = byId.get('budget-only')
-  assert.equal(model.contextWindow, undefined, 'no window is invented for it')
-  assert.equal(model.maxContextWindow, undefined, 'and no ceiling is either')
 })

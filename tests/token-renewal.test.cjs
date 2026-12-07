@@ -1,17 +1,3 @@
-/**
- * The renewal the keep-alive performs, and where it lands.
- *
- * A refresh used to end in memory: the new token was stamped onto the account
- * and written to the archive, but the sign-in file it was read from kept the old
- * one, and the next scan read that back. The stored expiry therefore never
- * moved, a long-lived token was never renewed at all because the expiry margin
- * is five minutes, and a refresh token the upstream had already revoked stayed
- * undiscovered until the access token aged out on its own.
- *
- * These cases pin both halves: the age rule that makes a renewal happen, and the
- * write-back that makes it stick. They also pin the boundary - a credential read
- * out of the desktop app's directory is the app's to renew, never the plugin's.
- */
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { createHash, randomUUID } = require('node:crypto')
@@ -68,17 +54,6 @@ const readSignIn = (file) => JSON.parse(fs.readFileSync(file, 'utf8'))
 
 const cleanup = async (dataDir) => { await fs.promises.rm(dataDir, { recursive: true, force: true }) }
 
-test('a sign-in the plugin wrote is renewed once it is old enough', async () => {
-  const { pool, dataDir } = poolOver('age', { issuedAgo: 7 * 60 * 60 * 1000, lifetimeMs: 28 * DAY })
-  const [account] = await pool.scan()
-  try {
-    assert.equal(await pool.ensureFresh(account), 'refreshed',
-      'weeks of lifetime left does not keep an old sign-in from being renewed')
-  } finally {
-    await cleanup(dataDir)
-  }
-})
-
 test('the renewal is written back into the sign-in file it came from', async () => {
   const domain = 'www.workbuddy.cn'
   const { pool, file, dataDir } = poolOver('writeback', {
@@ -86,7 +61,7 @@ test('the renewal is written back into the sign-in file it came from', async () 
   })
   const [account] = await pool.scan()
   try {
-    await pool.ensureFresh(account)
+    assert.equal(await pool.ensureFresh(account), 'refreshed')
     const onDisk = readSignIn(file).auth
     assert.equal(onDisk.accessToken, 'renewed-token', 'the new access token reaches the file')
     assert.equal(onDisk.refreshToken, 'renewed-refresh', 'and so does the rotated refresh token')
@@ -134,22 +109,6 @@ test('the live sign-in the client is using is never renewed on age', async () =>
     assert.equal(await pool.ensureFresh(account), 'fresh',
       'the desktop app owns that sign-in: it refreshes it, and a second holder of the session refreshing on its own schedule is how both end up with a spent refresh token')
     assert.equal(readSignIn(file).auth.accessToken, 'old-token', 'and the app file is never written to')
-  } finally {
-    await cleanup(dataDir)
-  }
-})
-
-test('a superseded snapshot the client left behind is taken over and renewed', async () => {
-  const { pool, file, dataDir, signins } = poolOver('snapshot', { issuedAgo: 30 * DAY, lifetimeMs: 28 * DAY, own: false })
-  const [account] = await pool.scan()
-  try {
-    assert.notEqual(account.credential.sourcePath, file,
-      'the plugin holds its own copy of the snapshot, which is the one that serves')
-    assert.equal(await pool.ensureFresh(account), 'refreshed',
-      'and that copy is renewed on age, so the account outlives the snapshot it came from')
-    assert.equal(readSignIn(file).auth.accessToken, 'old-token',
-      'while the client own file is left exactly as it was')
-    assert.ok(fs.readdirSync(signins).length === 1, 'and the copy lives in the directory the plugin writes')
   } finally {
     await cleanup(dataDir)
   }

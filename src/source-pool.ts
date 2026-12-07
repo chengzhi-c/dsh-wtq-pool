@@ -1,20 +1,4 @@
-/**
- * The account pool the Trae and Qoder gateways share.
- *
- * `WorkBuddyAccountPool` cools an account the moment the upstream refuses it, so
- * the next request never pays the same failure twice. The two source gateways
- * rotate only inside one request: nothing remembered a spent allowance, and
- * with a single sign-in every request paid one failed round trip before the
- * upstream's own answer, while the client was being told to wait hours. The
- * wait the upstream states is honoured; anything else takes the user's own
- * cooldown setting, the same pace the pool uses for a soft limit.
- *
- * The plugin owns the settings each of those decisions reads, so they are handed
- * in once rather than reached for: the pool itself stays a plain function of its
- * arguments plus the state below, which is what lets a check drive it directly.
- *
- * @module dsh-wtq-pool/source-pool
- */
+/** Trae and Qoder account ordering, credit expiry and upstream cooldowns. */
 
 import { createHash } from 'node:crypto'
 import { retryAfterHeader } from './loopback'

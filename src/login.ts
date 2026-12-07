@@ -16,7 +16,7 @@
  */
 
 import type { OwnSignIn } from './accounts'
-import { regionOf, tokenExpiryMs, type WorkBuddyRegion } from './upstream'
+import { regionOf, tokenExpiryMs, reportedTokenExpiryMs, type WorkBuddyRegion } from './upstream'
 
 /** The domestic gateway, which serves the domestic login page. */
 const CN_BASE = 'https://copilot.tencent.com'
@@ -254,6 +254,10 @@ export async function pollDeviceLogin(
   const accessToken = stringField(token.data, 'accessToken')
   if (token.code !== 0 || accessToken === '') return { status: 'pending' }
   const domain = stringField(token.data, 'domain')
+  const expiresAtMs = tokenExpiryMs(
+    typeof token.data['expiresIn'] === 'number' ? token.data['expiresIn'] : undefined,
+  )
+  const refreshExpiresAtMs = reportedTokenExpiryMs(token.data['refreshExpiresIn'])
   const identity = await readLoginAccount(base, headers, state, accessToken, fetchImpl)
   const stamped = domain === '' ? DEFAULT_DOMAIN[realm] : domain
   return {
@@ -262,9 +266,8 @@ export async function pollDeviceLogin(
       region: regionOf(stamped),
       accessToken,
       refreshToken: stringField(token.data, 'refreshToken'),
-      expiresAtMs: tokenExpiryMs(
-        typeof token.data['expiresIn'] === 'number' ? token.data['expiresIn'] : undefined,
-      ),
+      expiresAtMs,
+      ...refreshExpiresAtMs === undefined ? {} : { refreshExpiresAtMs },
       domain: stamped,
       ...identity,
     },

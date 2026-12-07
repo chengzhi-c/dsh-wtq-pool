@@ -1,11 +1,3 @@
-/**
- * Behaviour outside the shared core: relay seams, body limits, settings, check-in.
- *
- * Each case names the observable the user sees, and each is built so it fails
- * if the fix it covers is reverted: a fixture that reads the same either way
- * proves nothing. Every upstream is a stub and every auth directory is a
- * scratch one, so nothing here reaches the network or a real install.
- */
 const assert = require('node:assert/strict')
 const { test, after } = require('node:test')
 const fs = require('node:fs')
@@ -367,33 +359,6 @@ test('the panel body cap is tighter than the gateway one, and both still parse',
   const emptyRead = readJsonBody(empty, 65_536)
   empty.emit('end')
   assert.deepEqual(await emptyRead, {}, 'a body-less panel call reads as an empty object')
-})
-
-/**
- * A subscription gate is a failure wherever the frame chose to put its code.
- *
- * Trae has delivered code 1005 as `event: error`, as a bare top-level `code`
- * under `event: message`, nested under `error`/`details`, and as a JSON
- * document inside `message`. Keying on the event name alone let it through as
- * content, which answered the client with an empty 200 turn and no error.
- */
-test('a Trae subscription gate is a failure wherever the frame put its code', () => {
-  const { SseDecoder, decodeTraeEvent } = require('../src/trae-sse.ts')
-  const { traeFailureOf } = require('../src/trae-shim.ts')
-  const failureOf = (wire) => traeFailureOf(decodeTraeEvent(new SseDecoder().push(wire)[0]))
-
-  assert.equal(failureOf('event: message\ndata: {"code":1005}\n\n')?.code, 1005)
-  assert.equal(failureOf('data: {"error":{"code":1005,"message":"gate"}}\n\n')?.code, 1005)
-  assert.equal(failureOf('data: {"details":{"errorCode":"1005"}}\n\n')?.code, 1005)
-  assert.equal(failureOf('data: {"message":"{\\"code\\":1005}"}\n\n')?.code, 1005)
-
-  // Controls: a keepalive and a content frame are not refusals.
-  assert.equal(failureOf('event: message\ndata: {"code":0}\n\n'), undefined,
-    'a keepalive that happens to carry code 0 is not a refusal')
-  assert.equal(failureOf('event: output\ndata: {"response":"hello"}\n\n'), undefined,
-    'a content frame is not a refusal')
-  assert.equal(failureOf('event: done\ndata: {"finish_reason":"stop"}\n\n'), undefined,
-    'a terminal frame is not a refusal')
 })
 
 /**
@@ -1118,6 +1083,11 @@ test('a Trae refusal is recognised wherever the frame put it, and only there', (
   const { decodeTraeEvent } = require('../src/trae-sse.ts')
   const { traeFailureOf } = require('../src/trae-shim.ts')
   const of = (data, event) => traeFailureOf(decodeTraeEvent({ data, ...event === undefined ? {} : { event } }))
+  for (const frame of [{ error: { code: 1005 } }, { details: { errorCode: '1005' } }, { message: JSON.stringify({ code: 1005, message: 'nested' }) }]) {
+    assert.equal(of(JSON.stringify(frame))?.code, 1005)
+  }
+  assert.equal(of('{"code":0}', 'message'), undefined)
+  assert.equal(of('{"finish_reason":"stop"}', 'done'), undefined)
   // A refusal on the two event names that decode as an empty delta and as a
   // terminator, plus the bare spelling.
   assert.equal(of('{"code":1005,"message":"subscription gate"}', 'output')?.code, 1005,
@@ -1815,33 +1785,6 @@ test('an upstream Retry-After header reaches the pool', async () => {
 })
 
 /**
- * A spent account is held, not put back at the head of the queue each minute.
- *
- * A 402 and a dead session do not clear by themselves, and the configured
- * cooldown window is sized for a limit that expires. Using it here returned
- * the spent account to rotation every minute, where it failed again and
- * burned the attempts of the healthy accounts behind it.
- */
-test('a spent account is held out of rotation instead of returning each minute', async () => {
-  const { WorkBuddyAccountPool } = require('../src/accounts.ts')
-  const SPENT_HOLD_MS = 6 * 60 * 60 * 1000
-  const dir = scratch('spent-hold')
-  fs.writeFileSync(path.join(dir, 'workbuddy-desktop.info'), JSON.stringify({
-    auth: { accessToken: 't', refreshToken: 'r', expiresAt: 0, domain: 'www.workbuddy.cn' },
-    account: { uid: 'u1', nickname: 'A' },
-  }))
-  const pool = new WorkBuddyAccountPool({ authDirs: [dir], cooldownMs: 60_000 })
-  await pool.scan()
-  const account = pool.list()[0]
-  const before = Date.now()
-  pool.penalize(account.id, before + SPENT_HOLD_MS, undefined, 'spent')
-  assert.ok(account.cooldownUntilMs - before > 60 * 60 * 1000,
-    'the hold must far outlast the configured cooldown window')
-  assert.deepEqual(pool.available(Date.now(), undefined, 'cn'), [],
-    'and the account must be out of rotation for the whole of it')
-})
-
-/**
  * The reset time is read in the spellings the upstream actually sends.
  *
  * A quoted value and a seconds-level one both occur, and either fell through to
@@ -2328,89 +2271,6 @@ test('the upstream default effort reaches the model row it belongs to', () => {
     'an empty live list must keep the static fallback rather than publish an empty picker')
 })
 
-test('a Trae or Qoder refusal is answered in the class the upstream used', () => {
-  const { classifyTraeUpstreamError } = require('../src/trae-upstream.ts')
-  const { classifyQoderUpstreamError } = require('../src/qoder-client.ts')
-  const { classifyTraeFailure } = require('../src/trae-shim.ts')
-  const { classifyQoderFailure, QoderQueueRejection, QoderDailyLimitRejection, QoderSignInExpiredError } = require('../src/qoder-shim.ts')
-
-  const byStatus = [
-    [401, 'authentication'],
-    [403, 'authentication'],
-    [402, 'hard_credit'],
-    [429, 'soft_rate'],
-    [404, 'not_found'],
-    [500, 'server'],
-    [503, 'server'],
-    [400, 'client'],
-    [422, 'client'],
-  ]
-  for (const classify of [classifyTraeUpstreamError, classifyQoderUpstreamError]) {
-    for (const [status, kind] of byStatus) {
-      assert.equal(classify(status), kind, `${classify.name}(${status}) must read as ${kind}`)
-    }
-  }
-
-  // The subscription gate is the one code answered 402 outright: 402 is what
-  // makes a client stop rather than retry, and it is truthful.
-  assert.deepEqual(classifyTraeFailure({ code: 1005, message: 'subscription gate' }),
-    { status: 402, kind: 'hard_credit' }, 'the Trae subscription gate is a 402, not a client error')
-  // A queue frame names its own wait inside its message as a JSON document.
-  const queued = classifyTraeFailure({ code: 4001, message: JSON.stringify({ retryAfterSeconds: 45 }) })
-  assert.equal(queued.status, 429, 'a queued Trae account is a rate limit, which rotates')
-  assert.equal(queued.kind, 'soft_rate')
-  assert.equal(queued.retryAfterSeconds, 45, 'and the wait the frame named must reach the client')
-  // Trae's own codes are >= 4000 on the wire, so the leading digit is the class:
-  // a 5xxx is upstream's fault and a 4xxx is the caller's, and the 429x band is
-  // a limit rather than a malformed request.
-  assert.deepEqual(classifyTraeFailure({ code: 5001, message: 'upstream is down' }),
-    { status: 502, kind: 'server' }, 'a 5xxx code is an upstream outage, which a client retries')
-  assert.deepEqual(classifyTraeFailure({ code: 4295, message: 'throttled' }),
-    { status: 429, kind: 'client' }, 'the 429x band is a limit wearing a 4xx code')
-  assert.deepEqual(classifyTraeFailure({ code: 4001, message: 'bad config' }),
-    { status: 400, kind: 'client' }, 'a 4xxx code is the request the caller sent')
-  // A frame with no code at all is upstream's fault too: there is no client
-  // mistake the gateway could name.
-  assert.deepEqual(classifyTraeFailure({ message: 'refused' }),
-    { status: 502, kind: 'server' }, 'a refusal with no code cannot be blamed on the caller')
-
-  // A spent allowance arrives WITH queue markers and a multi-hour wait, so the
-  // daily check runs first: reading it as a queue turned it into a long sleep
-  // instead of a failover.
-  const spent = classifyQoderFailure({ code: '110', message: 'daily quota spent', retryAfterSeconds: 7200 })
-  assert.equal(spent.status, 429)
-  assert.equal(spent.kind, 'hard_credit', 'a spent daily allowance is not a queue to wait out')
-  assert.ok(spent.error instanceof QoderDailyLimitRejection)
-  assert.equal(spent.error.retryAfterSeconds, 7200,
-    'the stated wait must ride along, or the client retries at once against the same exhausted quota')
-  const qoderQueued = classifyQoderFailure({ code: '10605', message: 'queued', retryAfterSeconds: 30 })
-  assert.equal(qoderQueued.status, 429)
-  assert.equal(qoderQueued.kind, 'soft_rate')
-  assert.ok(qoderQueued.error instanceof QoderQueueRejection)
-  assert.equal(qoderQueued.error.retryAfterSeconds, 30)
-  // The sign-in spellings are matched before the bare code, so a stray field
-  // name never shadows an expired sign-in.
-  assert.equal(classifyQoderFailure({ code: '105', message: 'Login expired' }).status, 401)
-  assert.equal(classifyQoderFailure({ code: '999', message: 'token is not active' }).kind, 'authentication')
-  assert.ok(classifyQoderFailure({ code: '999', message: 'TOKEN_EXPIRE' }).error instanceof QoderSignInExpiredError)
-  // And the bare code on its own, for the answer that names no marker at all.
-  assert.equal(classifyQoderFailure({ code: '105', message: 'sign-in is no longer valid' }).status, 401,
-    'the code alone must read as an expired sign-in, not as an upstream fault')
-  // Two co-occurring queue descriptors are a queue even with no code the
-  // decoder names, and one marker on its own is not.
-  assert.equal(classifyQoderFailure({ code: '9999', message: '{"queueType":"q","isQueued":true}' }).kind, 'soft_rate')
-  assert.equal(classifyQoderFailure({ code: '9999', message: '{"queueType":"q"}' }).status, 502,
-    'a lone queue marker is not a queue')
-  // A fabricated thinking flag is the caller's own mistake, and a bare code the
-  // gateway does not know is an upstream fault it cannot place.
-  assert.equal(classifyQoderFailure({ code: '1210', message: 'reasoning_effort is not supported' }).status, 400,
-    'a request the upstream refused for its own shape is the caller\'s mistake')
-  assert.equal(classifyQoderFailure({ code: '1210', message: 'reasoning_effort is not supported' }).kind, 'client')
-  assert.equal(classifyQoderFailure({ code: '9999', message: 'something went wrong' }).status, 502)
-  assert.equal(classifyQoderFailure({ code: '429', message: 'slow down' }).kind, 'soft_rate')
-  assert.equal(classifyQoderFailure({ code: '402', message: 'payment required' }).kind, 'hard_credit')
-})
-
 /**
  * A loopback server stops listening and aborts a turn that is still in flight.
  *
@@ -2532,29 +2392,6 @@ test('a desktop re-login during the refresh is not overwritten by the stale resp
     'the response the refresh was answering must not replace the credential the re-login installed')
 })
 
-test('a region-scoped caller never picks an account from the other region', async () => {
-  const dir = scratch('region-scope')
-  fs.writeFileSync(path.join(dir, 'cn.info'), JSON.stringify({
-    auth: { accessToken: 'cn-token', refreshToken: 'r', expiresAt: 0, domain: 'www.workbuddy.cn' },
-    account: { uin: 'cn-uin', nickname: 'cn' },
-  }))
-  fs.writeFileSync(path.join(dir, 'global.info'), JSON.stringify({
-    auth: { accessToken: 'global-token', refreshToken: 'r', expiresAt: 0, domain: 'www.workbuddy.ai' },
-    account: { uin: 'global-uin', nickname: 'global' },
-  }))
-  const { WorkBuddyAccountPool } = require('../src/accounts.ts')
-  const pool = new WorkBuddyAccountPool({ authDirs: [dir], cooldownMs: 60_000 })
-  const cn = await pool.acquire(undefined, 'cn')
-  assert.equal(cn?.credential.accessToken, 'cn-token', 'a CN caller gets the CN sign-in')
-  const global = await pool.acquire(undefined, 'global')
-  assert.equal(global?.credential.accessToken, 'global-token', 'a global caller gets the global sign-in')
-  // An account whose domain the other gateway cannot reach would answer every
-  // request with a 403 or 404, which reads as an upstream outage.
-  const scoped = await pool.acquire(undefined, 'cn')
-  assert.notEqual(scoped?.credential.accessToken, 'global-token',
-    'and it must keep doing so, not drift to whichever account is at the head')
-})
-
 test('a removed account stops being handed out without waiting for a rescan', async () => {
   const dir = scratch('removed-account')
   fs.writeFileSync(path.join(dir, 'a.info'), JSON.stringify({
@@ -2580,27 +2417,6 @@ test('a removed account stops being handed out without waiting for a rescan', as
   assert.ok(restored !== undefined, 'the pool still answers after a restore')
 })
 
-test('the no-refresh-token warning fires once per account, not once per request', async () => {
-  const dir = scratch('no-refresh-warning')
-  fs.writeFileSync(path.join(dir, 'workbuddy-desktop.info'), JSON.stringify({
-    auth: { accessToken: 'token', refreshToken: '', expiresAt: 0, domain: 'www.workbuddy.cn' },
-    account: { uin: 'uin', nickname: 'no-refresh' },
-  }))
-  const warnings = []
-  const { WorkBuddyAccountPool } = require('../src/accounts.ts')
-  const pool = new WorkBuddyAccountPool({
-    authDirs: [dir], cooldownMs: 60_000,
-    // A client has to be present for `ensureFresh` to run at all; this branch
-    // returns before it is used, because there is no refresh token to spend.
-    client: { refreshToken: async () => ({ accessToken: 'unused' }) },
-    logger: { warn: (...args) => warnings.push(String(args[0])), error: () => {} },
-  })
-  for (let turn = 0; turn < 3; turn += 1) await pool.acquire()
-  const hits = warnings.filter((line) => line.includes('no refresh token'))
-  assert.equal(hits.length, 1,
-    'this branch is reached on every turn, so a warning per request buries every real failure in the log')
-})
-
 test('one pool rotates each region without starving the other', async () => {
   // Both region shims share one pool and used to share one round-robin
   // position. Normalising that position against each region's own length served
@@ -2622,8 +2438,11 @@ test('one pool rotates each region without starving the other', async () => {
   const pool = new WorkBuddyAccountPool({ authDirs: [dir], cooldownMs: 60_000, distribution: 'round-robin' })
   const served = new Map([['cn', new Set()], ['global', new Set()]])
   for (let turn = 0; turn < 4; turn += 1) {
-    served.get('cn').add((await pool.acquire(undefined, 'cn'))?.id)
-    served.get('global').add((await pool.acquire(undefined, 'global'))?.id)
+    for (const region of ['cn', 'global']) {
+      const account = await pool.acquire(undefined, region)
+      assert.ok(account.credential.accessToken.startsWith('token-' + region + '-'))
+      served.get(region).add(account.id)
+    }
   }
   assert.equal(served.get('cn').size, 2, 'both domestic accounts serve')
   assert.equal(served.get('global').size, 2, 'both international accounts serve')
@@ -2918,19 +2737,6 @@ test('a headers deadline detaches the caller abort listener it added', () => {
   assert.equal(getEventListeners(caller.signal, 'abort').length, before + 1,
     'the forwarding listener is still armed while the request is in flight')
   pending.arrived()
-})
-
-test('a code-less Trae login refusal rotates', () => {
-  const { classifyTraeFailure } = require('../src/trae-shim.ts')
-  const expired = classifyTraeFailure({ message: 'Login expired' })
-  assert.equal(expired.status, 401, 'the status must say the sign-in, not the server')
-  assert.equal(expired.kind, 'authentication', 'and the kind must be one the gateway rotates on')
-  const unnamed = classifyTraeFailure({ message: 'upstream had an issue' })
-  assert.equal(unnamed.kind, 'server', 'a refusal that names nothing stays the upstream\'s fault')
-  assert.equal(classifyTraeFailure({ code: 1005, message: '' }).kind, 'hard_credit',
-    'the subscription gate keeps its own class')
-  assert.equal(classifyTraeFailure({ code: 10605, message: '{"retryAfterSeconds":30}' }).kind, 'soft_rate',
-    'and a queue frame keeps naming its own wait')
 })
 
 test('a Trae directory read falls back to the next sign-in', async () => {

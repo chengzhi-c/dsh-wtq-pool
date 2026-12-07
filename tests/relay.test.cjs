@@ -123,24 +123,22 @@ test('a peek that fails releases the upstream reader', async () => {
   }
 })
 
-test('a truncated refusal body keeps the status the upstream chose', async () => {
+test('an interrupted refusal preserves its status and any received body', async () => {
   const { openTraeResponse } = require('../src/trae-shim.ts')
   const { openQoderResponse } = require('../src/qoder-shim.ts')
-
-  for (const [name, open, message] of [
-    ['trae', openTraeResponse, 'Trae SOLO returned HTTP 429'],
-    ['qoder', openQoderResponse, 'Qoder returned HTTP 429'],
+  for (const [open, fallback] of [
+    [openTraeResponse, 'Trae SOLO returned HTTP 429'],
+    [openQoderResponse, 'Qoder returned HTTP 429'],
   ]) {
-    const source = new ReadableStream({
-      start(controller) {
-        controller.enqueue(encoder.encode('{"error":{"message":"rate limited"'))
-        controller.error(new Error('socket reset'))
-      },
-    })
-    const relayed = await open(new Response(source, { status: 429 }), 'fixture-model')
-    assert.equal(relayed.status, 429, `${name}: the upstream status must survive a truncated body`)
-    const body = await relayed.json()
-    assert.ok(body.error.message.includes(message), `${name}: the status text must survive too`)
+    for (const partial of ['', '{"error":{"message":"rate limited"']) {
+      const source = new ReadableStream({
+        start(controller) { if (partial) controller.enqueue(encoder.encode(partial)) },
+        pull(controller) { controller.error(new Error('socket reset')) },
+      })
+      const relayed = await open(new Response(source, { status: 429 }), 'fixture-model')
+      assert.equal(relayed.status, 429)
+      assert.equal((await relayed.json()).error.message, partial || fallback)
+    }
   }
 })
 

@@ -25,6 +25,7 @@ export interface TokenRefresher {
     accessToken: string
     refreshToken?: string
     expiresInSec?: number
+    refreshExpiresAtMs?: number
     domain?: string
   }>
 }
@@ -87,6 +88,7 @@ export interface OwnSignIn {
   accessToken: string
   refreshToken: string
   expiresAtMs: number
+  refreshExpiresAtMs?: number
   /** Domain the credential is served under, which decides its gateway. */
   domain: string
   uid: string
@@ -341,7 +343,7 @@ export function parseWorkBuddyAuth(
   // no-refresh branch instead, which warns once and keeps serving.
   const refreshExpired = refreshExpiresAtMs !== undefined
     && refreshExpiresAtMs > 0
-    && refreshExpiresAtMs < Date.now()
+    && refreshExpiresAtMs <= Date.now()
 
   const issued = auth['lastRefreshTime'] ?? auth['lastRefreshAtMs']
   const expires = auth['expiresAt'] ?? auth['expiresAtMs']
@@ -899,6 +901,11 @@ function foldSessionCopies(
   })
 }
 
+function hasUsableRefreshToken(credential: WorkBuddyCredential, now: number): boolean {
+  return credential.refreshToken !== ''
+    && !(credential.refreshExpiresAtMs !== undefined && credential.refreshExpiresAtMs > 0 && credential.refreshExpiresAtMs <= now)
+}
+
 /**
  * Whether a credential can no longer serve a request at all.
  *
@@ -909,7 +916,7 @@ function foldSessionCopies(
  */
 function credentialUnusable(credential: WorkBuddyCredential, now: number): boolean {
   if (credential.expiresAtMs <= 0 || credential.expiresAtMs > now) return false
-  return credential.refreshToken === ''
+  return !hasUsableRefreshToken(credential, now)
 }
 
 /**
@@ -1165,6 +1172,7 @@ export function ownSignInOf(credential: WorkBuddyCredential): OwnSignIn {
     accessToken: credential.accessToken,
     refreshToken: credential.refreshToken,
     expiresAtMs: credential.expiresAtMs,
+    ...credential.refreshExpiresAtMs === undefined ? {} : { refreshExpiresAtMs: credential.refreshExpiresAtMs },
     domain: credential.domain,
     ...credential.lastRefreshAtMs === undefined ? {} : { lastRefreshAtMs: credential.lastRefreshAtMs },
     uid: credential.uid ?? '',
@@ -1282,6 +1290,7 @@ async function writeOwnSignInDocument(file: string, signIn: OwnSignIn, signal?: 
         accessToken: signIn.accessToken,
         refreshToken: signIn.refreshToken,
         expiresAt: signIn.expiresAtMs,
+        ...signIn.refreshExpiresAtMs === undefined ? {} : { refreshExpiresAt: signIn.refreshExpiresAtMs },
         domain: signIn.domain,
         lastRefreshTime: signIn.lastRefreshAtMs ?? Date.now(),
       },
@@ -1349,6 +1358,8 @@ export async function renewOwnSignInFile(
     }
     auth.accessToken = credential.accessToken
     auth.refreshToken = credential.refreshToken
+    if (credential.refreshExpiresAtMs === undefined) delete auth.refreshExpiresAt
+    else auth.refreshExpiresAt = credential.refreshExpiresAtMs
     auth.domain = credential.domain
     auth.expiresAt = credential.expiresAtMs
     auth.lastRefreshTime = credential.lastRefreshAtMs ?? Date.now()
@@ -1485,7 +1496,8 @@ export async function readArchivedCredentials(file: string): Promise<{ stored: M
     }
     stored.set(record['id'], {
       accessToken: record['accessToken'],
-      refreshToken: typeof record['refreshToken'] === 'string' ? record['refreshToken'] : '',
+      refreshToken: typeof record['refreshToken'] === 'string'
+        && !(refreshExpiresAt > 0 && refreshExpiresAt <= Date.now()) ? record['refreshToken'] : '',
       expiresAtMs: expiresAt,
       ...refreshExpiresAt === 0 ? {} : { refreshExpiresAtMs: refreshExpiresAt },
       ...lastRefreshAt === 0 ? {} : { lastRefreshAtMs: lastRefreshAt },
@@ -3518,7 +3530,7 @@ export class WorkBuddyAccountPool {
     // nothing to refresh with, waiting on `ensureFresh` would call it `fresh`
     // because the access token has not expired yet, and the hold that the
     // refusal earned would never be placed.
-    if (account.credential.refreshToken === '') return 'refused'
+    if (!hasUsableRefreshToken(account.credential, Date.now())) return 'refused'
     const outcome = await this.ensureFresh(account, true)
     // An in-flight refresh may have replaced the token without this call
     // spending one; the token is what the retry rides, so it decides.
@@ -3674,7 +3686,7 @@ export class WorkBuddyAccountPool {
       return await existing
     }
     const run = (async () => {
-      if (credential.refreshToken === '') {
+      if (!hasUsableRefreshToken(credential, Date.now())) {
         // Nothing to refresh with; only worth failing if already expired.
         if (credential.expiresAtMs > Date.now() + 30_000) return 'fresh'
         // Once per account rather than once per request: this branch is reached
@@ -3713,6 +3725,12 @@ export class WorkBuddyAccountPool {
           // the next scan swapped the working token back out and every request
           // rode the revoked one until it was refreshed again.
           lastRefreshAtMs: Date.now(),
+        }
+        if (outcome.refreshExpiresAtMs !== undefined) {
+          account.credential.refreshExpiresAtMs = outcome.refreshExpiresAtMs
+        } else if (outcome.refreshToken !== undefined && outcome.refreshToken !== credential.refreshToken) {
+          // A replaced token's deadline cannot describe the newly issued token.
+          delete account.credential.refreshExpiresAtMs
         }
         let written: boolean
         try {

@@ -1,28 +1,4 @@
-/**
- * Loopback endpoint guards, shared by every gateway this plugin serves.
- *
- * Each gateway binds 127.0.0.1 and the host reads its base URL from the
- * manifest before the plugin process starts, so the loopback bind cannot be the
- * only thing bounding it: a browser page on the same machine can reach
- * 127.0.0.1 too. The Host / Origin / bearer checks below are that boundary, and
- * there is exactly one copy of them — the WorkBuddy shim and the Trae and Qoder
- * gateways all import this module, because two copies of a security check are
- * two chances to drift.
- *
- * The server shell itself lives here too, for the same reason: the boilerplate
- * that binds 127.0.0.1 and tears the listener down was written out three times
- * and had already drifted on the one detail that decides whether teardown
- * finishes at all.
- *
- * `readJsonBody`, `answerRequest`'s `answerFailure` parameter and the exported
- * `BodyTooLargeError` have no caller in the
- * PI-Desktop build: they exist for the DSH web panel, which that build does not
- * ship, and they arrived here because this module is kept byte-identical across
- * the two. If the two ever stop being synced, those three are the first things to
- * delete.
- *
- * @module dsh-wtq-pool/loopback
- */
+/** Shared HTTP guards, response handling and error redaction for the gateways and DSH panel. */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer } from 'node:http'

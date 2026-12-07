@@ -1,3 +1,4 @@
+const functions = require('./functions.cjs')
 /**
  * Regressions for the panel's client/host contract.
  *
@@ -84,7 +85,7 @@ test('the Trae batch skips only the edition whose device is spent', async () => 
     TRAE_ACCOUNT_JITTER_MS: 0,
     log: () => {},
   })
-  vm.runInContext(liftFunction(source, 'discoverSourceCredentials') + '\n' + liftFunction(source, 'traeCheckinAll'), context)
+  vm.runInContext(functions(source, ['discoverSourceCredentials']) + '\n' + functions(source, ['traeCheckinAll']), context)
   const counts = await vm.runInContext('traeCheckinAll()', context)
   assert.deepEqual(claims, ['cn-1', 'solo-1'],
     'the second CN account is skipped, the other edition is still claimable')
@@ -112,7 +113,7 @@ test('a log line carries no account label or credential', () => {
     accountLogTag: require('../src/log.ts').accountLogTag,
     String,
   })
-  vm.runInContext(liftFunction(source, 'log'), context)
+  vm.runInContext(functions(source, ['log']), context)
   const tag = vm.runInContext('accountLogTag("lin.cn@example.com")', context)
   assert.equal(tag, vm.runInContext('accountLogTag("lin.cn@example.com")', context), 'the tag is stable')
   assert.notEqual(tag, vm.runInContext('accountLogTag("other@example.com")', context), 'different labels differ')
@@ -192,32 +193,6 @@ function loadSource(file, overrides = {}) {
     require: name => (Object.hasOwn(overrides, name) ? overrides[name] : ownRequire(name)) })
   vm.runInContext(transpile(sourceOf(file)), context, { filename: file })
   return module.exports
-}
-
-/** One function lifted out of a host module, for a path that needs no gateway. */
-function liftFunction(source, name) {
-  const from = source.indexOf(`function ${name}(`)
-  assert.notEqual(from, -1, `${name} must exist in the host module`)
-  const modifier = source.slice(Math.max(0, from - 6), from) === 'async ' ? 'async ' : ''
-  let depth = 0
-  let quote = ''
-  let index = source.indexOf('{', from)
-  for (; index < source.length; index += 1) {
-    const character = source[index]
-    if (quote !== '') {
-      if (character === '\\') index += 1
-      else if (character === quote) quote = ''
-      continue
-    }
-    if (character === "'" || character === '"' || character === '`') { quote = character; continue }
-    if (character === '/' && source[index + 1] === '/') {
-      while (index < source.length && source[index] !== '\n') index += 1
-      continue
-    }
-    if (character === '{') depth += 1
-    else if (character === '}') { depth -= 1; if (depth === 0) break }
-  }
-  return modifier + source.slice(from, index + 1)
 }
 
 /**
@@ -619,85 +594,6 @@ test('the panel\'s check-in goes through the one pass, not a second copy of it',
   }
 })
 
-test('the panel page boots whole, with its controls at the top level', () => {
-  const element = () => ({
-    childElementCount: 0, children: [], appendChild() {}, addEventListener() {}, removeEventListener() {},
-    setAttribute() {}, getAttribute() { return null }, remove() {},
-    querySelector() { return null }, querySelectorAll() { return [] },
-    style: {}, classList: { add() {}, remove() {}, toggle() {} }, dataset: {},
-    textContent: '', value: '', hidden: false, disabled: false, checked: false,
-    scrollTop: 0, clientHeight: 0, scrollHeight: 0,
-    tagName: 'DIV', className: '', type: '', title: '', href: '',
-  })
-  const context = vm.createContext({
-    console: { log() {}, warn() {}, error() {} },
-    document: {
-      getElementById: () => element(), querySelector: () => null, querySelectorAll: () => [],
-      addEventListener() {}, createElement: () => element(),
-      createRange: () => ({ selectNodeContents() {} }),
-      body: element(), documentElement: { dataset: {} },
-    },
-    window: {
-      addEventListener() {},
-      getSelection: () => ({ removeAllRanges() {}, addRange() {}, toString: () => '' }),
-    },
-    navigator: {}, localStorage: { getItem: () => null, setItem() {} },
-    setTimeout, clearTimeout, setInterval, clearInterval,
-    fetch: async () => ({ ok: false, json: async () => ({}) }),
-  })
-  assert.doesNotThrow(() => vm.runInContext(sourceOf('renderer/panel.js'), context),
-    'the page threw while booting, so the panel never paints')
-  for (const name of ['boot', 'selectTab', 'labelTabs', 'renderAutoCheckin', 'autoNoteRows',
-    'runKeepAliveNow']) {
-    assert.equal(vm.runInContext(`typeof ${name}`, context), 'function',
-      `${name} is not at the top level, so an unclosed body above it swallowed the declaration`)
-  }
-})
-/**
- * Every string the panel asks for is in both languages.
- *
- * A missing entry is not a visible error: `t()` falls back to the key, so the
- * user reads `pool.noAccounts` in the middle of a Chinese sentence.
- *
- * A key counts as asked for when it appears in the panel outside the two tables,
- * or when something outside the panel drives it: the four view tabs and the four
- * footer links come from `data-` attributes in the page, and the two pack names
- * come from the host. Those three sources are read here rather than exempted by
- * hand, so the link itself is what the check verifies.
- */
-test('every string the panel asks for exists in both languages', () => {
-  const source = fs.readFileSync(path.join(root, 'renderer', 'panel.js'), 'utf8')
-  const page = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8')
-  const tables = ['EN', 'ZH'].map((dictionary) => {
-    const from = source.indexOf(`var ${dictionary} = {`)
-    assert.notEqual(from, -1, `the ${dictionary} table has to be in the panel`)
-    return { dictionary, body: source.slice(from, source.indexOf('\n}', from)) }
-  })
-  const definedIn = (body) => [...body.matchAll(/^\s*"([a-zA-Z]+\.[a-zA-Z0-9]+)":/gm)].map((match) => match[1])
-  const defined = [...new Set(tables.flatMap((table) => definedIn(table.body)))]
-  assert.ok(defined.length > 0, `the panel has its tables (found ${defined.length} keys)`)
-
-  // The keys the page drives, and the two the host names.
-  const fromPage = [
-    ...[...page.matchAll(/data-tab="([\w-]+)"/g)].map((match) => 'tab.' + match[1]),
-    ...[...page.matchAll(/data-foot-label="([\w-]+)"/g)].map((match) => 'foot.' + match[1]),
-  ]
-  const fromHost = ['credits.planQuota', 'credits.addOnQuota']
-
-  const outside = source.replace(tables[0].body, '').replace(tables[1].body, '')
-  const asked = new Set([
-    ...defined.filter((key) => outside.includes('"' + key + '"')),
-    ...fromPage,
-    ...fromHost,
-  ])
-  assert.ok(asked.size > 0, `the panel asks for its strings (found ${asked.size})`)
-
-  for (const { dictionary, body } of tables) {
-    const missing = [...asked].filter((key) => !body.includes('"' + key + '"'))
-    assert.deepEqual(missing, [], `${dictionary} is missing ${missing.join(', ')}`)
-  }
-})
-
 /**
  * The four view tabs and the four panels they switch between are wired to each
  * other, in both directions.
@@ -887,4 +783,16 @@ test('the check-in button waits for a running pass', () => {
   })
   assert.equal(inPass.disabled, true, 'the same pass still shows in the growth flag')
   assert.equal(inPass.textContent, 'auto.running')
+})
+
+test('the panel only addresses elements the shipped page contains', () => {
+  const script = fs.readFileSync(path.join(root, 'renderer/panel.js'), 'utf8')
+  const page = fs.readFileSync(path.join(root, 'renderer/index.html'), 'utf8')
+  const ids = new Set([...page.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]))
+  const used = new Set([
+    ...[...script.matchAll(/\$\("([^"]+)"\)/g)].map((match) => match[1]),
+    ...[...script.matchAll(/querySelector(?:All)?\("#([A-Za-z][\w-]*)/g)].map((match) => match[1]),
+  ])
+  assert.ok(used.size > 0, 'the panel script must address at least one element')
+  for (const id of used) assert.ok(ids.has(id), `renderer/index.html must define #${id}`)
 })

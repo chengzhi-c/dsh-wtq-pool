@@ -41,6 +41,7 @@ export interface WorkBuddyRefreshOutcome {
   accessToken: string
   refreshToken?: string
   expiresInSec?: number
+  refreshExpiresAtMs?: number
   domain?: string
 }
 
@@ -235,13 +236,16 @@ export const MAX_EXPIRY_MS = 4_102_444_800_000
  * served as if it were.
  */
 export function tokenExpiryMs(expiresInSec: number | undefined): number {
-  const assumed = () => Date.now() + ASSUMED_TOKEN_LIFETIME_MS
+  return reportedTokenExpiryMs(expiresInSec) ?? Date.now() + ASSUMED_TOKEN_LIFETIME_MS
+}
+
+/** A reported lifetime, with an omitted or invalid value left unknown. */
+export function reportedTokenExpiryMs(expiresInSec: unknown): number | undefined {
   if (typeof expiresInSec !== 'number' || !Number.isFinite(expiresInSec) || expiresInSec <= 0) {
-    return assumed()
+    return undefined
   }
   const at = Date.now() + expiresInSec * 1000
-  if (!Number.isFinite(at) || at > MAX_EXPIRY_MS) return assumed()
-  return at
+  return Number.isFinite(at) && at <= MAX_EXPIRY_MS ? at : undefined
 }
 
 /**
@@ -1526,6 +1530,8 @@ export class WorkBuddyUpstreamClient {
     const outcome: WorkBuddyRefreshOutcome = { accessToken }
     if (typeof data['refreshToken'] === 'string' && data['refreshToken'] !== '') outcome.refreshToken = data['refreshToken']
     if (typeof data['expiresIn'] === 'number' && data['expiresIn'] > 0) outcome.expiresInSec = data['expiresIn']
+    const refreshExpiresAtMs = reportedTokenExpiryMs(data['refreshExpiresIn'])
+    if (refreshExpiresAtMs !== undefined) outcome.refreshExpiresAtMs = refreshExpiresAtMs
     if (typeof data['domain'] === 'string' && data['domain'] !== '') outcome.domain = data['domain']
     return outcome
   }

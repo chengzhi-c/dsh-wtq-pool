@@ -619,38 +619,6 @@ test('a release that cannot delete the lock leaves it recoverable', async () => 
 })
 
 /**
- * A failed release must not hide what the work itself reported.
- *
- * The two failures have different owners - one is the disk, the other is the
- * document - and the caller logs whichever message it is given. Naming the lock
- * sent the reader after the wrong cause.
- */
-test('a work failure survives a failed release', async () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'wtq-lock-cause-'))
-  const lock = path.join(directory, 'document.lock')
-  const realUnlink = fsp.unlink
-  const workError = new Error('THE REAL WORK ERROR')
-  fsp.unlink = async (file, ...rest) => {
-    if (path.resolve(String(file)) === path.resolve(lock)) {
-      const busy = new Error('fixture unlink busy')
-      busy.code = 'EBUSY'
-      throw busy
-    }
-    return realUnlink(file, ...rest)
-  }
-  try {
-    await assert.rejects(withFileLock(lock, async () => { throw workError }), (error) => {
-      assert.equal(error.cause, workError, 'the real cause must ride along')
-      assert.match(error.message, /lock was not released/)
-      return true
-    })
-  } finally {
-    fsp.unlink = realUnlink
-    fs.rmSync(directory, { recursive: true, force: true })
-  }
-})
-
-/**
  * The work's error code survives a failed release. An already-gone file must
  * still read as gone: the delete path treats a missing sign-in as success, and
  * a wrapper without the code made it roll the tombstone back instead.

@@ -1,12 +1,3 @@
-/**
- * What each gateway makes of an answer that is not the answer it asked for.
- *
- * Four shapes reached a client as success before: a per-model cooldown that a
- * model id like `__proto__` swallowed, a 200 whose body was not a stream, a
- * Qoder directory that came back empty, and a Trae function that refused inside
- * the stream rather than in an HTTP body. Each case below is the smallest setup
- * that used to produce the wrong outcome.
- */
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -481,58 +472,6 @@ test('a 200 session envelope whose refresh fails is not held for six hours', asy
   }
 })
 
-test('a 200 session envelope that survives a refresh holds the account instead of rotating forever', async () => {
-  // The envelope branch used to treat any successful refresh as a retry it had
-  // already made: it wrote no hold and no skip, the next acquire returned the
-  // same head account, and the turn rotated its refresh token up to eight times
-  // while a healthy account behind it was never tried.
-  const dirs = signInDirs('churn', 2)
-  const calls = []
-  let refreshes = 0
-  let deadUin = ''
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    refreshToken: async () => {
-      refreshes += 1
-      return { accessToken: 'renewed-' + refreshes, expiresInSec: 3600 }
-    },
-    chatStream: async (credential) => {
-      calls.push(credential.uin)
-      if (credential.uin === deadUin) {
-        return {
-          ok: true,
-          response: new Response(JSON.stringify({ code: 12153, msg: 'Offline user session not found' }), {
-            status: 200, headers: { 'content-type': 'application/json' },
-          }),
-        }
-      }
-      return {
-        ok: true,
-        response: new Response('data: {"choices":[{"index":0,"delta":{"content":"second"}}]}\n\ndata: [DONE]\n\n', {
-          status: 200, headers: { 'content-type': 'text/event-stream' },
-        }),
-      }
-    },
-  }
-  const shim = await workbuddyShimFromDirs({ client, models: ['hy3'], dirs })
-  deadUin = shim.pool.list()[0].credential.uin
-  const healthyUin = shim.pool.list()[1].credential.uin
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 200, 'the healthy account must serve instead of the dead one looping')
-    assert.match(answer.text, /second/)
-    assert.deepEqual(calls, [deadUin, deadUin, healthyUin],
-      'one retry on the refreshed account, then the healthy one')
-    assert.equal(refreshes, 1, 'the dead sign-in must not rotate its refresh token per attempt')
-    const dead = shim.pool.list().find((account) => account.credential.uin === deadUin)
-    assert.equal(shim.pool.activeHold(dead.id)?.reason, 'session', 'a refresh that cannot revive the sign-in earns the hold')
-    assert.equal(shim.pool.isDisabled(dead.id), false, 'and the hold is not a permanent removal')
-  } finally {
-    await shim.close()
-    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 test('a healthy account behind several dead sessions is still tried', async () => {
   // Each dead session spends a refresh plus a retry. A cap of pool size + 2
   // stopped before the healthy tail: four dead accounts used all eight
@@ -573,7 +512,12 @@ test('a healthy account behind several dead sessions is still tried', async () =
     assert.equal(answer.status, 200, 'the healthy fifth account must serve')
     assert.match(answer.text, /tail/)
     assert.equal(refreshes, 4, 'each dead sign-in is refreshed once')
-    assert.equal(calls.at(-1), accounts[4].credential.uin, 'and the healthy account is the last call')
+    assert.deepEqual(calls, accounts.flatMap(account => dead.has(account.credential.uin)
+      ? [account.credential.uin, account.credential.uin] : [account.credential.uin]))
+    for (const account of accounts.slice(0, 4)) {
+      assert.equal(shim.pool.activeHold(account.id)?.reason, 'session')
+      assert.equal(shim.pool.isDisabled(account.id), false)
+    }
   } finally {
     await shim.close()
     for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true })
@@ -614,19 +558,6 @@ test('a 200 with no body is an upstream failure, not a plugin 500', async () => 
   }
 })
 
-test('a route with a query string still matches', async () => {
-  const client = { prepareChatBody: (raw) => JSON.parse(raw), chatStream: async () => ({ ok: false, kind: 'client', status: 400, message: 'unused' }) }
-  const shim = await workbuddyShim({ client, models: ['hy3'] })
-  try {
-    const answer = await fetch(shim.base + '/v1/models?probe=1')
-    assert.equal(answer.status, 200, 'the query string is not part of the route')
-    const body = await answer.json()
-    assert.deepEqual(body.data.map((entry) => entry.id), ['hy3'])
-  } finally {
-    await shim.close()
-  }
-})
-
 test('a 200 carrying a refusal envelope keeps the refusal and the status honest', async () => {
   const client = {
     prepareChatBody: (raw) => JSON.parse(raw),
@@ -649,28 +580,6 @@ test('a 200 carrying a refusal envelope keeps the refusal and the status honest'
   }
 })
 
-test('a non-stream request is answered as SSE, as the README states', async () => {
-  const frames = [
-    'data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}\n\n',
-    'data: [DONE]\n\n',
-  ]
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => ({
-      ok: true,
-      response: new Response(frames.join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } }),
-    }),
-  }
-  const shim = await workbuddyShim({ client, models: ['hy3'] })
-  try {
-    const answer = await shim.turn({ stream: false })
-    assert.equal(answer.type, 'text/event-stream', 'the body is SSE whatever `stream` says')
-    assert.ok(answer.text.includes('data: [DONE]'))
-  } finally {
-    await shim.close()
-  }
-})
-
 test('a real stream is still relayed byte for byte after the head is peeked', async () => {
   const frames = [
     ': heartbeat\n\n',
@@ -687,7 +596,11 @@ test('a real stream is still relayed byte for byte after the head is peeked', as
   }
   const shim = await workbuddyShim({ client, models: ['hy3'] })
   try {
-    const answer = await shim.turn()
+    const models = await fetch(shim.base + '/v1/models?probe=1')
+    assert.equal(models.status, 200)
+    assert.deepEqual((await models.json()).data.map(row => row.id), ['hy3'])
+    const answer = await shim.turn({ stream: false })
+    assert.equal(answer.type, 'text/event-stream')
     assert.equal(answer.status, 200)
     assert.equal(answer.text, frames.join(''), 'the peeked bytes are put back in front of the rest')
   } finally {

@@ -84,6 +84,7 @@ test('a partial startup keeps the row of a warming gateway and drops an answered
     const writes = []
     const context = vm.createContext({
       runtimes: new Map([['cn', { signedIn: true }]]),
+      PLACEHOLDER_BASE_URL: 'http://127.0.0.1:1/v1',
       qoderGateways: new Map([['cn', { baseUrl: 'http://127.0.0.1:41871' }]]),
       activeRegions: () => ['cn'], activeTraeRegions: () => [], activeQoderRegions: () => ['cn'],
       declarationModels: () => [{ id: 'workbuddy' }], traeDeclarationModels: () => [], qoderDeclarationModels: () => [],
@@ -142,6 +143,7 @@ test('a gateway stuck on the placeholder does not republish its saved row', () =
     // the placeholder, so its saved row must not be republished.
     const context = vm.createContext({
       runtimes: new Map(), gatewayStartFailures: new Map(),
+      PLACEHOLDER_BASE_URL: placeholder,
       traeGateways: source_ === 'trae' ? new Map([['cn', { baseUrl: placeholder }]]) : new Map(),
       qoderGateways: source_ === 'qoder' ? new Map([['cn', { baseUrl: placeholder }]]) : new Map(),
       sourceStartFailures: new Map(),
