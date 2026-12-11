@@ -223,7 +223,7 @@
       accounts: [
         {
           id: 'trae-cn-1', label: 'Trae CN', region: 'cn', app: 'Trae CN', email: 'lin.cn@example.com',
-          expiresAt: ms(3), expired: false,
+          expiresAt: ms(3), expired: false, managed: true, local: true,
           usage: {
             credits: {
               total: 1200, nearestExpiryMs: ms(2),
@@ -276,7 +276,7 @@
       preferred: { cn: '', global: '' },
       accounts: [
         {
-          id: 'qoder-cn-1', label: 'Qoder CN', region: 'cn', expiresAt: ms(11), expired: false,
+          id: 'qoder-cn-1', label: 'Qoder CN', region: 'cn', expiresAt: ms(11), expired: false, managed: true, local: false,
           usage: {
             credits: {
               total: 500,

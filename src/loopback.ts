@@ -117,7 +117,7 @@ export function writeOpenAIError(res: ServerResponse, status: number, kind: stri
  */
 const BARE_CREDENTIAL_KEYS =
   'access_?token|refresh_?token|id_?token|auth_?token|oauth_?token|api_?key|secret|token|' +
-  'uid|uin|user[-_]?id|x-enterprise-id|x-tenant-id|cookie|set-cookie'
+  'uid|uin|user[-_]?id|machine[-_]?id|device[-_]?id|x-enterprise-id|x-tenant-id|cookie|set-cookie'
 
 /**
  * Every name whose value is a credential, in any of the shapes it takes.

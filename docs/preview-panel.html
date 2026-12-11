@@ -31,6 +31,17 @@
         invoke: function (channel, payload) {
           if (channel === "xd.state") return Promise.resolve(copy(data.state));
           if (channel.startsWith("xd.growth")) return data.invokeGrowth(channel, payload);
+          if (channel === "xd.saveSourceAccounts") {
+            var rows = data.state[payload.source].accounts.filter(function (row) { return row.region === payload.region; });
+            rows.forEach(function (row) { row.managed = true; row.local = true; });
+            return Promise.resolve({ count: rows.length, state: copy(data.state) });
+          }
+          if (channel === "xd.deleteSourceAccount") {
+            data.state[payload.source].accounts.forEach(function (row) {
+              if (row.id === payload.accountId) row.managed = false;
+            });
+            return Promise.resolve({ state: copy(data.state) });
+          }
           if (channel === "xd.doctor") return Promise.resolve(copy(data.doctor));
           if (channel === "app.getAppearance") {
             return Promise.resolve({ base: appearance.base, locale: appearance.locale });

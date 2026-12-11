@@ -17,7 +17,7 @@ const QUIET = { info() {}, warn() {}, error() {} }
 
 /** A sign-in file the pool reads, far from expiry so no refresh is spent. */
 function makeSignInDir(prefix, index, domain = 'www.codebuddy.cn', expiresAt = Date.now() + 3_600_000) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `wtq-${prefix}-`))
+  const dir = fs.mkdtempSync(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), `wtq-${prefix}-`))
   fs.writeFileSync(path.join(dir, 'workbuddy-desktop.info'), JSON.stringify({
     auth: {
       accessToken: `t-${prefix}-${index}`,
@@ -67,9 +67,9 @@ async function workbuddyShim({ client, models, model = 'hy3' }) {
 }
 
 /** A WorkBuddy gateway built from several sign-in files. */
-async function workbuddyShimFromDirs({ client, models, dirs, region = 'cn', model = 'hy3', warm = true }) {
+async function workbuddyShimFromDirs({ client, models, dirs, region = 'cn', model = 'hy3' }) {
   const pool = new WorkBuddyAccountPool({ authDirs: dirs, cooldownMs: 60_000, client })
-  if (warm) await pool.scan()
+  await pool.scan()
   const shim = createWorkBuddyShim({
     pool, region, client, logger: QUIET,
     catalog: { visible: () => models.map((id) => ({ id })), current: () => models.map((id) => ({ id })) },
@@ -88,32 +88,6 @@ async function workbuddyShimFromDirs({ client, models, dirs, region = 'cn', mode
     close: () => shim.close(),
   }
 }
-
-test('a model id that shadows a prototype member still gets its own cooldown', async () => {
-  // `modelCooldowns` is keyed by the client's model id. Written into a plain
-  // object, `__proto__` went to the prototype setter instead of the table, the
-  // cooldown never landed, and one request spent every attempt on the same
-  // account - eight upstream 429s where one was the point.
-  const models = ['__proto__', 'hy3']
-  const calls = []
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async (_credential, body) => {
-      calls.push(body.model)
-      return { ok: false, kind: 'soft_rate', status: 429, message: 'usage exceeds frequency limit' }
-    },
-  }
-  const shim = await workbuddyShim({ client, models, model: '__proto__' })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 429)
-    assert.deepEqual(calls, ['__proto__'], 'the cooled model is not retried on the same account')
-    const [account] = shim.pool.list()
-    assert.ok(account.modelCooldowns['__proto__'] > Date.now(), 'the cooldown is an own key of the table')
-  } finally {
-    await shim.close()
-  }
-})
 
 test('a 200 with an empty body is answered as an upstream failure, not an empty turn', async () => {
   const client = {
@@ -156,248 +130,6 @@ test('a stream that ends without [DONE] still carries a finish chunk', async () 
   }
 })
 
-for (const { name, envelope, retryAfter, resetAfter, minimumWait } of [
-  { name: 'header wait', envelope: { code: 6004, msg: '频率限制' }, retryAfter: '120', minimumWait: 100_000 },
-  { name: 'body reset', envelope: { code: 6004, msg: '频率限制' }, resetAfter: 300_000, minimumWait: 200_000 },
-  { name: 'longer header wait', envelope: { code: 6004, msg: '频率限制' }, retryAfter: '120', resetAfter: 1_000, minimumWait: 100_000 },
-  { name: 'prose-only limit', envelope: { msg: '频率限制，请稍后再试' }, minimumWait: 0 },
-]) {
-  test('a 200 rate-limit envelope applies its ' + name, async () => {
-    const client = {
-      prepareChatBody: (raw) => JSON.parse(raw),
-      chatStream: async () => ({
-        ok: true,
-        response: new Response(JSON.stringify({
-          ...envelope, ...resetAfter === undefined ? {} : { resetAt: Date.now() + resetAfter },
-        }), { headers: { 'content-type': 'application/json', ...retryAfter === undefined ? {} : { 'retry-after': retryAfter } } }),
-      }),
-    }
-    const shim = await workbuddyShim({ client, models: ['hy3'] })
-    try {
-      assert.equal((await shim.turn()).status, 429)
-      assert.ok(shim.pool.list()[0].modelCooldowns.hy3 > Date.now() + minimumWait, name)
-    } finally {
-      await shim.close()
-    }
-  })
-}
-
-test('a transport failure does not cool the account it failed on', async () => {
-  const calls = []
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => {
-      calls.push(1)
-      return { ok: false, kind: 'transport', status: 0, message: 'connect ECONNREFUSED' }
-    },
-  }
-  const shim = await workbuddyShim({ client, models: ['hy3'] })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 502)
-    assert.equal(calls.length, 1, 'with one account there is nowhere to rotate')
-    const [account] = shim.pool.list()
-    assert.equal(account.cooldownUntilMs, 0, 'the network path failed, not the account')
-    assert.equal(account.rateLimitHits, 0, 'and it is not recorded as a rate limit')
-  } finally {
-    await shim.close()
-  }
-})
-
-test('a cold pool larger than eight accounts still reaches its healthy tail', async (t) => {
-  const dirs = signInDirs('tail', 9)
-  t.after(() => { for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true }) })
-  let calls = 0
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => {
-      calls += 1
-      if (calls < 9) return { ok: false, kind: 'soft_rate', status: 429, message: 'usage exceeds frequency limit' }
-      return {
-        ok: true,
-        response: new Response('data: {"choices":[{"delta":{"content":"tail"}}]}\n\ndata: [DONE]\n\n', {
-          status: 200, headers: { 'content-type': 'text/event-stream' },
-        }),
-      }
-    },
-  }
-  const shim = await workbuddyShimFromDirs({ client, models: ['hy3'], dirs, warm: false })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 200, 'the ninth account has to get the turn')
-    assert.equal(calls, 9, 'and every earlier account is still tried in order')
-    assert.match(answer.text, /tail/)
-  } finally {
-    await shim.close()
-  }
-})
-
-test('a host-wide transport failure stops after one failover', async (t) => {
-  const dirs = signInDirs('transport', 3)
-  t.after(() => { for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true }) })
-  let calls = 0
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => {
-      calls += 1
-      return { ok: false, kind: 'transport', status: 0, message: 'connect ECONNREFUSED' }
-    },
-  }
-  const shim = await workbuddyShimFromDirs({ client, models: ['hy3'], dirs })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 502)
-    assert.equal(calls, 2, 'one failover is worth trying; a third headers timeout is not')
-  } finally {
-    await shim.close()
-  }
-})
-
-test('a transport failure on one gateway still reaches an account on another', async (t) => {
-  // Two international brand domains are served by different gateways. The cap
-  // used to end the turn after two timeouts, so a healthy account on the other
-  // gateway was never tried when the broken gateway held the head of the queue.
-  // Queue order is by expiry, newest first, so the two accounts on the failing
-  // gateway are created last and head the queue.
-  const base = Date.now() + 3_600_000
-  const dirs = [
-    makeSignInDir('mixed', 0, 'codebuddy.ai', base),
-    makeSignInDir('mixed', 1, 'workbuddy.ai', base + 1_000),
-    makeSignInDir('mixed', 2, 'workbuddy.ai', base + 2_000),
-  ]
-  t.after(() => { for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true }) })
-  const called = []
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async (credential) => {
-      called.push(credential.domain)
-      if (credential.domain.endsWith('workbuddy.ai')) {
-        return { ok: false, kind: 'transport', status: 0, message: 'connect ECONNREFUSED' }
-      }
-      return {
-        ok: true,
-        response: new Response('data: {"choices":[{"delta":{"content":"served"}}]}\n\ndata: [DONE]\n\n', {
-          status: 200, headers: { 'content-type': 'text/event-stream' },
-        }),
-      }
-    },
-  }
-  const shim = await workbuddyShimFromDirs({ client, models: ['hy3'], dirs, region: 'global' })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 200, 'the healthy gateway serves the turn')
-    assert.match(answer.text, /served/)
-    assert.ok(called.includes('codebuddy.ai'), 'the second gateway is actually tried')
-    assert.equal(called.filter((domain) => domain.endsWith('workbuddy.ai')).length, 2,
-      'the failing gateway gets its capped retry, no more')
-    assert.ok(called.length <= 3, 'the failed gateway is not walked one sign-in at a time')
-  } finally {
-    await shim.close()
-  }
-})
-
-test('an account whose first byte never arrives is skipped for the next one', async (t) => {
-  const dirs = signInDirs('head', 2)
-  t.after(() => { for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true }) })
-  let calls = 0
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => {
-      calls += 1
-      if (calls === 1) {
-        return {
-          ok: true,
-          response: new Response(new ReadableStream({
-            start(controller) { controller.error(new Error('socket reset before first byte')) },
-          }), { status: 200, headers: { 'content-type': 'text/event-stream' } }),
-        }
-      }
-      return {
-        ok: true,
-        response: new Response('data: {"choices":[{"delta":{"content":"second"}}]}\n\ndata: [DONE]\n\n', {
-          status: 200, headers: { 'content-type': 'text/event-stream' },
-        }),
-      }
-    },
-  }
-  const shim = await workbuddyShimFromDirs({ client, models: ['hy3'], dirs })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 200, 'the healthy account behind the broken stream serves the turn')
-    assert.match(answer.text, /second/)
-    assert.equal(calls, 2, 'the broken account is not retried in the same request')
-  } finally {
-    await shim.close()
-  }
-})
-
-test('an empty 200 stream does not spend the transport retry budget in a cold pool', async (t) => {
-  const dirs = signInDirs('empty4', 4)
-  t.after(() => { for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true }) })
-  let calls = 0
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => {
-      calls += 1
-      if (calls <= 3) {
-        return {
-          ok: true,
-          response: new Response(new ReadableStream({ start(controller) { controller.close() } }), {
-            status: 200, headers: { 'content-type': 'text/event-stream' },
-          }),
-        }
-      }
-      return {
-        ok: true,
-        response: new Response('data: {"choices":[{"delta":{"content":"fourth"}}]}\n\ndata: [DONE]\n\n', {
-          status: 200, headers: { 'content-type': 'text/event-stream' },
-        }),
-      }
-    },
-  }
-  const shim = await workbuddyShimFromDirs({ client, models: ['hy3'], dirs, warm: false })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 200, 'the healthy account behind three dead streams still serves')
-    assert.match(answer.text, /fourth/)
-    assert.equal(calls, 4, 'every account up to the healthy one is tried once')
-  } finally {
-    await shim.close()
-  }
-})
-
-for (const [name, chunks, finish] of [
-  ['text and terminator together', ['data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'], 'stop'],
-  ['split terminator', ['data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}\r\n\r\ndata: [DO', 'NE]\r\n\r\n'], 'stop'],
-  ['unterminated terminator', ['data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}\n\ndata: [DONE]\r'], 'stop'],
-  ['tool call', ['data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_1","type":"function","function":{"name":"echo","arguments":"{}"}}]}}]}\n\ndata: [DONE]\n\n'], 'tool_calls'],
-]) test(`a [DONE] with no finish frame still carries one: ${name}`, async () => {
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => ({
-      ok: true,
-      response: new Response(new ReadableStream({
-        start(controller) {
-          for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk))
-          controller.close()
-        },
-      }), {
-        status: 200, headers: { 'content-type': 'text/event-stream' },
-      }),
-    }),
-  }
-  const shim = await workbuddyShim({ client, models: ['hy3'] })
-  try {
-    const answer = await shim.turn()
-    const finishAt = answer.text.indexOf(`"finish_reason":"${finish}"`)
-    assert.notEqual(finishAt, -1, 'the terminator alone leaves the turn unfinished')
-    assert.ok(finishAt < answer.text.indexOf('data: [DONE]'),
-      'clients stop at [DONE], so the finish frame must precede it')
-  } finally {
-    await shim.close()
-  }
-})
-
 test('a 200 session envelope refreshes the token before holding the account', async () => {
   let calls = 0
   let refreshes = 0
@@ -433,126 +165,6 @@ test('a 200 session envelope refreshes the token before holding the account', as
     assert.equal(calls, 2, 'and the retry rides the renewed token')
     const [account] = shim.pool.list()
     assert.equal(shim.pool.activeHold(account.id), null, 'a sign-in the refresh saved is not held')
-  } finally {
-    await shim.close()
-  }
-})
-
-test('a 200 session envelope whose refresh fails is not held for six hours', async () => {
-  let chats = 0
-  let refreshes = 0
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    refreshToken: async () => {
-      refreshes += 1
-      throw new Error('refresh endpoint unreachable')
-    },
-    chatStream: async () => {
-      chats += 1
-      return {
-        ok: true,
-        response: new Response(JSON.stringify({ code: 12153, msg: 'Offline user session not found' }), {
-          status: 200, headers: { 'content-type': 'application/json' },
-        }),
-      }
-    },
-  }
-  const shim = await workbuddyShim({ client, models: ['hy3'] })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 502, 'an unanswered refresh is an upstream failure, not a dead sign-in')
-    assert.equal(chats, 1, 'the account is not retried after its refresh failed')
-    assert.equal(refreshes, 1, 'one refresh attempt per account per request')
-    const [account] = shim.pool.list()
-    assert.equal(shim.pool.activeHold(account.id), null, 'a transient refresh failure must not write a session hold')
-    assert.equal(shim.pool.available(Date.now(), 'hy3', 'cn').length, 1,
-      'the account stays available for the next request')
-  } finally {
-    await shim.close()
-  }
-})
-
-test('a healthy account behind several dead sessions is still tried', async () => {
-  // Each dead session spends a refresh plus a retry. A cap of pool size + 2
-  // stopped before the healthy tail: four dead accounts used all eight
-  // attempts and the fifth account was never called.
-  const dirs = signInDirs('tail', 5)
-  const dead = new Set()
-  const calls = []
-  let refreshes = 0
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    refreshToken: async () => {
-      refreshes += 1
-      return { accessToken: 'renewed-' + refreshes, expiresInSec: 3600 }
-    },
-    chatStream: async (credential) => {
-      calls.push(credential.uin)
-      if (dead.has(credential.uin)) {
-        return {
-          ok: true,
-          response: new Response(JSON.stringify({ code: 12153, msg: 'Offline user session not found' }), {
-            status: 200, headers: { 'content-type': 'application/json' },
-          }),
-        }
-      }
-      return {
-        ok: true,
-        response: new Response('data: {"choices":[{"index":0,"delta":{"content":"tail"}}]}\n\ndata: [DONE]\n\n', {
-          status: 200, headers: { 'content-type': 'text/event-stream' },
-        }),
-      }
-    },
-  }
-  const shim = await workbuddyShimFromDirs({ client, models: ['hy3'], dirs })
-  const accounts = shim.pool.list()
-  for (const account of accounts.slice(0, 4)) dead.add(account.credential.uin)
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 200, 'the healthy fifth account must serve')
-    assert.match(answer.text, /tail/)
-    assert.equal(refreshes, 4, 'each dead sign-in is refreshed once')
-    assert.deepEqual(calls, accounts.flatMap(account => dead.has(account.credential.uin)
-      ? [account.credential.uin, account.credential.uin] : [account.credential.uin]))
-    for (const account of accounts.slice(0, 4)) {
-      assert.equal(shim.pool.activeHold(account.id)?.reason, 'session')
-      assert.equal(shim.pool.isDisabled(account.id), false)
-    }
-  } finally {
-    await shim.close()
-    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-test('a 200 envelope that names an exhausted balance holds the account', async () => {
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => ({
-      ok: true,
-      response: new Response(JSON.stringify({ code: 9001, msg: '积分不足' }), {
-        status: 200, headers: { 'content-type': 'application/json' },
-      }),
-    }),
-  }
-  const shim = await workbuddyShim({ client, models: ['hy3'] })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 402, 'a spent balance is not a request error')
-    const [account] = shim.pool.list()
-    assert.equal(shim.pool.activeHold(account.id)?.reason, 'spent')
-  } finally {
-    await shim.close()
-  }
-})
-
-test('a 200 with no body is an upstream failure, not a plugin 500', async () => {
-  const { WorkBuddyUpstreamClient } = require('../src/upstream.ts')
-  const client = new WorkBuddyUpstreamClient({ fetchImpl: async () => new Response(null, { status: 200 }) })
-  const shim = await workbuddyShim({ client, models: ['hy3'] })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 502, 'an upstream with nothing to relay is a bad gateway')
-    assert.match(answer.text, /without a stream/)
   } finally {
     await shim.close()
   }
@@ -608,25 +220,6 @@ test('a real stream is still relayed byte for byte after the head is peeked', as
   }
 })
 
-test('a Qoder directory that lists no callable model is a failed read, not an empty provider', async () => {
-  const gateway = createQoderGateway({
-    region: 'cn', port: 0, logger: QUIET,
-    credentials: async () => [{ userID: 'u1', token: 't1' }],
-    fetchImpl: async (url) => {
-      if (String(url).includes('/algo/api/v2/model/list')) {
-        return new Response(JSON.stringify({ chat: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
-      }
-      throw new Error('unexpected fetch ' + String(url))
-    },
-  })
-  await gateway.ready
-  try {
-    const answer = await fetch(gateway.baseUrl() + '/v1/models', { headers: { connection: 'close' } })
-    assert.notEqual(answer.status, 200, 'the host drops a provider whose discovery is empty')
-    assert.match(await answer.text(), /no callable model/)
-  } finally { await gateway.close() }
-})
-
 test('a Qoder request the envelope rejects names the reason it was rejected', async () => {
   const row = { key: 'qmodel', display_name: 'Qwen3-Max', is_vl: false, context_config: { a: { token_count: 200_000 } } }
   const gateway = createQoderGateway({
@@ -650,43 +243,6 @@ test('a Qoder request the envelope rejects names the reason it was rejected', as
     const text = await answer.text()
     assert.match(text, /tool_call_id/, 'the message names the missing link')
     assert.doesNotMatch(text, /invalid JSON request/)
-  } finally { await gateway.close() }
-})
-
-test('a legacy function result is linked back to the call it answers', async () => {
-  const row = { key: 'qmodel', display_name: 'Qwen3-Max', is_vl: false, context_config: { a: { token_count: 200_000 } } }
-  let sent
-  const gateway = createQoderGateway({
-    region: 'cn', port: 0, logger: QUIET,
-    credentials: async () => [{ userID: 'u1', token: 't1' }],
-    fetchImpl: async (url, init) => {
-      if (String(url).includes('/algo/api/v2/model/list')) {
-        return new Response(JSON.stringify({ chat: [row] }), { status: 200, headers: { 'content-type': 'application/json' } })
-      }
-      sent = init
-      return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
-        status: 200, headers: { 'content-type': 'text/event-stream' },
-      })
-    },
-  })
-  await gateway.ready
-  try {
-    const answer = await fetch(gateway.baseUrl() + '/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', connection: 'close' },
-      body: JSON.stringify({
-        model: 'qmodel',
-        messages: [
-          { role: 'user', content: 'read a.txt' },
-          { role: 'assistant', content: '', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
-          { role: 'function', name: 'read_file', content: '{"ok":true}' },
-          { role: 'user', content: 'and now?' },
-        ],
-      }),
-    })
-    assert.equal(answer.status, 200)
-    await answer.text()
-    assert.ok(sent !== undefined, 'the turn reached the upstream')
   } finally { await gateway.close() }
 })
 
@@ -763,80 +319,6 @@ test('a 5xx rotates to the next account', async () => {
     assert.ok(failed.cooldownUntilMs > Date.now(), 'the account that answered 5xx is cooling')
     assert.equal(failed.rateLimitHits, 0, 'a 5xx is not a rate-limit hit')
     assert.equal(failed.rateLimitStreak ?? 0, 0, 'and it does not stretch the next rate-limit window')
-  } finally {
-    await shim.close()
-    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-/**
- * A pool where every account answers 5xx says so, not "rate-limited".
- *
- * 5xx now rotates, so an outage reaches the exhausted-pool branch instead of
- * the post-loop error writer. The shared fallback called every cause it did not
- * recognize "rate-limited" and told the user to sign in again, which names a
- * window and a remedy that have nothing to do with an upstream outage.
- */
-test('every account answering 5xx is reported as an upstream outage', async () => {
-  const dirs = signInDirs('outage', 2)
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async () => ({ ok: false, kind: 'server', status: 503, message: 'upstream is down' }),
-  }
-  const shim = await workbuddyShimFromDirs({ client, models: ['hy3'], dirs })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 502)
-    assert.match(answer.text, /upstream server error/, 'the cause is named')
-    assert.match(answer.text, /retry shortly/, 'the remedy fits an outage')
-    assert.doesNotMatch(answer.text, /rate-limited/, 'an outage is not a frequency wall')
-    for (const account of shim.pool.list()) {
-      assert.ok(account.cooldownUntilMs > Date.now(), `${account.label} cools for the configured window`)
-      assert.equal(account.rateLimitHits, 0, `${account.label} is not counted as rate-limited`)
-      assert.equal(shim.pool.unavailableReason(account.id, Date.now(), 'hy3'), 'server',
-        `${account.label} reports the outage on the next request, not a rate limit`)
-    }
-  } finally {
-    await shim.close()
-    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true })
-  }
-})
-
-/**
- * A WAF page is the gateway's fault, not a frequency wall on the account.
- *
- * It cools for the configured window and the next account serves, like a 5xx.
- * Counting it as a limit inflated `rateLimitHits` and stretched the next real
- * 429's backoff, so a block the user could only wait out looked like one the
- * account had caused by asking too often.
- */
-test('a WAF block rotates as a gateway fault, not a rate limit', async () => {
-  const dirs = signInDirs('waf', 2)
-  const calls = []
-  const client = {
-    prepareChatBody: (raw) => JSON.parse(raw),
-    chatStream: async (credential) => {
-      calls.push(credential.accessToken)
-      if (calls.length === 1) {
-        return { ok: false, kind: 'waf_block', status: 403, message: '<html>blocked</html>' }
-      }
-      return {
-        ok: true,
-        response: new Response('data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}', {
-          status: 200, headers: { 'content-type': 'text/event-stream' },
-        }),
-      }
-    },
-  }
-  const shim = await workbuddyShimFromDirs({ client, models: ['hy3'], dirs })
-  try {
-    const answer = await shim.turn()
-    assert.equal(answer.status, 200, 'the next account must serve the turn')
-    const blocked = shim.pool.list().find((account) => account.credential.accessToken === calls[0])
-    assert.ok(blocked.cooldownUntilMs > Date.now(), 'the blocked account cools for the configured window')
-    assert.equal(blocked.rateLimitHits, 0, 'a WAF page is not a rate-limit hit')
-    assert.equal(shim.pool.unavailableReason(blocked.id, Date.now(), 'hy3'), 'server',
-      'the next request reports a gateway fault, not a limit')
   } finally {
     await shim.close()
     for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true })

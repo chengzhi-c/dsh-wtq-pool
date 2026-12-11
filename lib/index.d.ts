@@ -2,13 +2,7 @@ import z from "@deepseek-ai/schemastery";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { SettingsPathOp } from "@deepseek-ai/dsh-settings";
 //#region src/web-panel.d.ts
-/**
- * The slice of the host's web server this plugin mounts into.
- *
- * Hand-written rather than imported from the host package for the same reason
- * the entry's other seams are: the plugin compiles against the capability it
- * uses, and a host that grows a field does not become a compile error here.
- */
+/** The web-server capability required by the supported host versions. */
 interface WebServerSeam {
   register(route: {
     kind: 'exact' | 'prefix';
@@ -52,6 +46,7 @@ interface Config {
   autoCheckin?: {
     enabled?: boolean;
     hours?: number[];
+    perAccountDevice?: boolean;
   };
   /** Rate-limit cooldown per account, in seconds. */
   cooldownSeconds?: number;
@@ -73,6 +68,8 @@ interface Config {
   }>;
   /** Accounts removed from the pool, with their label and region kept so the panel can restore them. */
   removedAccounts?: unknown[];
+  /** Trae and Qoder account states keyed by source, region and account id. */
+  sourceAccountStates?: Record<string, unknown>;
   /** Whether the credits readout is shown beside the composer. */
   showComposerPoints?: boolean;
   /** How each Trae/Qoder region spreads requests. */

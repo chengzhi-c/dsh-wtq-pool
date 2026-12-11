@@ -18,9 +18,7 @@ import { readErrorBody } from './upstream'
  *
  * Qoder finishes a turn by leaving the socket open: the finish chunk and the
  * usage frame arrive and then nothing, with no `[DONE]` and no close. A relay
- * that waited for the upstream to end left the client on a turn that was already
- * over - measured against the live gateway at seven minutes with no terminal
- * frame. A vendor that does close its stream wins this race and pays nothing.
+ * must therefore close after a short grace for the trailing usage frame.
  */
 const TAIL_GRACE_MS = 1_000
 

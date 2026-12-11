@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import type { TraeStreamEvent } from './trae-sse'
 import { SseDecoder, decodeTraeEvent } from './trae-sse'
-import { PEEK_MAX_BYTES, PEEK_MAX_CHUNKS, openAIFinishReason, redactSecrets, replaySource, retryAfterHeader, withRelayStream } from './loopback'
+import { PEEK_MAX_BYTES, PEEK_MAX_CHUNKS, openAIFinishReason, redactSecrets, replaySource, retryAfterHeader, withRelayStream, type ReplayReadResult } from './loopback'
 import { readErrorBody } from './upstream'
 
 /** What the gateway must answer when Trae refuses inside the stream. */
@@ -29,6 +29,9 @@ export type TraeRelayErrorKind = 'hard_credit' | 'soft_rate' | 'authentication' 
  * the account. The gateway reads the class from this header.
  */
 export const TRAE_FAILURE_KIND_HEADER = 'x-wtq-failure-kind'
+
+/** Let immediate refusals win before forwarding a queued turn's heartbeats. */
+const PEEK_OUTPUT_GRACE_MS = 1_000
 
 /**
  * Words a Trae refusal uses for a sign-in the upstream no longer accepts.
@@ -593,9 +596,14 @@ export async function openTraeResponse(
   let failure: TraeFailure | undefined
   let ended = false
   let terminal = false
+  let graceDeadline = 0
+  let pendingRead: Promise<ReplayReadResult> | undefined
   const inspect = (events: ReturnType<SseDecoder['push']>): void => {
     for (const event of events) {
       const decoded = decodeTraeEvent(event)
+      if (graceDeadline === 0 && (decoded.type === 'queue' || decoded.type === 'progress')) {
+        graceDeadline = Date.now() + PEEK_OUTPUT_GRACE_MS
+      }
       terminal ||= decoded.type === 'done' || event.event === 'done'
       if (decoded.type === 'delta' && (decoded.text !== ''
         || (decoded.reasoning !== undefined && decoded.reasoning !== '')
@@ -606,7 +614,24 @@ export async function openTraeResponse(
   }
   try {
     while (buffered.length < PEEK_MAX_CHUNKS && bufferedBytes < PEEK_MAX_BYTES) {
-      const next = await reader.read()
+      const read = reader.read()
+      pendingRead = read
+      // The relay owns this read after the grace ends, including its rejection.
+      read.catch(() => {})
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let next: ReplayReadResult | undefined
+      try {
+        next = graceDeadline === 0 ? await read : await Promise.race([
+          read,
+          new Promise<undefined>(resolve => {
+            timer = setTimeout(() => resolve(undefined), Math.max(0, graceDeadline - Date.now()))
+          }),
+        ])
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+      }
+      if (next === undefined) break
+      pendingRead = undefined
       if (next.done) {
         ended = true
         // Flush the tail: a stream cut off before its blank line holds exactly
@@ -667,7 +692,14 @@ export async function openTraeResponse(
       { status: 502, headers: { [TRAE_FAILURE_KIND_HEADER]: 'empty_stream' } },
     )
   }
-  const replayed = replaySource(buffered, reader, ended)
+  const replayed = replaySource(buffered, {
+    read() {
+      const next = pendingRead ?? reader.read()
+      pendingRead = undefined
+      return next
+    },
+    cancel(reason) { return reader.cancel(reason) },
+  }, ended)
   const relay = bridgeTraeStream(replayed, model, options)
   return withRelayStream(new Response(relay, {
     status: 200,

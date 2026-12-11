@@ -26,12 +26,14 @@ export interface SourcePool {
   sourceCreditExpiry: Map<string, number>
   /** region key -> how far round-robin has walked that region's live accounts. */
   sourceRotation: Map<string, number>
-  /** account key -> the timestamp that account's failure hold ends at. */
-  sourceFailureHold: Map<string, number>
+  /** Account and token failures expire independently; renewal only clears the token failure. */
+  sourceFailureHold: Map<string, { cooldownUntil: number; authenticationUntil: number }>
   sourceCredentialExpired(credential: SourceCredential, now: number): boolean
   /** The key both per-account maps are stored under. */
   accountStateKey(source: string, region: string, id: string): string
-  noteSourceFailure(source: string, region: string, id: string, retryAfter?: string | null): void
+  noteSourceFailure(source: string, region: string, id: string, retryAfter?: string | null, kind?: string): void
+  /** A renewed token supersedes an authentication hold, but not a quota or rate limit. */
+  clearSourceAuthenticationFailure(source: string, region: string, id: string): void
   orderSourceCredentials<T extends SourceCredential>(
     source: string,
     region: string,
@@ -107,21 +109,34 @@ export function createSourcePool(host: SourcePoolHost): SourcePool {
    * Until when a Trae or Qoder sign-in that just failed is kept out of the lead,
    * keyed the way `sourceCreditExpiry` is.
    */
-  const sourceFailureHold = new Map<string, number>()
+  const sourceFailureHold = new Map<string, { cooldownUntil: number; authenticationUntil: number }>()
 
-  function noteSourceFailure(source: string, region: string, id: string, retryAfter?: string | null): void {
+  function noteSourceFailure(source: string, region: string, id: string, retryAfter?: string | null, kind?: string): void {
     const stated = retryAfterHeader(retryAfter)
     const waitMs = stated === undefined ? host.cooldownMs() : Number(stated) * 1000
     const key = accountStateKey(source, region, id)
-    sourceFailureHold.set(key, Math.max(sourceFailureHold.get(key) ?? 0, Date.now() + waitMs))
+    const until = Date.now() + waitMs
+    const current = sourceFailureHold.get(key)
+    sourceFailureHold.set(key, {
+      cooldownUntil: Math.max(current?.cooldownUntil ?? 0, kind === 'authentication' ? 0 : until),
+      authenticationUntil: Math.max(current?.authenticationUntil ?? 0, kind === 'authentication' ? until : 0),
+    })
+  }
+
+  function clearSourceAuthenticationFailure(source: string, region: string, id: string): void {
+    const key = accountStateKey(source, region, id)
+    const current = sourceFailureHold.get(key)
+    if (!current) return
+    if (current.cooldownUntil > Date.now()) current.authenticationUntil = 0
+    else sourceFailureHold.delete(key)
   }
 
   /** Whether one sign-in is inside the hold a failure put on it. */
   function sourceFailureActive(source: string, region: string, id: string, now: number): boolean {
     const key = accountStateKey(source, region, id)
-    const until = sourceFailureHold.get(key)
-    if (until === undefined) return false
-    if (until <= now) {
+    const hold = sourceFailureHold.get(key)
+    if (!hold) return false
+    if (Math.max(hold.cooldownUntil, hold.authenticationUntil) <= now) {
       sourceFailureHold.delete(key)
       return false
     }
@@ -200,6 +215,7 @@ export function createSourcePool(host: SourcePoolHost): SourcePool {
     sourceCredentialExpired,
     accountStateKey,
     noteSourceFailure,
+    clearSourceAuthenticationFailure,
     orderSourceCredentials,
   }
 }

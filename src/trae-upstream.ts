@@ -122,8 +122,7 @@ export interface TraeSoloModel {
   maxTokens?: number
   reasoning?: TraeReasoningCapability
   /**
-   * Whether the directory marks this model multimodal. Verified end to end: an
-   * OpenAI image content block sent through this gateway reaches the model.
+   * Whether the directory advertises image input for this model.
    */
   supportsImages?: boolean
   /** Effective (post-discount) credit multiplier, as the Trae IDE shows it. */
@@ -689,11 +688,11 @@ const TRAE_HEADERS_TIMEOUT_MS = 60_000
  * persisted 16-digit device number: a GUID answers 9074 ("too many
  * participants"), so it comes from `identity`, never from a fresh value.
  */
-function traeCheckinHeaders(credential: TraeCredential, identity: TraeIdentity, region: TraeRegion = 'cn'): Record<string, string> {
+function traeCheckinHeaders(credential: TraeCredential, identity: TraeIdentity, region: TraeRegion = 'cn', deviceId = identity.deviceId): Record<string, string> {
   return {
     'Authorization': `Cloud-IDE-JWT ${credential.accessToken}`,
     'X-User-Region': region,
-    'x-device-id': identity.deviceId,
+    'x-device-id': deviceId,
     'Content-Type': 'application/json',
     'Accept': 'application/json',
   }
@@ -1024,8 +1023,8 @@ export class TraeSoloUpstreamClient {
   }
 
   /** Today's check-in state for this credential (CN only). */
-  async fetchCheckinStatus(signal?: AbortSignal): Promise<TraeCheckinStatus> {
-    return this.postCheckin(TRAE_CHECKIN_STATUS_PATH, signal)
+  async fetchCheckinStatus(signal?: AbortSignal, deviceId?: string): Promise<TraeCheckinStatus> {
+    return this.postCheckin(TRAE_CHECKIN_STATUS_PATH, signal, deviceId)
   }
 
   /** Totals for this account (CN only): what the card shows as remaining. */
@@ -1074,17 +1073,17 @@ export class TraeSoloUpstreamClient {
    * Claim today's check-in (CN only). The answer carries no gained amount —
    * read the status again afterwards if the number matters.
    */
-  async claimCheckin(signal?: AbortSignal): Promise<TraeCheckinStatus> {
-    return this.postCheckin(TRAE_CHECKIN_CLAIM_PATH, signal)
+  async claimCheckin(signal?: AbortSignal, deviceId?: string): Promise<TraeCheckinStatus> {
+    return this.postCheckin(TRAE_CHECKIN_CLAIM_PATH, signal, deviceId)
   }
 
-  private async postCheckin(path: string, signal?: AbortSignal): Promise<TraeCheckinStatus> {
+  private async postCheckin(path: string, signal?: AbortSignal, deviceId?: string): Promise<TraeCheckinStatus> {
     const [credential, identity] = await Promise.all([this.options.credential(), this.options.identity()])
     if (traeRegionOfCredential(credential) !== 'cn') throw new Error('Trae check-in exists on CN only')
     const response = await this.fetchImpl(traeEndpoint(REGION_GATEWAYS.cn.pay, path), {
       redirect: 'error',
       method: 'POST',
-      headers: traeCheckinHeaders(credential, identity),
+      headers: traeCheckinHeaders(credential, identity, 'cn', deviceId ?? identity.deviceId),
       body: '{}',
       signal: signal ?? AbortSignal.timeout(30_000),
     })

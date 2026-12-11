@@ -65,12 +65,12 @@ export interface WorkBuddyShimOptions {
  * Loopback guards, the request body bound and the server shell live in
  * `./loopback` — one copy, shared with the Trae and Qoder gateways.
  */
-import { boundedRetryAfterSeconds, channelCheckRefusal, createLoopbackServer, guardsPass, isJsonContentType, listedModels, openAIFinishReason, PEEK_MAX_BYTES, PEEK_MAX_CHUNKS, readRequestBody, relayStreamOf, requestPathname, safeMessage, unapprovedChannelRefusal, writeChunk, writeJson, writeOpenAIError } from './loopback'
+import { boundedRetryAfterSeconds, channelCheckRefusal, createLoopbackServer, guardsPass, isJsonContentType, listedModels, openAIFinishReason, PEEK_MAX_BYTES, PEEK_MAX_CHUNKS, readRequestBody, redactSecrets, relayStreamOf, requestPathname, safeMessage, unapprovedChannelRefusal, writeChunk, writeJson, writeOpenAIError } from './loopback'
 import { LOG_PREFIX, accountLogTag } from './log'
 
-function completionState(data: string): { finished: boolean; toolCalls: boolean; toolCallIndices: number[] } {
+function completionState(data: string): { finished: boolean; toolCalls: boolean; toolCallIndices: number[]; error: boolean } {
   try {
-    const parsed = JSON.parse(data) as { choices?: Array<{ index?: unknown; finish_reason?: unknown; delta?: { tool_calls?: unknown } }> }
+    const parsed = JSON.parse(data) as { error?: unknown; choices?: Array<{ index?: unknown; finish_reason?: unknown; delta?: { tool_calls?: unknown } }> }
     const choices = Array.isArray(parsed.choices) ? parsed.choices : []
     const toolCallIndices = choices.flatMap((choice, index) =>
       Array.isArray(choice?.delta?.tool_calls) && choice.delta.tool_calls.length > 0
@@ -80,9 +80,10 @@ function completionState(data: string): { finished: boolean; toolCalls: boolean;
       finished: choices.some(choice => typeof choice?.finish_reason === 'string' && choice.finish_reason !== ''),
       toolCalls: toolCallIndices.length > 0,
       toolCallIndices,
+      error: parsed.error !== undefined && parsed.error !== null,
     }
   } catch {
-    return { finished: false, toolCalls: false, toolCallIndices: [] }
+    return { finished: false, toolCalls: false, toolCallIndices: [], error: false }
   }
 }
 
@@ -107,18 +108,19 @@ function completedToolCallData(data: string, toolCallIndices: Set<number>): stri
 
 function eventWithData(raw: string, data: string, finishTail: boolean): Buffer {
   const separator = /\r\n|\r|\n/.exec(raw)?.[0] ?? '\n'
+  const replacement = data.split('\n').map(line => 'data: ' + line).join(separator)
   const lines = raw.split(/\r\n|\r|\n/)
   const output: string[] = []
   let replaced = false
   for (const line of lines) {
     if (line === 'data' || line.startsWith('data:')) {
-      if (!replaced) output.push('data: ' + data)
+      if (!replaced) output.push(replacement)
       replaced = true
     } else {
       output.push(line)
     }
   }
-  let frame = replaced ? output.join(separator) : 'data: ' + data
+  let frame = replaced ? output.join(separator) : replacement
   if (finishTail && !/(?:\r\n|\r|\n){2}$/u.test(frame)) frame += separator + separator
   return Buffer.from(frame)
 }
@@ -733,11 +735,14 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
       }
       tried += 1
 
-      let result = await client.chatStream(account.credential, prepared, controller.signal)
+      let credential = account.credential
+      let result = await client.chatStream(credential, prepared, controller.signal)
       let refreshOutcome: 'refreshed' | 'refused' | 'failed' | undefined
       if (!result.ok && result.kind === 'session_dead' && !refreshedSessions.has(account.id)) {
         const failure = result
-        refreshOutcome = await pool.refreshAccountOutcome(account.id)
+        // A concurrent turn may already have replaced the refused token.
+        refreshOutcome = account.credential.accessToken !== credential.accessToken
+          ? 'refreshed' : await pool.refreshAccountOutcome(account.id)
         if (refreshOutcome === 'failed') {
           // The refresh endpoint did not answer; that says nothing about this
           // sign-in. Parking the account for six hours over one bad round trip
@@ -760,7 +765,8 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
         // stopped waiting: the retry would spend one more upstream call on a
         // turn nobody reads, and come back classed as `aborted` anyway.
         if (controller.signal.aborted) return
-        result = await client.chatStream(account.credential, prepared, controller.signal)
+        credential = account.credential
+        result = await client.chatStream(credential, prepared, controller.signal)
       }
       // One retry, only for the missing-parameter refusal: a request that named
       // no effort at all and was rejected for it is served with the model's own
@@ -778,8 +784,16 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
           // upstream calls looks like a slow model unless the reason is written
           // down somewhere.
           logger?.info?.(`${LOG_PREFIX}: ${modelId} refused a request that named no effort; retrying with the model's declared default`)
-          result = await client.chatStream(account.credential, effortFallback, controller.signal)
+          credential = account.credential
+          result = await client.chatStream(credential, effortFallback, controller.signal)
         }
+      }
+
+      if (!result.ok && result.kind === 'session_dead'
+        && account.credential.accessToken !== credential.accessToken) {
+        // The old request cannot condemn a session another caller has renewed.
+        retryAccountId = account.id
+        continue
       }
 
       if (result.ok) {
@@ -877,7 +891,10 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
               sawFinish ||= state.finished
               sawToolCalls ||= state.toolCalls
               for (const index of state.toolCallIndices) sawToolCallChoices.add(index)
-              if (state.finished) {
+              if (event.event === 'error' || state.error) {
+                // Error frames may echo request credentials; ordinary deltas are user content.
+                chunk = eventWithData(raw, redactSecrets(event.data), finishTail)
+              } else if (state.finished) {
                 const data = completedToolCallData(event.data, sawToolCallChoices)
                 if (data !== undefined) chunk = eventWithData(raw, data, finishTail)
               }
@@ -950,7 +967,9 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
                 } else if (envelopeKind === 'model_tier') {
                   pool.blockModel(account.id, modelId, Date.now() + MODEL_TIER_HOLD_MS)
                 } else if (envelopeKind === 'session_dead') {
-                  if (refreshedSessions.has(account.id)) {
+                  if (account.credential.accessToken !== credential.accessToken) {
+                    retryAccountId = account.id
+                  } else if (refreshedSessions.has(account.id)) {
                     // The refresh minted a new token and the upstream refused it
                     // too, so the sign-in is dead rather than stale. Holding it
                     // is what keeps the next request from rotating the refresh

@@ -31,6 +31,7 @@
 import * as path from 'node:path'
 import * as fs from 'node:fs'
 import * as net from 'node:net'
+import { Buffer } from 'node:buffer'
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 import { WorkBuddyAccountPool, candidateAuthDirs, ownSignInDir, writeOwnSignIn } from './accounts'
@@ -52,13 +53,15 @@ import {
 import { WorkBuddyUpstreamClient, regionOf, upstreamErrorKind, readErrorBody } from './upstream'
 import { discoverTraeCredentials, traeAccountKey, traeRegionOfCredential, traeStorageCandidates, traeWindowsAppNames, resetTraeCredentialCache } from './trae-discovery'
 import { createTraeGateway } from './trae-gateway'
-import { pickTraeStorageIdentity, resolveTraeIdentity } from './trae-identity'
+import { pickTraeStorageIdentity, resolveTraeIdentity, traeCheckinDeviceId } from './trae-identity'
 import { TraeSoloUpstreamClient, TRAE_CHECKIN_DEVICE_CLAIMED, traeVariantFor } from './trae-upstream'
 import { discoverQoderCredentials, resetQoderCredentialCache } from './qoder-credentials'
 import { createQoderGateway } from './qoder-gateway'
 import { QoderUpstreamClient } from './qoder-client'
 import { redactSecrets, safeMessage, liftUpstreamMessage } from './loopback'
 import { startDeviceLogin, pollDeviceLogin } from './login'
+import { startQoderLogin, pollQoderLogin } from './source-login'
+import { SourceSignInStore, parseSourceSignIns, sourceSignInRegion } from './source-signins'
 import { createSourcePool, sourceAccountId, uniqueSourceLabels } from './source-pool'
 import { atRestKeyFailure } from './at-rest'
 import { pi } from './pi-compat'
@@ -176,6 +179,10 @@ const QODER_PROVIDER_NAME_BY_REGION = {
 const QODER_PORTS = { cn: PORT_BASE + 40, global: PORT_BASE + 50 };
 /** region -> { region, gateway, baseUrl, portFallback, lastError }. */
 const qoderGateways = new Map();
+/** Token snapshots fence delayed authentication failures after a newer discovery. */
+const sourceCredentialTokens = new Map();
+const sourceCredentialReads = new Map();
+let sourceCredentialReadSequence = 0;
 /** Regions whose source is switched on and which are not parked. */
 function activeQoderRegions() {
   return QODER_REGIONS.filter((region) => regionEnabled("qoder", region));
@@ -186,11 +193,32 @@ async function discoverSourceCredentials(source, regions) {
   const signal = sourceAccess.signal;
   const active = regions.filter(region => regionEnabled(source, region));
   if (!stillLoaded(generation) || active.length === 0) return { credentials: [], failures: [] };
+  const sequence = ++sourceCredentialReadSequence;
+  for (const region of active) sourceCredentialReads.set(sourceRegionKey(source, region), sequence);
   const found = source === "trae" ? await discoverTraeCredentials(undefined, active) : await discoverQoderCredentials(undefined, active);
   if (!stillLoaded(generation) || signal.aborted) return { credentials: [], failures: [] };
   const allowed = item => active.includes(source === "trae" ? traeRegionOfCredential(item) : item.region);
+  const credentials = dataPath === "" ? found.credentials : await sourceSignInStore().discover(source, found.credentials, active, signal);
+  if (!stillLoaded(generation) || signal.aborted) return { credentials: [], failures: [] };
+  const currentRegions = active.filter(region => sourceCredentialReads.get(sourceRegionKey(source, region)) === sequence);
+  const live = new Set();
+  for (const credential of credentials) {
+    const region = source === "trae" ? traeRegionOfCredential(credential) : credential.region;
+    if (!currentRegions.includes(region)) continue;
+    const id = source === "trae" ? traeAccountId(credential) : qoderAccountId(credential);
+    const key = accountStateKey(source, region, id);
+    live.add(key);
+    const token = credential.token ?? credential.accessToken;
+    if (sourceCredentialTokens.has(key) && sourceCredentialTokens.get(key) !== token) {
+      clearSourceAuthenticationFailure(source, region, id);
+    }
+    sourceCredentialTokens.set(key, token);
+  }
+  for (const key of sourceCredentialTokens.keys()) {
+    if (currentRegions.some(region => key.startsWith(sourceRegionKey(source, region) + "\n")) && !live.has(key)) sourceCredentialTokens.delete(key);
+  }
   return {
-    credentials: found.credentials,
+    credentials,
     failures: found.failures.filter(allowed),
   };
 }
@@ -344,6 +372,13 @@ let settingsReadSequence = 0;
  */
 let localSettingsRevision = 0;
 let dataPath = "";
+let sourceSignIns = null;
+function sourceSignInStore() {
+  if (dataPath === "") throw panelError("no plugin data directory for saved accounts", "NO_DATA_DIR");
+  sourceSignIns ??= new SourceSignInStore(dataPath);
+  return sourceSignIns;
+}
+const qoderLogins = new Map();
 /** One runtime per gateway: its shim and catalog. */
 const runtimes = new Map();
 /**
@@ -759,6 +794,8 @@ async function saveCreditReserve(ids, reserve) {
  * toggle, the panel's own switch, and a deliberate rescan.
  */
 function resetDiscoveryCaches() {
+  sourceCredentialTokens.clear();
+  sourceCredentialReads.clear();
   sourceAccess.abort();
   sourceAccess = new AbortController();
   resetTraeCredentialCache();
@@ -918,6 +955,10 @@ function autoCheckinEnabled() {
   return settings.autoCheckin?.enabled === true;
 }
 
+function perAccountCheckinDevice() {
+  return settings.autoCheckin?.perAccountDevice === true;
+}
+
 /**
  * Where the collected check-in slots are remembered between runs.
  *
@@ -1032,7 +1073,10 @@ function sourcePreferredMap(source) {
   const map = {};
   for (const region of regions) {
     const stored = settings.preferredSourceAccounts?.[sourceRegionKey(source, region)];
-    map[region] = preferredSourceAccount(source, region) || (typeof stored === "string" ? stored : "");
+    const preferred = preferredSourceAccount(source, region);
+    map[region] = preferred !== ""
+      ? sourceAccountEnabled(source, region, preferred) ? preferred : ""
+      : typeof stored === "string" ? stored : "";
   }
   return map;
 }
@@ -1043,6 +1087,7 @@ function sourceAccountMayBePreferred(source, region, id) {
   const rows = source === "trae" ? traeAccountRows : qoderAccountRows;
   const now = Date.now();
   return rows.some((row) => row.region === region && row.id === id
+    && sourceAccountEnabled(source, region, id)
     && !sourceCredentialExpired({ expiresAtMs: row.expiresAt }, now));
 }
 
@@ -1090,6 +1135,7 @@ const {
   sourceCredentialExpired,
   accountStateKey,
   noteSourceFailure,
+  clearSourceAuthenticationFailure,
   orderSourceCredentials,
 } = sourcePool;
 
@@ -1098,6 +1144,28 @@ function noteSourceExpiry(source, region, id, packages) {
   const key = accountStateKey(source, region, id);
   if (at === undefined) sourceCreditExpiry.delete(key);
   else sourceCreditExpiry.set(key, at);
+}
+
+function sourceAccountStates(value = settings.sourceAccountStates) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const states = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const { source, region, id, state, label } = entry;
+    const regions = source === "trae" ? TRAE_REGIONS : source === "qoder" ? QODER_REGIONS : [];
+    if (!regions.includes(region) || typeof id !== "string" || id === ""
+      || key !== accountStateKey(source, region, id) || !["disabled", "removed"].includes(state)) continue;
+    states[key] = { source, region, id, state, ...(state === "removed" ? { label: typeof label === "string" ? label : id } : {}) };
+  }
+  return states;
+}
+
+function sourceAccountState(source, region, id) {
+  return sourceAccountStates()[accountStateKey(source, region, id)]?.state;
+}
+
+function sourceAccountEnabled(source, region, id) {
+  return sourceAccountState(source, region, id) === undefined;
 }
 
 /** Account ids switched off on the panel; the pool never picks them. */
@@ -2037,7 +2105,8 @@ async function createTraeRuntime(region) {
     credentials: async (purpose) => orderSourceCredentials(
       "trae",
       region,
-      (await discoverSourceCredentials("trae", [region])).credentials,
+      (await discoverSourceCredentials("trae", [region])).credentials.filter((credential) =>
+        sourceAccountEnabled("trae", region, traeAccountId(credential))),
       traeAccountId,
       purpose === "chat",
     ),
@@ -2056,7 +2125,10 @@ async function createTraeRuntime(region) {
       return declared === undefined ? undefined : declared.contextWindow;
     },
     onAttemptFailure: (credential, outcome) => {
-      noteSourceFailure("trae", region, traeAccountId(credential), outcome.retryAfter);
+      const id = traeAccountId(credential);
+      if (outcome.kind === "authentication"
+        && sourceCredentialTokens.get(accountStateKey("trae", region, id)) !== credential.accessToken) return;
+      noteSourceFailure("trae", region, id, outcome.retryAfter, outcome.kind);
     },
     port: bound,
     logger: {
@@ -2271,11 +2343,16 @@ async function createQoderRuntime(region) {
     // usage mode ask for: the gateway serves the first usable one.
     credentials: async (purpose) => {
       const found = await discoverSourceCredentials("qoder", [region]);
-      return orderSourceCredentials("qoder", region, found.credentials, qoderAccountId, purpose === "chat").map(qoderClientCredential);
+      const credentials = found.credentials.filter((credential) =>
+        sourceAccountEnabled("qoder", region, qoderAccountId(credential, region)));
+      return orderSourceCredentials("qoder", region, credentials, qoderAccountId, purpose === "chat").map(qoderClientCredential);
     },
     listedIds: () => qoderDeclarationModels(region).map((model) => model.id),
     onAttemptFailure: (credential, outcome) => {
-      noteSourceFailure("qoder", region, qoderAccountId(credential, region), outcome.retryAfter);
+      const id = qoderAccountId(credential, region);
+      if (outcome.kind === "authentication"
+        && sourceCredentialTokens.get(accountStateKey("qoder", region, id)) !== credential.token) return;
+      noteSourceFailure("qoder", region, id, outcome.retryAfter, outcome.kind);
     },
     port: bound,
     logger: {
@@ -2907,7 +2984,7 @@ function stalePass() {
  * - the background pass is still running, and a caller arriving in that window
  * would start a pass beside it. The slot therefore outlives both.
  */
-async function refreshAll(reason, force) {
+async function refreshAll(reason, force, afterChange = false) {
   if (serviceStopped || (settings.enabled === false && settings !== FIRST_SETTINGS_PENDING)) return await statusDocument({ allowNetwork: false });
   const wantForce = force === true;
   // A pass already in flight is collapsed onto and awaited to the end. Two
@@ -2916,6 +2993,13 @@ async function refreshAll(reason, force) {
   // the declaration twice, in an order that need not match the last pass.
   let previous = null;
   if (refreshInflight !== null) {
+    if (afterChange) {
+      // A read started before an account write cannot answer that write.
+      const generation = loadGeneration;
+      await refreshInflight.promise.catch(() => {});
+      if (!stillLoaded(generation)) return stalePass();
+      return await refreshAll(reason, force);
+    }
     const current = refreshInflight;
     if (!wantForce || current.force) return await current.promise;
     previous = current.promise.catch(() => {});
@@ -3065,7 +3149,7 @@ const sourceRowReads = new WeakMap();
 /** Disambiguated labels by `region + "\n" + user id`, so a gateway that only has
  *  a credential names the same row the panel does. Reset on every activation. */
 let traeLabelOverrides = new Map<string, string>();
-let qoderLabelOverrides = new Map<string, string>();
+let qoderProfileLabels = new Map<string, string>();
 
 /**
  * The name one Trae account is listed under before duplicates are resolved.
@@ -3075,7 +3159,7 @@ let qoderLabelOverrides = new Map<string, string>();
  * name so it matches what the desktop app displays.
  */
 function traeBaseLabel(credential) {
-  return credential.accountName ?? credential.email ?? credential.userId;
+  return credential.email || credential.accountName || credential.userId;
 }
 
 function traeAccountId(credential) {
@@ -3101,7 +3185,8 @@ function traeAppLabelOf(credential) {
 
 /** The name one Qoder account is listed under before duplicates are resolved. */
 function qoderBaseLabel(credential) {
-  return credential.name === "" ? credential.userID : credential.name;
+  return (credential.name !== credential.userID ? credential.name : '') || credential.email
+    || qoderProfileLabels.get(qoderAccountId(credential)) || credential.userID;
 }
 
 function qoderAccountId(credential, region) {
@@ -3134,13 +3219,16 @@ const SOURCE_PROBE_TIMEOUT_MS = 8000;
  */
 async function traeRowProbe(credential, previous) {
   const desktop = credential.source === "desktop";
+  const checkinEligible = desktop || credential.managed === true;
   if (sourceCredentialExpired(credential, Date.now())) return previous;
   const signal = AbortSignal.any([sourceAccess.signal, AbortSignal.timeout(SOURCE_PROBE_TIMEOUT_MS)]);
   try {
     const desktopCandidates = traeStorageCandidates().filter((entry) => entry.source === "desktop");
+    let identity;
+    const identityOf = async () => identity ??= await (desktop ? pickTraeStorageIdentity : resolveTraeIdentity)(desktopCandidates, credential.edition);
     const client = new TraeSoloUpstreamClient({
       credential: async () => credential,
-      identity: () => (desktop ? pickTraeStorageIdentity : resolveTraeIdentity)(desktopCandidates, credential.edition),
+      identity: identityOf,
     });
     // The international region is subscription-based: it has no Work-credit
     // totals and no daily check-in, so its usage surface is the plan the pay
@@ -3152,8 +3240,11 @@ async function traeRowProbe(credential, previous) {
         usage: pay.plan === "" ? undefined : { plan: { name: pay.plan, inTrial: pay.inTrial } },
       };
     }
+    const deviceId = checkinEligible && perAccountCheckinDevice()
+      ? traeCheckinDeviceId((await identityOf()).deviceId, traeAccountId(credential))
+      : undefined;
     const [status, usage] = await Promise.all([
-      desktop ? client.fetchCheckinStatus(signal) : undefined,
+      checkinEligible ? client.fetchCheckinStatus(signal, deviceId) : undefined,
       client.fetchUsageSummary(signal),
     ]);
     return {
@@ -3203,6 +3294,14 @@ async function qoderRowProbe(credential, previous) {
   try {
     const client = new QoderUpstreamClient({ region: credential.region, credential: async () => qoderClientCredential(credential) });
     const usage = await client.fetchUsage(signal);
+    let profileLabel = qoderProfileLabels.get(qoderAccountId(credential));
+    if (!credential.name && !credential.email && !qoderProfileLabels.has(qoderAccountId(credential))) {
+      try {
+        const profile = await client.fetchUserInfo(signal);
+        profileLabel = profile.name || profile.email;
+        if (profileLabel) qoderProfileLabels.set(qoderAccountId(credential), profileLabel);
+      } catch {}
+    }
     const planExpiry = usage.expiresAtMs !== undefined
       ? { expiresAtMs: usage.expiresAtMs }
       : usage.neverExpires === true ? { neverExpires: true } : {};
@@ -3232,6 +3331,7 @@ async function qoderRowProbe(credential, previous) {
       packages,
     };
     return {
+      ...(profileLabel ? { label: profileLabel } : {}),
       ...(credits === undefined ? {} : { usage: { credits } }),
     };
   } catch {
@@ -3244,7 +3344,6 @@ async function refreshSourceRow(source, credential, row, current) {
   if (source === "trae") {
     row.loginSource = credential.source;
     row.app = traeAppLabelOf(credential);
-    if (credential.source !== "desktop") delete row.checkin;
   }
   const read = source === "trae" ? traeRowProbe(credential, row) : qoderRowProbe(credential, row);
   sourceRowReads.set(row, read);
@@ -3253,6 +3352,7 @@ async function refreshSourceRow(source, credential, row, current) {
   sourceRowReads.delete(row);
   row.usage = probe?.usage;
   row.checkin = probe?.checkin;
+  if (source === "qoder" && probe?.label) row.label = probe.label;
   noteSourceExpiry(source, row.region, row.id, row.usage?.credits?.packages);
 }
 
@@ -3280,6 +3380,10 @@ async function refreshSourceAccounts(generation: number) {
         overrides.set(id, label);
         row.label = label;
         Object.assign(row, {
+          edition: credential.edition,
+          managed: credential.managed === true,
+          local: credential.local === true,
+          refreshError: credential.refreshError,
           email: credential.email === label ? undefined : credential.email,
           expiresAt: credential.expiresAtMs,
           expired: sourceCredentialExpired(credential, now),
@@ -3304,7 +3408,6 @@ async function refreshSourceAccounts(generation: number) {
       const found = await discoverSourceCredentials("qoder", regions);
       if (!current()) return;
       const allLabels = uniqueSourceLabels(found.credentials, qoderBaseLabel, (credential) => credential.userID);
-      const overrides = new Map<string, string>();
       const rows = [];
       // Qoder's probes are paced on purpose, so this one cannot read at once the
       // way Trae's does; it is bounded instead. Past the deadline a row keeps
@@ -3319,15 +3422,20 @@ async function refreshSourceAccounts(generation: number) {
         const id = qoderAccountId(credential);
         const row = qoderAccountRows.find((entry) => entry.id === id) || { id, region: credential.region };
         const label = allLabels[index];
-        overrides.set(id, label);
         row.label = label;
+        row.managed = credential.managed === true;
+        row.local = credential.local === true;
+        row.refreshError = credential.refreshError;
+        row.refreshErrorReason = credential.refreshErrorReason;
+        row.email = credential.email;
         row.expiresAt = credential.expiresAtMs;
         row.expired = sourceCredentialExpired(credential, now);
         if (left() > 0) await refreshSourceRow("qoder", credential, row, current);
         rows.push(row);
       }
+      const labels = uniqueSourceLabels(found.credentials, qoderBaseLabel, (credential) => credential.userID);
+      rows.forEach((row, index) => { row.label = labels[index]; });
       if (!current()) return;
-      qoderLabelOverrides = overrides;
       qoderAccountRows = rows;
     } else {
       if (!current()) return;
@@ -3363,6 +3471,9 @@ function pruneSourceState() {
   for (const row of qoderAccountRows) live.add(accountStateKey("qoder", row.region, row.id));
   for (const key of [...sourceFailureHold.keys()]) {
     if (!live.has(key)) sourceFailureHold.delete(key);
+  }
+  for (const key of sourceCredentialTokens.keys()) {
+    if (!live.has(key)) sourceCredentialTokens.delete(key);
   }
   for (const key of [...sourceCreditExpiry.keys()]) {
     if (!live.has(key)) sourceCreditExpiry.delete(key);
@@ -3476,7 +3587,13 @@ function applyProbe(row, probe) {
  */
 async function accountProbe(account, allowNetwork, checkinOnly = false) {
   const generation = loadGeneration;
+  const region = regionOf(account.credential.domain);
+  checkinOnly = checkinOnly && region === "cn";
   let cached = probeCache.get(account.id);
+  if (cached !== undefined && cached.region !== region) {
+    probeCache.delete(account.id);
+    cached = undefined;
+  }
   if (allowNetwork !== true) {
     return cached === undefined ? { pending: true } : cached.value;
   }
@@ -3501,7 +3618,7 @@ async function accountProbe(account, allowNetwork, checkinOnly = false) {
   if (signInRefused(account)) return {};
   // A cold read needs an identity too, so deleting it after a claim invalidates the pending answer.
   if (cached === undefined) {
-    cached = { atMs: 0, value: { pending: true } };
+    cached = { region, atMs: 0, value: { pending: true } };
     probeCache.set(account.id, cached);
   }
   const reads = cached.reads ??= { next: 0, balance: 0, checkin: 0 };
@@ -3533,22 +3650,25 @@ async function accountProbe(account, allowNetwork, checkinOnly = false) {
     }
     if (generation !== loadGeneration) return { pending: true };
   }
-  const checkinRead = ++reads.next;
-  try {
-    const checkin = await core.pool.readAfterRefresh(account.id, (credential) =>
-      core.client.fetchCheckinStatus(credential));
-    value.checkin = {
-      active: checkin.active,
-      todayCheckedIn: checkin.todayCheckedIn,
-      streakDays: checkin.streakDays,
-      dailyCredit: checkin.dailyCredit,
-      todayCredit: checkin.todayCredit,
-      isStreakDay: checkin.isStreakDay,
-      nextStreakDay: checkin.nextStreakDay,
-      streakBonusCredit: checkin.streakBonusCredit,
-    };
-  } catch (error) {
-    value.checkinError = safeMessage(error);
+  let checkinRead = reads.checkin;
+  if (region === "cn") {
+    checkinRead = ++reads.next;
+    try {
+      const checkin = await core.pool.readAfterRefresh(account.id, (credential) =>
+        core.client.fetchCheckinStatus(credential));
+      value.checkin = {
+        active: checkin.active,
+        todayCheckedIn: checkin.todayCheckedIn,
+        streakDays: checkin.streakDays,
+        dailyCredit: checkin.dailyCredit,
+        todayCredit: checkin.todayCredit,
+        isStreakDay: checkin.isStreakDay,
+        nextStreakDay: checkin.nextStreakDay,
+        streakBonusCredit: checkin.streakBonusCredit,
+      };
+    } catch (error) {
+      value.checkinError = safeMessage(error);
+    }
   }
   if (generation !== loadGeneration) return { pending: true };
   const latest = probeCache.get(account.id);
@@ -3820,13 +3940,22 @@ async function statusDocument(options) {
   const sourceDocument = (source: "trae" | "qoder") => {
     const sourceRegions = source === "trae" ? activeTraeRegions : activeQoderRegions;
     const accounts = source === "trae" ? traeAccountRows : qoderAccountRows;
+    const accountStates = sourceAccountStates();
     const gateways = source === "trae" ? traeGateways : qoderGateways;
     const declarationModels = source === "trae" ? traeDeclarationModels : qoderDeclarationModels;
     const nativeOf = source === "trae" ? traeNativeOf : qoderNativeOf;
+    const accountRows = accounts.flatMap((account) => {
+      const accountState = accountStates[accountStateKey(source, account.region, account.id)];
+      if (accountState?.state === "removed") return [];
+      return [{ ...account, disabled: accountState?.state === "disabled" }];
+    });
     return {
       regions: sourceRegions(),
       distribution: sourceDistribution(source),
-      accounts,
+      accounts: accountRows,
+      removedAccounts: Object.values(accountStates)
+        .filter((entry) => entry.source === source && entry.state === "removed")
+        .map(({ id, label, region }) => ({ id, label, region })),
       preferred: sourcePreferredMap(source),
       gateways: Array.from(gateways.values()).map((entry) => ({
         region: entry.region,
@@ -3868,6 +3997,7 @@ async function statusDocument(options) {
     autoCheckin: {
       enabled: autoCheckinEnabled(),
       hours: checkinHours(),
+      perAccountDevice: perAccountCheckinDevice(),
       ...autoCheckinLast === null ? {} : { last: autoCheckinLast },
     },
     // The growth card. The scheduled pass records its growth half inside
@@ -4077,6 +4207,7 @@ async function sourceDoctorDetail(spec) {
   } catch (error) {
     // Same rule as the declaration write: an fs error quotes the absolute
     // app-data path it hit, and the report is copyable from the panel.
+    if (errorCodeOf(error) === "SOURCE_SIGNINS_CORRUPT") return { ok: false, detail: safeMessage(error) };
     return { ok: false, detail: `enabled; discovery failed (${errorCodeOf(error)})` };
   }
 }
@@ -4646,6 +4777,7 @@ async function onPanelInvoke(channel, payload) {
       const account = core.pool.list().find((item) => item.id === accountId);
       if (account === undefined) throw panelError("unknown account", "NOT_FOUND");
       if (!workbuddyAccountEnabled(account)) throw panelError("this account or source region is disabled", "INACTIVE");
+      if (regionOf(account.credential.domain) !== "cn") throw panelError("check-in is CN-only", "INVALID");
       // One pass at a time, the same flag the scheduled pass and the pool's own
       // button use: a click landing beside a running pass claimed an account the
       // pass was about to reach, and the two rounds' results overwrote each
@@ -4760,6 +4892,57 @@ async function onPanelInvoke(channel, payload) {
      * (removed, and a rescan will not bring it back).
      */
     case "xd.setAccountState": {
+      const source = payload?.source;
+      if (source === "trae" || source === "qoder") {
+        const region = payload?.region;
+        const accountId = payload?.accountId;
+        const nextState = payload?.state;
+        const regions = source === "trae" ? TRAE_REGIONS : QODER_REGIONS;
+        const rows = source === "trae" ? traeAccountRows : qoderAccountRows;
+        const states = sourceAccountStates();
+        const key = typeof region === "string" && typeof accountId === "string"
+          ? accountStateKey(source, region, accountId) : "";
+        const account = rows.find((item) => item.region === region && item.id === accountId);
+        const existing = states[key];
+        if (!regions.includes(region) || typeof accountId !== "string" || accountId === ""
+          || !["enabled", "disabled", "removed", "restored"].includes(nextState)) {
+          throw panelError("source, region, accountId and a known state are required", "INVALID");
+        }
+        if (nextState === "restored" ? existing === undefined : account === undefined) {
+          throw panelError("source account was not found", "NOT_FOUND");
+        }
+        const label = account?.label ?? existing?.label ?? accountId;
+        const written = await mutateSettings("sourceAccountStates", (current) => {
+          const next = sourceAccountStates(current);
+          if (nextState === "disabled" || nextState === "removed") {
+            next[key] = {
+              source,
+              region,
+              id: accountId,
+              state: nextState,
+              ...(nextState === "removed" ? { label } : {}),
+            };
+          } else {
+            delete next[key];
+          }
+          return next;
+        });
+        if (written !== true) throw panelError("the source account setting could not be saved", "SAVE_FAILED");
+        if (nextState === "disabled" || nextState === "removed") {
+          const choiceKey = sourceRegionKey(source, region);
+          const preferred = settings.preferredSourceAccounts?.[choiceKey];
+          if (preferredSourceAccount(source, region) === accountId || preferred?.id === accountId) {
+            const cleared = await mutateSettings("preferredSourceAccounts", (current) => {
+              if (current?.[choiceKey]?.id !== accountId && current?.[choiceKey] !== account?.label) return;
+              const next = { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
+              delete next[choiceKey];
+              return next;
+            });
+            if (cleared !== true) throw panelError("the source account choice could not be cleared", "SAVE_FAILED");
+          }
+        }
+        return await statusDocument({ allowNetwork: false });
+      }
       const region = payload?.region;
       const accountId = payload?.accountId;
       const state = payload?.state;
@@ -4929,6 +5112,7 @@ async function onPanelInvoke(channel, payload) {
       if (source !== "trae") throw panelError("source must be trae", "INVALID");
       if (typeof accountId !== "string" || accountId === "" || region === "") throw panelError("accountId and region are required", "INVALID");
       if (!regionEnabled(source, region)) throw panelError("this source region is disabled", "INACTIVE");
+      if (!sourceAccountEnabled(source, region, accountId)) throw panelError("this account is disabled", "INACTIVE");
       // One pass at a time: a single claim landing beside a running pass collects
       // an account that pass is about to reach, and both write today's record.
       // The growth run is a pass over the same accounts.
@@ -4942,9 +5126,10 @@ async function onPanelInvoke(channel, payload) {
       // releasing it at the timeout let a second click claim beside a step that
       // was still talking to the upstream.
       const work = (async () => {
-        const outcome = await traeClaimOne(accountId, region);
+        const perAccountDevice = perAccountCheckinDevice();
+        const outcome = await traeClaimOne(accountId, region, perAccountDevice);
         if (generation !== loadGeneration) throw panelError("the plugin stopped during check-in", "STOPPED");
-        markTraeCheckinRow(accountId, region, outcome);
+        markTraeCheckinRow(accountId, region, outcome, perAccountDevice);
         return { state: await statusDocument({ allowNetwork: true, budgetMs: DOCUMENT_BUDGET_MS }), result: outcome };
       })();
       const answered = await settleWithin(work.finally(() => {
@@ -5016,11 +5201,20 @@ async function onPanelInvoke(channel, payload) {
     /** Switch the daily automatic check-in on or off, and set its hours. */
     case "xd.setAutoCheckin": {
       const hours = normaliseCheckinHours(Array.isArray(payload?.hours) ? payload.hours : []);
-      const stored = await saveSettings({ autoCheckin: { enabled: payload?.enabled === true, hours } });
+      const previousDeviceMode = perAccountCheckinDevice();
+      const perAccountDevice = payload?.perAccountDevice === undefined
+        ? previousDeviceMode : payload.perAccountDevice === true;
+      if (previousDeviceMode !== perAccountDevice && checkinPassRunning) {
+        throw panelError("the check-in mode cannot change during a check-in pass", "BUSY");
+      }
+      const stored = await saveSettings({ autoCheckin: { enabled: payload?.enabled === true, hours, perAccountDevice } });
       if (stored !== true) {
         throw panelError("the automatic check-in setting could not be written to the plugin settings file", "SAVE_FAILED");
       }
       applyAutoCheckin();
+      if (previousDeviceMode !== perAccountDevice) {
+        return await refreshAll("checkin-device-mode", false, true);
+      }
       return await statusDocument({ allowNetwork: false });
     }
 
@@ -5141,6 +5335,99 @@ async function onPanelInvoke(channel, payload) {
      * click, and this host's page is a real browser tab, so it opens the link
      * itself the same way its footer links do.
      */
+    case "xd.startQoderLogin": {
+      const region = payload?.region;
+      if (!QODER_REGIONS.includes(region) || !regionEnabled("qoder", region)) throw panelError("Qoder region is inactive", "INACTIVE");
+      sourceSignInStore();
+      const session = startQoderLogin(region);
+      qoderLogins.set(region, { session, at: Date.now() });
+      return { authUrl: session.authUrl };
+    }
+
+    case "xd.pollQoderLogin": {
+      const region = payload?.region;
+      const pending = qoderLogins.get(region);
+      const generation = loadGeneration;
+      if (!pending || Date.now() - pending.at > 5 * 60_000) {
+        qoderLogins.delete(region);
+        throw panelError("the Qoder login link has expired; start again", "LOGIN_EXPIRED");
+      }
+      if (!regionEnabled("qoder", region)) throw panelError("Qoder region is inactive", "INACTIVE");
+      pending.operation ??= (async () => {
+        pending.credential ??= await pollQoderLogin(pending.session, undefined, sourceAccess.signal);
+        if (!stillLoaded(generation) || qoderLogins.get(region) !== pending || !regionEnabled("qoder", region)) {
+          throw panelError("this Qoder login is no longer active", "NO_LOGIN");
+        }
+        if (!pending.credential) return { status: "pending" };
+        await sourceSignInStore().save("qoder", [pending.credential]);
+        if (qoderLogins.get(region) === pending) qoderLogins.delete(region);
+        if (!stillLoaded(generation)) throw panelError("the plugin stopped while adding the account", "STOPPED");
+        await refreshAll("panel-login", false, true);
+        return { status: "ok", nickname: pending.credential.name, state: await statusDocument({ allowNetwork: false }) };
+      })().finally(() => { pending.operation = null; });
+      return await pending.operation;
+    }
+
+    case "xd.saveSourceAccounts": {
+      const source = payload?.source;
+      const region = payload?.region;
+      const regions = source === "trae" ? TRAE_REGIONS : source === "qoder" ? QODER_REGIONS : [];
+      if (!regions.includes(region) || !regionEnabled(source, region)) throw panelError("account source region is inactive", "INACTIVE");
+      const generation = loadGeneration;
+      let credentials;
+      let discovered = false;
+      if (typeof payload?.text === "string") {
+        if (Buffer.byteLength(payload.text, "utf8") > 32 * 1024) throw panelError("account JSON is larger than 32 KiB", "INVALID");
+        credentials = parseSourceSignIns(source, payload.text, region);
+        if (credentials.some(item => sourceSignInRegion(item) !== region)) throw panelError("imported accounts belong to another region", "INVALID");
+      } else {
+        if (source === "trae") resetTraeCredentialCache();
+        else resetQoderCredentialCache();
+        const found = source === "trae" ? await discoverTraeCredentials(undefined, [region]) : await discoverQoderCredentials(undefined, [region]);
+        credentials = found.credentials;
+        discovered = true;
+      }
+      if (!credentials.length) throw panelError("no local account found; sign in to the desktop app first", "NO_ACCOUNT");
+      if (!stillLoaded(generation) || !regionEnabled(source, region)) throw panelError("account source is no longer active", "INACTIVE");
+      const saved = discovered
+        ? await sourceSignInStore().saveDiscovered(source, credentials)
+        : await sourceSignInStore().save(source, credentials);
+      if (saved.count === 0) throw panelError("no local account has a user ID; sign in to the desktop app again", "NO_ACCOUNT");
+      if (!stillLoaded(generation)) throw panelError("the plugin stopped while saving accounts", "STOPPED");
+      await refreshAll("panel-import", false, true);
+      return { ...saved, state: await statusDocument({ allowNetwork: false }) };
+    }
+
+    case "xd.deleteSourceAccount": {
+      const source = payload?.source;
+      const rows = source === "trae" ? traeAccountRows : source === "qoder" ? qoderAccountRows : [];
+      const row = rows.find(item => item.id === payload?.accountId && item.managed === true);
+      if (!row) throw panelError("saved account was not found", "NO_ACCOUNT");
+      const generation = loadGeneration;
+      await sourceSignInStore().remove(source, row.id);
+      if (!stillLoaded(generation)) throw panelError("the plugin stopped while deleting the account", "STOPPED");
+      await refreshAll("panel-delete", false, true);
+      if (!stillLoaded(generation)) throw panelError("the plugin stopped while deleting the account", "STOPPED");
+      const remaining = source === "trae" ? traeAccountRows : qoderAccountRows;
+      if (!remaining.some(item => item.id === row.id && item.region === row.region)) {
+        const stateCleared = await mutateSettings("sourceAccountStates", (current) => {
+          const next = sourceAccountStates(current);
+          delete next[accountStateKey(source, row.region, row.id)];
+          return next;
+        });
+        if (stateCleared !== true) throw panelError("the deleted account state could not be cleared", "SAVE_FAILED");
+        const key = sourceRegionKey(source, row.region);
+        const saved = await mutateSettings("preferredSourceAccounts", current => {
+          if (current?.[key]?.id !== row.id && current?.[key] !== row.label) return undefined;
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+        if (saved !== true) throw panelError("the deleted account choice could not be cleared", "SAVE_FAILED");
+      }
+      return { state: await statusDocument({ allowNetwork: false }) };
+    }
+
     case "xd.startLogin": {
       const realm = payload?.realm === "global" ? "global" : "cn";
       const pending = { state: "", at: Date.now() };
@@ -5196,7 +5483,7 @@ async function onPanelInvoke(channel, payload) {
       invalidateGrowthRead();
       await settleWithin(core.pool.rescan(), POOL_SCAN_BUDGET_MS);
       if (!stillLoaded(generation)) throw panelError("the plugin stopped while adding the account", "STOPPED");
-      await refreshAll("panel-login", false);
+      await refreshAll("panel-login", false, true);
       // The fresh document rides the answer. The panel adopts whatever a
       // channel hands back, and a login that answered with a name and nothing
       // else left the list painting the pool as it was before the account
@@ -5394,7 +5681,7 @@ async function runCheckinPass(options) {
   // it. An empty string is every source.
   const only = typeof options?.only === "string" ? options.only : "";
   const enabled = {
-    workbuddy: activeRegions().length > 0,
+    workbuddy: activeRegions().includes("cn"),
     trae: activeTraeRegions().includes("cn"),
   };
   const want = (name) => enabled[name] && (only === "" || only === name);
@@ -5830,6 +6117,7 @@ async function claimAllCheckins() {
   // first account must not turn the second one into a burst.
   let seen = 0;
   for (const account of core.pool.list()) {
+    if (regionOf(account.credential.domain) !== "cn") continue;
     if (!workbuddyAccountEnabled(account)) continue;
     // The check-in is the pass that meets a refused sign-in first: the read
     // below is wrapped, so the account is held here and the growth and travel
@@ -5989,7 +6277,9 @@ async function traeCheckinAll() {
     log("warn", "[trae:cn] check-in could not read its sign-ins: " + reason);
     return { ...counts, failed: 1, reason };
   }
-  const cnCredentials = found.credentials.filter((entry) => entry.source === "desktop");
+  const cnCredentials = found.credentials.filter((entry) => (entry.source === "desktop" || entry.managed === true)
+    && sourceAccountEnabled("trae", "cn", traeAccountId(entry)));
+  const perAccountDevice = perAccountCheckinDevice();
   // One check-in per device per day, keyed on the x-device-id of the install
   // the sign-in came from. CN and SOLO are separate installs and can carry
   // different ids, so a spent device only covers the edition that reported it.
@@ -5998,22 +6288,22 @@ async function traeCheckinAll() {
   for (; index < cnCredentials.length; index += 1) {
     if (signal.aborted) break;
     const credential = cnCredentials[index];
-    if (spentEditions.has(credential.edition)) {
-      markTraeCheckinRow(traeAccountId(credential), "cn", { outcome: "skipped", deviceCheckedIn: true });
+    if (!perAccountDevice && spentEditions.has(credential.edition)) {
+      markTraeCheckinRow(traeAccountId(credential), "cn", { outcome: "skipped", deviceCheckedIn: true }, perAccountDevice);
       counts.skipped += 1;
       continue;
     }
     if (index > 0) await checkinDelay(Math.max(1000, TRAE_ACCOUNT_DELAY_MS + Math.round((Math.random() * 2 - 1) * TRAE_ACCOUNT_JITTER_MS)));
     if (signal.aborted) break;
-    const result = await traeClaimFor(credential, desktopCandidates);
+    const result = await traeClaimFor(credential, desktopCandidates, perAccountDevice);
     if (signal.aborted) break;
     counts[result.outcome] += 1;
     if (result.outcome === "failed" && counts.reason === undefined && result.reason) counts.reason = safeMessage(result.reason);
-    markTraeCheckinRow(traeAccountId(credential), "cn", result);
+    markTraeCheckinRow(traeAccountId(credential), "cn", result, perAccountDevice);
     // Once an account on this edition holds the device's daily claim, each
     // remaining account on the same edition can only be refused 9095. They are
     // skipped rather than failed: nothing went wrong, the day is simply spent.
-    if (result.deviceCheckedIn === true) spentEditions.add(credential.edition);
+    if (!perAccountDevice && result.deviceCheckedIn === true) spentEditions.add(credential.edition);
   }
   return counts;
 }
@@ -6026,9 +6316,11 @@ async function traeCheckinAll() {
  * app refreshes it while it runs); international accounts have no check-in and
  * are filtered out by the caller.
  */
-async function traeClaimFor(credential, desktopCandidates) {
+async function traeClaimFor(credential, desktopCandidates, perAccountDevice = perAccountCheckinDevice()) {
   const generation = loadGeneration;
-  const active = () => generation === loadGeneration && regionEnabled("trae", "cn");
+  const accountId = traeAccountId(credential);
+  const active = () => generation === loadGeneration && regionEnabled("trae", "cn")
+    && sourceAccountEnabled("trae", "cn", accountId);
   if (!active()) return { outcome: "skipped" };
   const label = traeRowLabel(credential);
   if (sourceCredentialExpired(credential, Date.now())) {
@@ -6037,16 +6329,21 @@ async function traeClaimFor(credential, desktopCandidates) {
     return { outcome: "skipped", reason };
   }
   let identity;
+  const identityResolver = credential.source === "desktop" ? pickTraeStorageIdentity : resolveTraeIdentity;
+  const identityOf = async () => {
+    identity ??= await identityResolver(desktopCandidates, credential.edition);
+    if (!active()) throw new Error("Trae check-in cancelled");
+    return identity;
+  };
   const client = new TraeSoloUpstreamClient({
     credential: async () => credential,
-    identity: async () => {
-      identity ??= await pickTraeStorageIdentity(desktopCandidates, credential.edition);
-      if (!active()) throw new Error("Trae check-in cancelled");
-      return identity;
-    },
+    identity: identityOf,
   });
   try {
-    const status = await client.fetchCheckinStatus();
+    const deviceId = perAccountDevice
+      ? traeCheckinDeviceId((await identityOf()).deviceId, accountId)
+      : undefined;
+    const status = await client.fetchCheckinStatus(undefined, deviceId);
     if (!active()) return { outcome: "skipped" };
     // An account whose check-in program is off has nothing to claim. The panel
     // reads the same flag to disable its button, and the WorkBuddy batch gates
@@ -6061,7 +6358,7 @@ async function traeClaimFor(credential, desktopCandidates) {
     // another account, a claim for this one can only be refused (9095), so it
     // is not sent at all and the card says whose day is spent.
     if (status.code === 0 && status.didCheckedIn) return { outcome: "skipped", deviceCheckedIn: true };
-    const claim = status.code === 0 ? await client.claimCheckin() : status;
+    const claim = status.code === 0 ? await client.claimCheckin(undefined, deviceId) : status;
     if (generation !== loadGeneration) return { outcome: "skipped" };
     if (claim.code === 0) return { outcome: "claimed" };
     // 9095 here is the same device rule, raced: another window (or the Trae app
@@ -6084,34 +6381,40 @@ async function traeClaimFor(credential, desktopCandidates) {
 }
 
 /** Record a single claim in the cached source row the panel reads back. */
-function markTraeCheckinRow(id, region, outcome) {
+function markTraeCheckinRow(id, region, outcome, perAccountDevice = perAccountCheckinDevice()) {
   const checkedToday = outcome?.outcome === "claimed" || outcome?.todayCheckedIn === true;
-  if (!checkedToday && outcome?.deviceCheckedIn !== true) return;
-  const row = traeAccountRows.find((entry) => entry.id === id && entry.region === region);
-  if (row?.loginSource !== "desktop") return;
+  const account = traeAccountRows.find((entry) => entry.id === id && entry.region === region);
+  if (!account || (!checkedToday && outcome?.deviceCheckedIn !== true)) return;
+  const sharedDeviceSpent = !perAccountDevice
+    && (checkedToday || outcome?.deviceCheckedIn === true);
+  const affected = traeAccountRows.filter((entry) => entry.region === region && (entry.id === id
+    || (sharedDeviceSpent && entry.edition === account.edition)));
   // `statusDocument` serves this cache, not a fresh probe: without the write
   // the card kept the pre-claim badge after a successful claim, and the next
   // click was refused as already collected.
-  sourceRowReads.delete(row);
-  row.checkin = {
-    ...row.checkin ?? { active: true, todayCheckedIn: false },
-    ...checkedToday ? { active: true, todayCheckedIn: true } : {},
-    ...outcome.deviceCheckedIn === true ? { deviceCheckedIn: true } : {},
-  };
+  for (const row of affected) {
+    sourceRowReads.delete(row);
+    row.checkin = {
+      ...row.checkin ?? { active: true, todayCheckedIn: false },
+      ...row.id === id && checkedToday ? { active: true, todayCheckedIn: true } : {},
+      ...(sharedDeviceSpent || (row.id === id && outcome?.deviceCheckedIn === true)) ? { deviceCheckedIn: true } : {},
+    };
+  }
 }
 
 /** The one Trae account a panel row names, or a refusal that says why. */
-async function traeClaimOne(id, region) {
+async function traeClaimOne(id, region, perAccountDevice = perAccountCheckinDevice()) {
   if (region !== "cn") throw panelError("Trae check-in is CN-only", "INVALID");
   const generation = loadGeneration;
   const found = await discoverSourceCredentials("trae", [region]);
   if (!stillLoaded(generation)) throw panelError("the plugin stopped during check-in", "STOPPED");
   const credential = found.credentials.find(
-    (entry) => entry.source === "desktop" && traeAccountId(entry) === id,
+    (entry) => traeAccountId(entry) === id && (entry.source === "desktop" || entry.managed === true),
   );
   if (credential === undefined) throw panelError("unknown Trae account", "NOT_FOUND");
+  if (!sourceAccountEnabled("trae", region, id)) throw panelError("this account is disabled", "INACTIVE");
   const desktopCandidates = traeStorageCandidates().filter((entry) => entry.source === "desktop");
-  const result = await traeClaimFor(credential, desktopCandidates);
+  const result = await traeClaimFor(credential, desktopCandidates, perAccountDevice);
   if (result.outcome === "failed") throw panelError(result.reason ?? "Trae refused the check-in", "UPSTREAM");
   return result;
 }
@@ -6126,7 +6429,7 @@ async function traeClaimOne(id, region) {
 async function autoCheckinTick(now) {
   if (!autoCheckinEnabled()) return undefined;
   const when = now === undefined ? new Date() : now;
-  if (activeRegions().length === 0 && !activeTraeRegions().includes("cn")) return undefined;
+  if (!activeRegions().includes("cn") && !activeTraeRegions().includes("cn")) return undefined;
   const slot = dueCheckinSlot(when, checkinHours(), autoCheckinSlots);
   if (slot === undefined) return undefined;
   // A pass the user started by hand is already running. The slot stays unclaimed
@@ -6403,6 +6706,7 @@ async function onServiceStop() {
   core.pool?.clear();
   probeCache.clear();
   deviceLogins.clear();
+  qoderLogins.clear();
   if (refreshTimer !== null) {
     clearTimeout(refreshTimer);
     refreshTimer = null;
@@ -6452,6 +6756,8 @@ async function onServiceStop() {
  * the old stop is still awaited, and that path skips the old `onUnload`.
  */
 function resetSourceActivationState(): void {
+  sourceCredentialTokens.clear();
+  sourceCredentialReads.clear();
   sourceFailureHold.clear();
   sourceCreditExpiry.clear();
   sourceRotation.clear();
@@ -6518,7 +6824,6 @@ async function onLoad() {
   traeAccountRows = [];
   qoderAccountRows = [];
   traeLabelOverrides = new Map();
-  qoderLabelOverrides = new Map();
   // Per-load state, cleared here as well as on unload: a reload can start a new
   // activation while the old stop is still awaited, and that path skips the old
   // `onUnload`. Without this the new activation inherits failure holds and
@@ -6526,6 +6831,7 @@ async function onLoad() {
   resetSourceActivationState();
   probeCache.clear();
   deviceLogins.clear();
+  qoderLogins.clear();
   keepAliveLast = null;
   // Built before the first await, so the panel routes `apply` registers ahead
   // of this call never see a half-loaded engine: a request that lands between
@@ -6568,6 +6874,7 @@ async function onLoad() {
   }
   if (!stillLoaded(generation)) return;
   dataPath = nextDataPath;
+  sourceSignIns = null;
   // Now that the data root is known: the durable record of what today's pass
   // already collected, so a restart does not run it twice. See
   // `loadCheckinSlots`.
@@ -6701,7 +7008,8 @@ function workbuddyComposerAccounts(region, modelId) {
 }
 
 function sourceComposerAccounts(source, region) {
-  const rows = (source === "trae" ? traeAccountRows : qoderAccountRows).filter((row) => row.region === region);
+  const rows = (source === "trae" ? traeAccountRows : qoderAccountRows).filter((row) =>
+    row.region === region && sourceAccountEnabled(source, region, row.id));
   // Keep expired rows in the queue so an expired selection still anchors the cycle.
   const now = Date.now();
   const credentials = rows.map((row) => ({ ...row, expiresAtMs: row.expiresAt }));

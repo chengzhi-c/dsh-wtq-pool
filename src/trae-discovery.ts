@@ -35,6 +35,8 @@ export interface TraeCredential {
   host: string
   userRegion?: string
   expiresAtMs: number
+  refreshToken?: string
+  refreshExpiresAtMs?: number
   edition: TraeEdition
   source: 'desktop' | 'cli'
 }
@@ -226,6 +228,8 @@ export function normalizeTraeCredential(raw: unknown, edition: TraeEdition, sour
     host: optionalString(value['host']) ?? '',
     ...userRegionOf(value['userRegion']) === undefined ? {} : { userRegion: userRegionOf(value['userRegion'])! },
     expiresAtMs: timeToMs(value['expiredAt'] ?? value['expiresAt']) ?? 0,
+    ...optionalString(value['refreshToken']) === undefined ? {} : { refreshToken: optionalString(value['refreshToken'])! },
+    ...timeToMs(value['refreshExpiredAt'] ?? value['refreshExpiresAt']) === undefined ? {} : { refreshExpiresAtMs: timeToMs(value['refreshExpiredAt'] ?? value['refreshExpiresAt'])! },
     edition,
     source,
   }
@@ -402,10 +406,9 @@ function failureOf(candidate: TraeStorageCandidate, error: unknown): TraeCandida
 function credentialFrom(candidate: TraeStorageCandidate, text: string): TraeCredential {
   let credential: TraeCredential | undefined
   if (candidate.source === 'cli') {
-    // Only the CN CLI home is verified: an international CLI token carries no
-    // host claim, so routing it to CN would be a silent misroute.
+    // CLI tokens carry no host claim, so only CN CLI homes can be routed.
     if (traeRegionOfEdition(candidate.edition) !== 'cn') {
-      throw new Error(`Trae CLI tokens are only verified for the CN region; ${candidate.edition} CLI homes are not supported yet`)
+      throw new Error('Trae CLI sign-ins support the CN region only')
     }
     const claims = parseTraeCliToken(text)
     credential = normalizeTraeCredential({

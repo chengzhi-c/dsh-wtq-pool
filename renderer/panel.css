@@ -411,8 +411,6 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
 .card-head, .field-head, .tabs-row, .source-head, .reserve, .foot { position: relative; }
 .card-head > .card-title { margin-right: auto; }
 .card-head > .seg { margin: 0; }
-.source-head > .help-note { margin-left: auto; }
-.source-head:has(> .checkin-all) > .help-note { margin-left: 0; }
 .foot .help-content { bottom: 100%; }
 .bar-actions .icon-only { border-color: transparent; }
 .metric { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
@@ -586,7 +584,7 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
 .source-group { margin-bottom: 10px; }
 .source-head { display: flex; align-items: center; min-height: 32px; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .source-head strong { font-variant-numeric: tabular-nums; }
-.source-head .checkin-all { margin-left: auto; }
+.source-head-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
 .source-accounts .card { margin-bottom: 8px; }
 .card {
   border: 1px solid var(--xd-border);
@@ -665,17 +663,17 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
 }
 .acct-toggle.on .acct-toggle-dot { background: #fff; transform: translateX(14px); }
 
-/* Both carry the row's own small box: the delete button is the remove button's
-   neighbour in one flex line, and inheriting the default button padding made it
-   taller, so it sat higher than the control it belongs beside. */
-.acct-remove,
-.acct-delete {
+.acct-remove {
   padding: 4px 10px;
   font-size: 12.5px;
 }
-.acct-remove {
-  color: var(--xd-muted);
-  border-color: transparent;
+.acct-delete {
+  box-sizing: border-box;
+  width: 60px;
+  height: 32px;
+  padding: 4px;
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 .acct-remove:hover:not(:disabled) { color: var(--xd-danger); border-color: color-mix(in srgb, var(--xd-danger) 40%, transparent); background: transparent; }
 
@@ -686,20 +684,7 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
 
 /* Armed: the next press deletes, so the button stops looking like the idle one. */
 .acct-delete.confirming { color: var(--xd-on-danger); background: var(--xd-danger); border-color: var(--xd-danger); font-weight: 600; }
-.acct-delete.confirming:hover:not(:disabled) { background: color-mix(in srgb, var(--xd-danger) 85%, #000); border-color: color-mix(in srgb, var(--xd-danger) 85%, #000); }
-.delete-prompt {
-  position: absolute;
-  z-index: 1;
-  inset: 100% 0 auto auto;
-  margin-top: 2px;
-  width: max-content;
-  max-width: calc(100vw - 64px);
-  padding: 3px 8px;
-  border-radius: var(--xd-radius-small);
-  background: var(--xd-danger);
-  color: var(--xd-on-danger);
-  pointer-events: none;
-}
+.acct-delete.confirming:hover:not(:disabled) { color: var(--xd-on-danger); background: color-mix(in srgb, var(--xd-danger) 85%, #000); border-color: color-mix(in srgb, var(--xd-danger) 85%, #000); }
 
 /* Switched off: visibly parked without being hidden. */
 .card-off { border-style: dashed; background: transparent; }
@@ -1559,6 +1544,8 @@ button.growth-day { cursor: pointer; }
 .growth-confirm { max-width: min(420px, calc(100vw - 48px)); padding: 24px; border: 1px solid var(--xd-border); border-radius: 14px; color: var(--xd-fg); background: var(--xd-bg); }
 .growth-confirm h2 { margin: 0 0 12px; font-size: 17px; }
 .growth-confirm p { line-height: 1.6; }
+.source-account-actions { display: flex; justify-content: space-between; gap: 12px; margin: 16px 0 20px; }
+.source-account-actions + .field-label { display: block; margin-bottom: 8px; }
 .growth-confirm .growth-actions { justify-content: flex-end; margin-bottom: 0; }
 .growth-confirm:modal { overscroll-behavior: contain; }
 .growth-confirm::backdrop { background: #0006; overflow: hidden; overscroll-behavior: contain; }

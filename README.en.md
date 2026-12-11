@@ -57,13 +57,23 @@ dsh plugin --profile web add dsh-wtq-pool
 
 ## Usage
 
-Sign in to WorkBuddy, Trae or Qoder, then select **Detect accounts again**. WorkBuddy supports multiple sign-ins. In China, sign in to Trae CN or TRAE SOLO CN. Each account appears once. Enterprise Flagship users can also use a Trae CLI sign-in to access models. Each Qoder installation and the international WorkBuddy edition retain one sign-in. Signing in to another account replaces the current one.
+Sign in to WorkBuddy, Trae or Qoder, then select **Detect accounts again**. WorkBuddy supports multiple sign-ins. In China, sign in to Trae CN or TRAE SOLO CN. Each account appears once. Enterprise Flagship users can also use a Trae CLI sign-in to access models. Qoder and Trae support multiple saved accounts in the plugin. Saved accounts remain available when the desktop app switches accounts, and each account can be enabled, disabled, removed from the pool or restored.
 
 WorkBuddy 5.6+ `$wbEncrypted` sign-ins need a decryption key from the local WorkBuddy installation. On Windows, only signed installations with a supported key on a fixed local drive are used; decryption is skipped when the host runs elevated. On macOS, the local app is run to read the key without signature verification; root processes on macOS and Linux also skip decryption. Use a trusted installation.
 
 ### Add an account
 
-Add an account through the official sign-in page in the panel, or import an `.info` file containing `{auth, account}`. Run this from a source checkout:
+- **Qoder**: choose a region, select **Add account**, and authorize on the official website. Repeat for additional accounts. **Save / import** also saves the current desktop sign-in or imports JSON.
+- **Trae**: select **Save / import** → **Save current sign-in**, switch accounts in Trae, and save again. JSON import is also available. Saved copies use the existing account selection and failover rules.
+- When accounts are read, saved Trae/Qoder credentials expiring within five minutes renew if a usable refresh token is available. Renewal failures appear on the account card; credentials without refresh tokens remain usable until expiry.
+
+JSON files are limited to 32 KiB in UTF-8 bytes and accept one account, an array, or `{credentials: [...]}`. Trae accepts native sign-in objects (`token`, `userId`, `account`) or plugin credentials (`accessToken`, `userId`, `edition`); SOLO accounts need `edition: "solo"` or `"solo-sg"`. International Trae renewal also needs the original sign-in's HTTPS `host` on a `trae.ai` domain.
+
+Qoder accepts native sessions (`token`, `user.id`) or plugin credentials (`token`, `userID`, `region`). Renewal needs both `refreshToken` (or `refresh_token`) and `machineID` (also accepts `machineId` and `machine_id`). **Add account** browser authorization supplies these fields. Imported accounts must match the selected region.
+
+**Save current sign-in** counts unique accounts and reports entries skipped for missing user IDs. Viable imported, authorized, and renewed copies are preserved; import or authorize again to replace them. If the connection check reports a damaged saved-account file, restore `source-signins/trae.json` or `qoder.json` in the plugin data directory from a backup, or move the damaged file aside and import again.
+
+**WorkBuddy**: add an account through the official sign-in page, or import an `.info` file containing `{auth, account}`. Run this from a source checkout:
 
 ```powershell
 $dshHome = if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $HOME ".dsh" }
@@ -74,15 +84,15 @@ node .\tools\import-signins.cjs --data $pluginData --from $accountFile
 
 Optional arguments: `--region cn|global|all`, `--dry-run`, `--force`.
 
-Files in `signins/` contain usable access and refresh tokens; protect them as account passwords. Deleting a plugin-managed sign-in requires a second confirmation; the desktop app's active sign-in cannot be deleted from the panel.
+Files in `signins/` (WorkBuddy) and `source-signins/` (Trae/Qoder) contain usable access and refresh tokens; protect them as account passwords. Trae/Qoder **Delete** deletes only the plugin copy; the current desktop sign-in remains visible. Desktop sign-ins are saved only when requested. Deleting a plugin-managed sign-in requires a second confirmation; the desktop app's active sign-in cannot be deleted from the panel.
 
 ### Panel
 
 **Account pool** manages sign-ins and account status. **Models** controls published models and display options. **Connection check** reports gateways, catalogues, addresses and host registration. **Growth centre** manages WorkBuddy rewards.
 
-Automatic check-in supports WorkBuddy and domestic Trae desktop accounts, is off by default, runs at 09:00 Beijing time and can be changed in the panel. Check-in and **Run now** may use make-up cards or lottery draws. Domestic Trae allows one check-in per device each day.
+Automatic check-in supports domestic WorkBuddy and Trae accounts, is off by default, runs at 09:00 Beijing time and can be changed in the panel. Desktop and saved Trae accounts share the device by default. Enable per-account check-in to give each account its own stable device ID. Check-in and **Run now** may use make-up cards or lottery draws.
 
-**Refresh now** renews plugin-managed sign-ins issued at least six hours ago or expiring within five minutes; the desktop app renews sign-ins it manages.
+**Refresh now** renews plugin-managed WorkBuddy sign-ins issued at least six hours ago or expiring within five minutes; the desktop app renews sign-ins it manages.
 
 Expand an account in the growth centre to see this month’s login status. Green marks active days and gray marks inactive days. Hover over a day to see its date. The growth centre supports streak and travel rewards, destination selection, a single lottery draw and make-up check-ins. **Run now** handles cat travel and growth rewards in one pass. Actions that spend cards, trips or lottery chances require confirmation. Feature availability varies by region.
 
@@ -119,7 +129,7 @@ Edit settings on the plugin page or DSH settings page: source switches, WorkBudd
 | Trae | `42851` | `42861` |
 | Qoder | `42871` | `42881` |
 
-If a preferred port is occupied, the gateway uses an ephemeral port and runtime registration and the panel report the actual address; if a port is taken after reservation but before listening, that model group is not published. The PI-Desktop edition uses a separate range starting at `41831`; the editions keep settings and credentials separately, and sharing a WorkBuddy sign-in can let refresh-token rotation invalidate the other edition.
+If a preferred port is occupied, the gateway uses an ephemeral port and runtime registration and the panel report the actual address; if a port is taken after reservation but before listening, that model group is not published. The PI-Desktop edition uses a separate range starting at `41831`; the editions keep settings and credentials separately, and sharing a credential can let refresh-token rotation invalidate an older copy in another edition or the desktop app.
 
 ## Privacy and data
 
@@ -127,13 +137,13 @@ The plugin sends conversation content to the selected vendor and does not save l
 
 Gateways listen only on `127.0.0.1`, but local processes and OS users can still call them and spend account quota. Sign-in files and token archives have no additional encryption and rely on OS file permissions; restrict the plugin data directory ACL on Windows.
 
-The data directory is `~/.dsh/dsh-wtq-pool/`, or `$DSH_HOME/dsh-wtq-pool/` when `DSH_HOME` is set. `signins/` and `credentials-archive.json` contain usable sign-in tokens; filenames may include billing identity. Archives remain for 30 days after the later recorded access or refresh expiry; records without an expiry are cleared when deleted.
+The data directory is `~/.dsh/dsh-wtq-pool/`, or `$DSH_HOME/dsh-wtq-pool/` when `DSH_HOME` is set. `signins/`, `source-signins/` and `credentials-archive.json` contain usable sign-in tokens; filenames may include billing identity. Archives remain for 30 days after the later recorded access or refresh expiry; records without an expiry are cleared when deleted.
 
-Panel **Delete** removes a plugin-owned sign-in and its archive entry and prevents an old desktop snapshot from rejoining; **Remove** only excludes it from distribution. External links open on click; sign-in pages and token requests use only these vendor hosts:
+WorkBuddy panel **Delete** removes a plugin-owned sign-in and its archive entry and prevents an old desktop snapshot from rejoining; **Remove** only excludes it from distribution. External links open on click; sign-in pages and token requests use only these vendor hosts:
 
 - WorkBuddy: `copilot.tencent.com`, `www.codebuddy.cn`, `www.codebuddy.ai`, `www.workbuddy.ai`
-- Trae: `api.trae.cn`, `solo.trae.cn`, `trae-api-cn.mchost.guru`, `coresg-normal.trae.ai`, `growsg-normal.trae.ai`
-- Qoder: `gateway.qoder.com.cn`, `openapi.qoder.com.cn`, `api3.qoder.sh`, `openapi.qoder.sh`
+- Trae: renewal uses the credential’s HTTPS `trae.cn` / `trae.com.cn` / `trae.ai` subdomain; chat and usage use `api.trae.cn`, `solo.trae.cn`, `trae-api-cn.mchost.guru`, `coresg-normal.trae.ai`, `growsg-normal.trae.ai`
+- Qoder: browser authorization uses `qoder.cn` / `qoder.com`; token and model requests use `gateway.qoder.com.cn`, `openapi.qoder.com.cn`, `api3.qoder.sh`, `openapi.qoder.sh`
 
 ## Preview
 
@@ -153,9 +163,7 @@ pnpm run typecheck:client
 pnpm test
 ```
 
-`src/` contains plugin logic, `renderer/` the plain JavaScript panel and `lib/` the `tsdown` build shipped in the package. Rebuild `lib/` after changing `src/`. `typecheck` excludes `src/host.ts`; `typecheck:client` checks the client code. Tests use Node's built-in runner and run offline.
-
-To test concurrent credit reserve edits and restart recovery in a temporary profile, point `WTQ_DSH_RUNTIME` at the DSH runtime directory containing `package.json`. Run `node --expose-internals --test tests/native-credit-reserves.test.cjs` with the Node binary bundled with DSH.
+`src/` contains plugin logic, `renderer/` the plain JavaScript panel and `lib/` the `tsdown` build shipped in the package. Rebuild `lib/` after changing `src/`. `typecheck` checks the plugin sources; `typecheck:client` checks the client code. Tests use Node's built-in runner and run offline.
 
 ## Credits
 

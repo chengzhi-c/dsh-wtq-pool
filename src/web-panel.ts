@@ -1,18 +1,4 @@
-/**
- * The routes that carry the panel.
- *
- * The panel is the same self-contained page this plugin's UI has always used:
- * plain DOM, no framework, and exactly one host dependency - `window.pluginBridge`.
- * Here that bridge is served back as a `fetch` shim over the routes below, so
- * the page itself needs no knowledge of the host it is embedded in.
- *
- * Every route is registered through `ctx.webServer`, and every registration is
- * released by the caller's effect. The routes inherit the host's authentication
- * policy and restrict access to same-origin loopback requests. The document's
- * content policy also keeps another site from framing the panel's controls.
- *
- * @module dsh-wtq-pool/web-panel
- */
+/** Serve the shared panel through authenticated, same-origin loopback routes. */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BlockList, isIP } from 'node:net'
@@ -23,23 +9,9 @@ import * as path from 'node:path'
 import { PANEL_BASE } from './panel-route.ts'
 import { BodyTooLargeError, answerRequest, hostIsLoopback, isJsonContentType, originIsLoopback, readJsonBody, safeMessage, writeJson } from './loopback.ts'
 
-/** Re-exported for the tests, which build panel URLs against the same base. */
 export { PANEL_BASE }
 
-/**
- * The channels the panel bridge serves.
- *
- * Every channel the panel or the composer readout asks for has to appear here,
- * or it is refused. The two groups are admitted identically - the split below
- * is a reading aid for whoever opens this file, not a rule the route enforces -
- * and the appearance channel the page asks for is answered here without
- * reaching the plugin.
- *
- * `xd.doctor` sits in the second group rather than the first because it reports
- * on the pool's own connections instead of reading them, and `xd.state` can
- * spend a network pass of its own when it is asked to wait: a channel's cost is
- * not what the grouping says.
- */
+/** Only the panel and composer channels are exposed over HTTP. */
 const CHANNELS = new Set([
   // Read-only: the panel's own state and the composer readout.
   'xd.state',
@@ -68,6 +40,10 @@ const CHANNELS = new Set([
   'xd.sourceDistribution',
   'xd.startLogin',
   'xd.pollLogin',
+  'xd.startQoderLogin',
+  'xd.pollQoderLogin',
+  'xd.saveSourceAccounts',
+  'xd.deleteSourceAccount',
   // Growth centre status, account details and explicit reward actions.
   'xd.growthState',
   'xd.growthRun',
@@ -80,20 +56,7 @@ const CHANNELS = new Set([
 /** Largest panel request body accepted, so a hung or oversized body cannot pin memory. */
 const MAX_BODY_BYTES = 65_536
 
-/**
- * The content policy the panel document is served with.
- *
- * A header rather than the page's own `<meta>`, which {@link panelHtml} strips:
- * one copy serves both embeddings, and a meta that survived the strip would
- * intersect with this header and block the bridge's inline script. The bridge
- * is the only inline script, and it carries a per-request nonce rather than a
- * blanket `unsafe-inline` allowance: anything that could write into this
- * package's `renderer/` would otherwise own script execution on a page whose
- * channels change settings and move credits. `connect-src 'self'` is the fetch
- * the bridge makes, and `frame-ancestors 'self'` is what stops a page on
- * another site from framing the panel's mutating controls - the host card
- * frames it same-origin.
- */
+/** Replaces the page's meta policy to admit the nonce-bearing bridge and host iframe. */
 const PANEL_CSP = [
   "default-src 'none'",
   "script-src 'self' 'nonce-__PANEL_NONCE__'",
@@ -115,13 +78,7 @@ export interface PanelRouteDeps {
   effect(callback: () => unknown): unknown
 }
 
-/**
- * The slice of the host's web server this plugin mounts into.
- *
- * Hand-written rather than imported from the host package for the same reason
- * the entry's other seams are: the plugin compiles against the capability it
- * uses, and a host that grows a field does not become a compile error here.
- */
+/** The web-server capability required by the supported host versions. */
 export interface WebServerSeam {
   register(route: {
     kind: 'exact' | 'prefix'
@@ -160,23 +117,7 @@ function askerIsThisOrigin(req: IncomingMessage): boolean {
   return typeof site !== 'string' || site === 'same-origin' || site === 'none'
 }
 
-/**
- * Answer one panel route behind the guards every route answers with.
- *
- * Each route checks the peer, Host header, method, and origin after the host's
- * admission. The loopback bind and the peer check between them
- * admit a DNS-rebinding page, because a browser aimed at
- * `http://127.0.0.1:<port>` sends the Host that page chose, and only the Host
- * check refuses it. A refusal is answered here and returns, so `handle` runs
- * only once all four have passed.
- *
- * The panel routes write the response themselves rather than going through a
- * gateway, so they also owe the guard the gateways get from `answerRequest`: a
- * socket with no `error` listener turns a client that hung up mid-answer into an
- * uncaught exception, and `/invoke` can run for the best part of twenty seconds
- * before it answers anything at all. That is why the guards run inside
- * `answerPanel` rather than ahead of it.
- */
+/** Run admission checks inside the response socket's error handler. */
 function guarded(
   req: IncomingMessage,
   res: ServerResponse,
@@ -289,11 +230,6 @@ function panelHtml(pluginRoot: string, base: string, lang: string, nonce: string
   const safeBase = base === 'dark' ? 'dark' : 'light'
   const safeLang = lang.toLowerCase().startsWith('en') ? 'en' : 'zh-CN'
   const bridge = `<script nonce="${nonce}">
-/*
- * The panel's one host dependency. Every channel it asks for is answered by
- * this plugin's own core over the same origin, so the page needs no host API
- * of its own and works unchanged in either embedding.
- */
 document.documentElement.dataset.base = ${JSON.stringify(safeBase)};
 window.pluginBridge = {
   invoke: function (channel, payload) {
@@ -323,11 +259,7 @@ window.pluginBridge = {
 };
 </script>`
   return fs.readFileSync(file, 'utf8')
-    // Any attribute order, any quoting, any spacing around the `=`: the page's
-    // own policy is a file this plugin does not control the formatting of, and
-    // a copy that survived the strip would intersect with the header and block
-    // the bridge below. A regex that missed one spelling used to leave exactly
-    // that: a panel that loaded with its bridge refused.
+    // A second policy would intersect with the header and block the bridge.
     .replace(/\s*<meta\b[^>]*\bhttp-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/i, '')
     .replace('</head>', `${bridge}\n</head>`)
 }

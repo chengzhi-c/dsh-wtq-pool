@@ -115,7 +115,7 @@ export interface Config {
   /** Explicit WorkBuddy desktop auth-file path override. */
   authFile?: string
   /** Daily check-in: whether it runs, and at which local hours. */
-  autoCheckin?: { enabled?: boolean; hours?: number[] }
+  autoCheckin?: { enabled?: boolean; hours?: number[]; perAccountDevice?: boolean }
   /** Rate-limit cooldown per account, in seconds. */
   cooldownSeconds?: number
   /** Per-account credit floor, keyed by account id. */
@@ -134,6 +134,8 @@ export interface Config {
   preferredSourceAccounts?: Record<string, string | { id: string }>
   /** Accounts removed from the pool, with their label and region kept so the panel can restore them. */
   removedAccounts?: unknown[]
+  /** Trae and Qoder account states keyed by source, region and account id. */
+  sourceAccountStates?: Record<string, unknown>
   /** Whether the credits readout is shown beside the composer. */
   showComposerPoints?: boolean
   /** How each Trae/Qoder region spreads requests. */
@@ -159,6 +161,7 @@ export const Config: z<Config> = z.object({
   autoCheckin: z.object({
     enabled: z.boolean().default(false),
     hours: z.array(z.number()).default([]),
+    perAccountDevice: z.boolean().default(false),
   }).description('Automatically claim daily check-in rewards').volatile(),
   cooldownSeconds: z.number().default(60).description('Rate-limit cooldown per account, in seconds').volatile(),
   creditReserves: z.dict(z.number()).default({}).description('Minimum credit balance per account').volatile(),
@@ -172,6 +175,7 @@ export const Config: z<Config> = z.object({
   preferredAccountIds: z.any().description('Preferred WorkBuddy account by region').volatile(),
   preferredSourceAccounts: z.any().description('Preferred Trae or Qoder account by region').volatile(),
   removedAccounts: z.any().description('Removed accounts and their display information').volatile(),
+  sourceAccountStates: z.any().description('Trae and Qoder account states').volatile(),
   showComposerPoints: z.boolean().default(false).description('Show the active account credits beside the composer').volatile(),
   sourceDistributions: z.any().description('Trae and Qoder account distribution by region').volatile(),
 }) as unknown as z<Config>
@@ -709,7 +713,7 @@ export function apply(ctx: ClientContext, config: Config = {}): void {
       // Checked here as well as in the catch: a teardown that lands while
       // `onLoad` is still pending must not be followed by this activation
       // starting its gateways back up.
-      // A newer activation owns the service table now; its own load starts it.
+      // A newer activation owns the service now; its own load starts it.
       if (!stopped && token === activationToken) return startRegisteredService()
       return undefined
     })

@@ -16,6 +16,8 @@ import { traeMacAppName, traeWindowsAppNames } from './trae-discovery'
 import type { TraeIdentity } from './trae-upstream'
 
 const TRAE_DEVICE_CENTER_PREFIX = 'iCubeAuthInfo://icube-dc:'
+const CHECKIN_DEVICE_ID_MIN = 1_000_000_000_000_000n
+const CHECKIN_DEVICE_ID_RANGE = 9_000_000_000_000_000n
 /** Prefix of the "no candidate exists on disk" error; see {@link resolveTraeIdentity}. */
 export const TRAE_STORAGE_MISSING_PREFIX = 'Trae storage was not found'
 
@@ -26,6 +28,13 @@ export interface TraeIdentityReadOptions {
   home?: string
   /** Environment override for testing; defaults to process.env. */
   env?: NodeJS.ProcessEnv
+}
+
+/** Stable 16-digit check-in identity for one account on this machine. */
+export function traeCheckinDeviceId(deviceId: string, accountId: string): string {
+  const hash = createHash('sha256').update(`trae-checkin\0${deviceId}\0${accountId}`).digest()
+  const value = BigInt(`0x${hash.subarray(0, 8).toString('hex')}`)
+  return String(CHECKIN_DEVICE_ID_MIN + value % CHECKIN_DEVICE_ID_RANGE)
 }
 
 function nonEmpty(value: unknown): string | undefined {

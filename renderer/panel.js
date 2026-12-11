@@ -79,6 +79,17 @@ var EN = {
   "login.noLink": "The plugin did not return a sign-in link.",
   "login.added": "Added {name}",
   "login.addedNoName": "Account added",
+  "source.saveCurrent": "Save current sign-in",
+  "source.import": "Import JSON",
+  "source.manageAdd": "Save / import",
+  "source.saved": "Saved",
+  "source.savedCount": "Saved {count} account(s)",
+  "source.savedSkipped": "Saved {count} account(s); skipped {skipped} without a user ID",
+  "source.renewMachineId": "Automatic renewal needs a machine ID. Sign in through Add account, or import machineID with the account.",
+  "source.deleteSavedConfirm": "Delete the saved sign-in for {name}?",
+  "source.desktopRemains": "Desktop sign-in stays.",
+  "source.renewFailed": "Token renewal failed. Sign in again or import a fresh credential.",
+  "source.importLimit": "The account JSON file must be no larger than 32 KiB.",
   "trae.title": "Trae",
   "trae.off": "The Trae source is switched off in plugin settings.",
   "qoder.title": "Qoder",
@@ -86,8 +97,8 @@ var EN = {
   "source.enable": "Enable {source}",
   "source.disable": "Disable {source}",
   "source.noAccounts": "no local sign-in found",
-  "source.traeSlots": "Domestic Trae has two sign-in slots: Trae CN and TRAE SOLO CN. Signing in to either slot replaces its current account.",
-  "source.qoderSlots": "Each installation stores one sign-in. Signing in to another account replaces the current account.",
+  "source.traeSlots": "Save each desktop sign-in before switching accounts, or import account JSON. Saved accounts stay in this plugin and renew when a valid refresh token is available.",
+  "source.qoderSlots": "Add accounts through browser sign-in, save a desktop sign-in, or import account JSON. Saved accounts stay in this plugin.",
   "source.traeCheckin": "A device can claim one daily check-in. After one account claims, other accounts show “Checked in on this device”.",
   "source.expired": "token expired",
   "workbuddy.title": "WorkBuddy",
@@ -133,9 +144,9 @@ var EN = {
   "acct.remove": "Remove",
   "acct.removeHint": "Removes the account from the pool. Restore it under “Removed accounts”.",
   "acct.delete": "Delete",
-  "acct.deleteHint": "Removes the account from the pool and deletes the plugin's saved sign-in information and archive. Sign in again to restore it.",
-  "acct.deleteConfirm": "Delete {name}? This removes it from the pool and deletes the plugin's saved sign-in information and archive. A rescan will not restore it. Sign in again to restore the account.",
-  "acct.deleteConfirmAgain": "Click Delete again to confirm",
+  "acct.deleteHint": "Deletes the local sign-in and archive.",
+  "acct.deleteConfirm": "Delete {name}'s local sign-in and archive? A rescan will not restore it.",
+  "acct.deleteConfirmAgain": "Confirm",
   "acct.stateError": "Could not change this account: {message}",
   "pool.switchedOff": "Disabled: {count}",
   "removed.title": "Removed accounts",
@@ -228,6 +239,8 @@ var EN = {
   "auto.title": "Daily check-in",
   "auto.on": "On",
   "auto.off": "Off",
+  "auto.perAccountDevice": "Separate ID per account",
+  "auto.perAccountDeviceHint": "Use a separate device ID for each Trae account's check-in.",
   "auto.hours": "Beijing time",
   "auto.hoursHint": "9,21",
   "auto.badHours": "Enter whole hours from 0 to 23, for example 9 or 9,21.",
@@ -392,14 +405,25 @@ var ZH = {
   "login.noLink": "未获取到登录链接。",
   "login.added": "已添加 {name}",
   "login.addedNoName": "账号已添加",
+  "source.saveCurrent": "保存当前登录",
+  "source.import": "导入 JSON",
+  "source.manageAdd": "保存 / 导入",
+  "source.saved": "已保存",
+  "source.savedCount": "已保存 {count} 个账号",
+  "source.savedSkipped": "已保存 {count} 个账号，跳过 {skipped} 个缺少用户 ID 的登录",
+  "source.renewMachineId": "自动续期缺少机器标识。请通过「添加账号」重新授权，或导入含 machineID 的账号。",
+  "source.deleteSavedConfirm": "删除插件保存的 {name} 登录？",
+  "source.desktopRemains": "桌面登录保留。",
+  "source.renewFailed": "令牌续期失败，请重新登录或导入新凭证。",
+  "source.importLimit": "账号 JSON 文件不能超过 32 KiB。",
   "trae.title": "Trae",
   "trae.off": "Trae 来源已在插件设置中停用。",
   "qoder.title": "Qoder",
   "qoder.off": "Qoder 来源已在插件设置中停用。",
   "source.enable": "启用{source}",
   "source.disable": "停用{source}",
-  "source.traeSlots": "国内版 Trae 提供 Trae CN 和 TRAE SOLO CN 两个登录位。在同一登录位登录其他账号会替换当前账号。",
-  "source.qoderSlots": "每个安装仅保存一个登录。登录其他账号会替换当前账号。",
+  "source.traeSlots": "切换桌面账号前保存当前登录，或导入账号 JSON。已保存的账号保留在插件中，有效刷新令牌可用于续期。",
+  "source.qoderSlots": "支持浏览器登录、保存桌面登录和导入账号 JSON。已添加的账号保留在插件中。",
   "source.traeCheckin": "每台设备每天只能领取一次签到奖励。一个账号领取后，其他账号将显示「本机今日已签到」。",
   "source.expired": "令牌已过期",
   "workbuddy.title": "WorkBuddy",
@@ -446,9 +470,9 @@ var ZH = {
   "acct.remove": "移除",
   "acct.removeHint": "将账号移出账号池；可在「已移除的账号」中恢复。",
   "acct.delete": "删除",
-  "acct.deleteHint": "将账号移出账号池，并删除插件保存的登录信息与归档。重新登录该账号即可恢复。",
-  "acct.deleteConfirm": "删除 {name}？该账号将移出账号池，插件保存的登录信息与归档也会删除。重新扫描不会恢复该账号；重新登录后可恢复。",
-  "acct.deleteConfirmAgain": "再次点击「删除」以确认",
+  "acct.deleteHint": "删除本机登录和归档。",
+  "acct.deleteConfirm": "删除 {name} 的本机登录和归档？重新扫描无法恢复。",
+  "acct.deleteConfirmAgain": "确认",
   "acct.stateError": "账号设置失败：{message}",
   "pool.switchedOff": "{count} 个已停用",
   "removed.title": "已移除的账号",
@@ -538,6 +562,8 @@ var ZH = {
   "auto.title": "自动签到",
   "auto.on": "开启",
   "auto.off": "关闭",
+  "auto.perAccountDevice": "账号独立签到",
+  "auto.perAccountDeviceHint": "每个 Trae 账号使用独立设备号签到。",
   "composer.title": "输入框积分",
   "composer.hint": "选中本插件模型时，输入框左侧显示当前账号积分。点击读数后可以更换账号。",
   "composer.show": "显示积分",
@@ -866,6 +892,7 @@ var checkinBusy = null;
 var checkinBusyNote = false;
 /** Set while a panel login is waiting on the browser, so its button reads as busy. */
 var loginBusy = false;
+var loginSource = "workbuddy";
 /** The URL of the login in flight, so the button can offer it again. */
 var loginUrl = "";
 /** Timer id of the poll loop; cleared when a login ends or the page goes away. */
@@ -1152,9 +1179,9 @@ function sourcePreferredPicker(source, region, accounts) {
     option.value = account.id;
     // Listed but not selectable: the host refuses an expired account as the
     // preferred one, so offering it turned a click into an error.
-    if (account.expired === true) {
+    if (account.expired === true || account.disabled === true) {
       option.disabled = true;
-      option.textContent = account.label + " · " + t("acct.expired");
+      option.textContent = account.label + " · " + t(account.disabled === true ? "acct.off" : "acct.expired");
     }
     picker.appendChild(option);
   });
@@ -1215,6 +1242,8 @@ function renderWorkbuddyHead() {
   var accounts = state.accounts || [];
   host.appendChild(el("strong", null, t("workbuddy.title")));
   host.appendChild(el("span", "muted", t("source.accountCount", { count: accounts.length })));
+  var actions = el("div", "source-head-actions");
+  host.appendChild(actions);
 
   // Collecting every reward is the reason a multi-account pool exists, so it is
   // one button rather than a click per account card. It acts on the whole pool,
@@ -1233,7 +1262,7 @@ function renderWorkbuddyHead() {
     allButton.title = t("pool.checkinAllHint");
     allButton.disabled = busy !== null || checkinBusy !== null || claimable === 0;
     allButton.addEventListener("click", claimAllCheckins);
-    host.appendChild(allButton);
+    actions.appendChild(allButton);
   }
 
   // Adding an account from here, rather than only from the desktop app: a user
@@ -1242,14 +1271,15 @@ function renderWorkbuddyHead() {
   // concerns every account rather than one. While a login is waiting it offers
   // the link again — the browser tab is the easiest thing to lose, and a login
   // whose URL is gone looks broken rather than unfinished.
-  var addButton = el("button", "ghost small ic-plus" + (loginBusy ? " is-busy" : ""),
-    loginBusy ? t("login.openAgain") : t("login.add"));
+  var waiting = loginBusy && loginSource === "workbuddy";
+  var addButton = el("button", "ghost small ic-plus" + (waiting ? " is-busy" : ""),
+    waiting ? t("login.openAgain") : t("login.add"));
   addButton.type = "button";
   addButton.id = "loginAddBtn";
   addButton.title = t("login.addHint");
-  addButton.disabled = busy !== null || checkinBusy !== null;
-  addButton.addEventListener("click", loginBusy ? reopenLogin : startLogin);
-  host.appendChild(addButton);
+  addButton.disabled = busy !== null || checkinBusy !== null || (loginBusy && !waiting);
+  addButton.addEventListener("click", waiting ? reopenLogin : startLogin);
+  actions.appendChild(addButton);
 }
 
 /** The pool's health line, minus the head row's summary and check-in button. */
@@ -1302,6 +1332,8 @@ function sourceGroupHead(source, titleKey, count, claimable, busyHere, offerChec
   var head = el("div", "source-head");
   head.appendChild(el("strong", null, t(titleKey)));
   head.appendChild(el("span", "muted", t("source.accountCount", { count: count })));
+  var actions = el("div", "source-head-actions");
+  head.appendChild(actions);
   var allButton = el("button", "ghost small checkin-all ic-calendar" + (busyHere ? " is-busy" : ""),
     busyHere ? t("pool.checkinAllBusy") : t("pool.checkinAll"));
   allButton.type = "button";
@@ -1309,7 +1341,22 @@ function sourceGroupHead(source, titleKey, count, claimable, busyHere, offerChec
   allButton.disabled = busy !== null || checkinBusy !== null || claimable === 0
     || (state.sources || {})[source] !== true;
   allButton.addEventListener("click", function () { claimSourceCheckins(source); });
-  if (offerCheckin !== false) head.appendChild(allButton);
+  if (offerCheckin !== false) actions.appendChild(allButton);
+  var disabled = busy !== null || checkinBusy !== null || !sourceOn(source) || regionParked(source, activeRegionOf(source));
+  if (source === "qoder") {
+    var waiting = loginBusy && loginSource === source;
+    var login = el("button", "ghost small ic-plus" + (waiting ? " is-busy" : ""), t(waiting ? "login.openAgain" : "login.add"));
+    login.type = "button";
+    login.disabled = disabled || (loginBusy && !waiting);
+    login.addEventListener("click", function () { if (waiting) reopenLogin(); else startLogin(source); });
+    actions.appendChild(login);
+  }
+  var add = el("button", "ghost small " + (source === "trae" ? "ic-plus" : "ic-download"), t("source.manageAdd"));
+  add.type = "button";
+  add.title = t("source.manageAdd");
+  add.disabled = disabled;
+  add.addEventListener("click", function () { sourceAccountDialog(source); });
+  actions.appendChild(add);
   return head;
 }
 
@@ -1392,17 +1439,101 @@ function accountDisclosure(source, account, status) {
   return card;
 }
 
+function accountDeleteButton(source, account) {
+  var key = sourceCheckinKey(source, account);
+  var workbuddy = source === "workbuddy";
+  var message = t(workbuddy ? "acct.deleteConfirm" : "source.deleteSavedConfirm", { name: account.label });
+  if (!workbuddy && account.local) message += " " + t("source.desktopRemains");
+  var armed = pendingDelete === key;
+  var label = t(armed ? "acct.deleteConfirmAgain" : "acct.delete");
+  var button = el("button", "acct-delete" + (armed ? " confirming" : " ic-trash icon-only"));
+  if (armed) button.textContent = label;
+  button.id = "acct-" + key + "-delete";
+  button.type = "button";
+  button.setAttribute("aria-label", armed ? message : label + ": " + account.label);
+  button.title = message;
+  button.disabled = busy !== null || checkinBusy !== null;
+  button.addEventListener("click", function () {
+    if (busy !== null || checkinBusy !== null) return;
+    // Keep confirmation across polling redraws, scoped to this source and account.
+    if (pendingDelete !== key) {
+      pendingDelete = key;
+      note(message, "warn");
+      render();
+      if (deleteTimer !== 0) clearTimeout(deleteTimer);
+      deleteTimer = setTimeout(function () {
+        deleteTimer = 0;
+        if (pendingDelete !== key) return;
+        pendingDelete = null;
+        if (bannerText === message) note(null);
+        render();
+      }, 8000);
+      return;
+    }
+    if (deleteTimer !== 0) { clearTimeout(deleteTimer); deleteTimer = 0; }
+    pendingDelete = null;
+    if (bannerText === message) note(null);
+    if (workbuddy) {
+      setAccountState(account.id, "deleted");
+    } else {
+      runBusy("source-delete", function () {
+        return invoke("xd.deleteSourceAccount", { source: source, accountId: account.id })
+          .then(function (answer) { return answer.state; });
+      }).catch(function () {});
+    }
+  });
+  return button;
+}
+
+function accountStateButtons(source, region, account) {
+  var off = account.disabled === true;
+  var rowKey = source === "workbuddy" ? "acct-" + account.id : "acct-" + sourceCheckinKey(source, account);
+  var controls = el("div", "acct-controls");
+  var toggle = el("button", "acct-toggle" + (off ? "" : " on"));
+  toggle.id = rowKey + "-toggle";
+  toggle.type = "button";
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked", off ? "false" : "true");
+  toggle.setAttribute("aria-label", t("acct.inPool") + ": " + account.label);
+  toggle.title = off ? t("acct.switchOn") : t("acct.switchOff");
+  toggle.disabled = busy !== null;
+  toggle.appendChild(el("span", "acct-toggle-dot"));
+  toggle.addEventListener("click", function () {
+    setAccountState(account.id, off ? "enabled" : "disabled", source, region);
+  });
+  controls.appendChild(toggle);
+
+  var remove = el("button", "acct-remove ic-minus");
+  iconLabel(remove, t("acct.remove"));
+  remove.id = rowKey + "-remove";
+  remove.type = "button";
+  remove.setAttribute("aria-label", t("acct.remove") + ": " + account.label);
+  remove.title = t("acct.removeHint");
+  remove.disabled = busy !== null;
+  remove.addEventListener("click", function () {
+    setAccountState(account.id, "removed", source, region);
+  });
+  controls.appendChild(remove);
+  return controls;
+}
+
 /** One non-pool account card: its own quota figure and today's check-in. */
 function sourceAccountCard(account, kind) {
-  var status = el("span", "badge " + (account.expired ? "off" : "ok"),
-    account.expired ? t("source.expired") : t("badge.healthy"));
+  var status = el("span", "badge " + (account.disabled || account.expired ? "off" : "ok"),
+    account.disabled ? t("acct.off") : account.expired ? t("source.expired") : t("badge.healthy"));
   var card = accountDisclosure(kind, account, status);
   var head = el("div", "card-head");
   if (account.email) head.appendChild(el("span", "muted", account.email));
   head.appendChild(el("span", "region-tag", kind === "trae"
     ? (account.region === "ai" ? t("region.global") : t("region.cn"))
     : (account.region === "global" ? t("region.global") : t("region.cn"))));
+  if (account.managed) head.appendChild(el("span", "badge", t("source.saved")));
+  var controls = accountStateButtons(kind, account.region, account);
+  if (account.managed) controls.appendChild(accountDeleteButton(kind, account));
+  head.appendChild(controls);
   card.appendChild(head);
+  if (account.refreshErrorReason === "missing-machine-id") card.appendChild(el("p", "hint finding-fail", t("source.renewMachineId")));
+  else if (account.refreshError) card.appendChild(el("p", "hint finding-fail", t("source.renewFailed")));
 
   // Quota reads like the pool's own card and is drawn by the same code: every
   // credit pool is a row with its own expiry, which is the only place the
@@ -1458,7 +1589,7 @@ function sourceAccountCard(account, kind) {
     claim.type = "button";
     claim.id = "checkin-" + sourceCheckinKey(kind, account);
     claim.setAttribute("aria-label", (busyHere ? t("checkin.claiming") : idleLabel) + ": " + account.label);
-    claim.disabled = busyHere || checkinBusy !== null || busy !== null
+    claim.disabled = account.disabled === true || busyHere || checkinBusy !== null || busy !== null
       || checkin.active !== true || doneToday || deviceDone
       || account.expired === true;
     claim.addEventListener("click", function () { claimSourceCheckin(kind, account); });
@@ -1564,7 +1695,7 @@ function renderSourceStrip(source) {
   var regions = SOURCE_REGIONS[source];
   var on = sourceOn(source);
   var claimable = accounts.filter(function (account) {
-    return source === "trae" && !account.expired && account.region === "cn" && account.checkin
+    return source === "trae" && account.disabled !== true && !account.expired && account.region === "cn" && account.checkin
       && account.checkin.active === true && account.checkin.todayCheckedIn !== true
       // A device that already claimed today leaves the other accounts nothing
       // to collect, so they must not be counted here either - the single
@@ -1577,7 +1708,7 @@ function renderSourceStrip(source) {
   // appears where one of them has a check-in surface, and stays off a region
   // whose accounts carry none, where it would read as an action on nothing.
   var offerCheckin = source === "trae" && accounts.some(function (account) {
-    return account.region === region && checkinOffered(account.checkin);
+    return account.region === region && account.disabled !== true && checkinOffered(account.checkin);
   });
   host.appendChild(sourceGroupHead(source, section.title, accounts.length, on ? claimable : 0,
     checkinBusy === source, offerCheckin));
@@ -1589,9 +1720,10 @@ function renderSourceStrip(source) {
     return;
   }
   host.appendChild(sourceRegionNav(source, regions, accounts));
+  renderRemoved(host, source, region);
   var rules = section.note ? t(section.note) : "";
   if (offerCheckin && section.checkinNote) rules += "\n" + t(section.checkinNote);
-  if (rules) host.firstChild.appendChild(helpNote(t(section.title), rules));
+  if (rules) host.firstChild.querySelector(".source-head-actions").appendChild(helpNote(t(section.title), rules));
   if (regionParked(source, region)) {
     host.appendChild(parkedRegionBlock(source, region));
     host.appendChild(sourceFoot(source));
@@ -1651,6 +1783,62 @@ function claimSourceCheckins(source) {
   });
 }
 
+function sourceAccountDialog(source) {
+  var region = activeRegionOf(source);
+  var dialog = el("dialog", "growth-confirm");
+  var title = t(SOURCE_TITLES[source]) + " · " + sourceRegionLabel(region);
+  dialog.setAttribute("aria-label", title);
+  dialog.appendChild(el("h2", "", title));
+  var actions = el("div", "source-account-actions");
+  var save = el("button", "primary", t("source.saveCurrent"));
+  save.type = "button";
+  save.title = t(SOURCE_SECTIONS[source].note);
+  var label = el("label", "field-label", t("source.import"));
+  var input = el("input", "text-input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+  input.id = "source-import-file";
+  label.htmlFor = input.id;
+  var cancel = el("button", "ghost", t("growth.cancel"));
+  cancel.type = "button";
+  cancel.addEventListener("click", function () { dialog.close(); });
+  var errorLine = el("p", "hint finding-fail");
+  errorLine.setAttribute("role", "alert");
+  errorLine.hidden = true;
+  async function saveAccounts(file) {
+    if (busy !== null) return;
+    busy = "source-import";
+    save.disabled = input.disabled = true;
+    errorLine.hidden = true;
+    try {
+      var payload = { source: source, region: region };
+      if (file) {
+        if (file.size > 32 * 1024) throw new Error(t("source.importLimit"));
+        payload.text = await file.text();
+      }
+      var answer = await invoke("xd.saveSourceAccounts", payload);
+      adopt(answer.state);
+      note(t(answer.skipped > 0 ? "source.savedSkipped" : "source.savedCount", { count: answer.count, skipped: answer.skipped }), answer.skipped > 0 ? "warn" : "success");
+      dialog.close();
+    } catch (error) {
+      errorLine.textContent = error.message || String(error);
+      errorLine.hidden = false;
+    } finally {
+      busy = null;
+      save.disabled = input.disabled = false;
+      input.value = "";
+      render();
+    }
+  }
+  save.addEventListener("click", function () { saveAccounts(); });
+  input.addEventListener("change", function () { if (input.files[0]) saveAccounts(input.files[0]); });
+  actions.append(save, cancel);
+  dialog.append(actions, label, input, errorLine);
+  dialog.addEventListener("close", function () { dialog.remove(); });
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
 /** How often a started login is polled while the browser has not finished. */
 var LOGIN_POLL_MS = 3000;
 /** How long the panel keeps polling before it tells the user to start again. */
@@ -1663,12 +1851,15 @@ var LOGIN_GIVE_UP_MS = 15 * 60 * 1000;
  * added here belongs to the region the user is looking at rather than to
  * whichever one the login page happens to default to.
  */
-function startLogin() {
+function startLogin(source) {
   if (busy !== null || checkinBusy !== null || loginBusy) return;
-  var realm = activeRegion === "global" ? "global" : "cn";
+  source = source === "qoder" ? "qoder" : "workbuddy";
+  var realm = activeRegionOf(source) === "global" ? "global" : "cn";
+  loginSource = source;
+  loginUrl = "";
   loginBusy = true;
   render();
-  invoke("xd.startLogin", { realm: realm }).then(function (answer) {
+  invoke(source === "qoder" ? "xd.startQoderLogin" : "xd.startLogin", { realm: realm, region: realm }).then(function (answer) {
     loginUrl = answer && typeof answer.authUrl === "string" ? answer.authUrl : "";
     if (loginUrl === "") throw new Error(t("login.noLink"));
     // This page is a real browser tab, so the link opens the way its own footer
@@ -1676,7 +1867,7 @@ function startLogin() {
     window.open(loginUrl, "_blank", "noopener,noreferrer");
   }).then(function () {
     note(t("login.waiting"));
-    pollLogin(realm, Date.now() + LOGIN_GIVE_UP_MS);
+    pollLogin(realm, Date.now() + (source === "qoder" ? 5 * 60 * 1000 : LOGIN_GIVE_UP_MS));
   }).catch(function (error) {
     loginBusy = false;
     note(String(error && error.message ? error.message : error));
@@ -1701,7 +1892,7 @@ function pollLogin(realm, giveUpAt) {
       render();
       return;
     }
-    invoke("xd.pollLogin", { realm: realm }).then(function (answer) {
+    invoke(loginSource === "qoder" ? "xd.pollQoderLogin" : "xd.pollLogin", { realm: realm, region: realm }).then(function (answer) {
       if (!loginBusy) return;
       if (answer && answer.status === "ok") {
         loginBusy = false;
@@ -1893,12 +2084,22 @@ function renderAutoCheckin() {
       button.setAttribute("data-auto", String(pair[0]));
       button.addEventListener("click", async function () {
         if (pair[0] && button.getAttribute("aria-pressed") !== "true" && !await confirmGrowth(t("auto.enableConfirm"))) return;
-        setAutoCheckin(pair[0], parseCheckinHours($("autoHours").value));
+        var current = (state && state.autoCheckin) || {};
+        setAutoCheckin(pair[0], parseCheckinHours($("autoHours").value), current.perAccountDevice === true);
       });
       host.appendChild(button);
     });
+    var deviceMode = el("button", "", t("auto.perAccountDevice"));
+    deviceMode.type = "button";
+    deviceMode.setAttribute("data-auto-device", "true");
+    deviceMode.setAttribute("aria-label", t("auto.perAccountDevice"));
+    deviceMode.addEventListener("click", function () {
+      var current = (state && state.autoCheckin) || {};
+      setAutoCheckin(current.enabled === true, current.hours || [], current.perAccountDevice !== true);
+    });
+    host.appendChild(deviceMode);
   }
-  Array.prototype.forEach.call(host.children, function (button) {
+  Array.prototype.forEach.call(host.querySelectorAll("button[data-auto]"), function (button) {
     var on = button.getAttribute("data-auto") === "true";
     // The wording is repainted here rather than only at creation: these nodes
     // survive a language switch, and text set once would stay in the old one.
@@ -1907,6 +2108,12 @@ function renderAutoCheckin() {
     button.setAttribute("aria-pressed", auto.enabled === on ? "true" : "false");
     button.disabled = busy !== null;
   });
+  var deviceMode = host.querySelector("button[data-auto-device]");
+  deviceMode.textContent = t("auto.perAccountDevice");
+  deviceMode.title = t("auto.perAccountDeviceHint");
+  deviceMode.className = auto.perAccountDevice === true ? "active" : "";
+  deviceMode.setAttribute("aria-pressed", auto.perAccountDevice === true ? "true" : "false");
+  deviceMode.disabled = busy !== null || checkinBusy !== null || auto.running === true;
 
   $("autoHoursLabel").textContent = t("auto.hours");
   var input = $("autoHours");
@@ -2712,9 +2919,14 @@ function paintAccounts(host) {
  * Shown because "remove" would otherwise be a one-way door: the account stops
  * being scanned, so there is nothing left in the account list to click.
  */
-function renderRemoved(host) {
-  var removed = (state && state.removedAccounts ? state.removedAccounts : []).filter(function (entry) {
-    return entry.region === activeRegion;
+function renderRemoved(host, source, region) {
+  var sourceName = source || "workbuddy";
+  var selectedRegion = region || activeRegion;
+  var entries = sourceName === "workbuddy"
+    ? state && state.removedAccounts
+    : state && state[sourceName] && state[sourceName].removedAccounts;
+  var removed = (Array.isArray(entries) ? entries : []).filter(function (entry) {
+    return entry.region === selectedRegion;
   });
   if (removed.length === 0) return;
   var card = el("div", "card removed");
@@ -2728,7 +2940,9 @@ function renderRemoved(host) {
     var restore = el("button", "pane-action ic-rewind", t("removed.restore"));
     restore.type = "button";
     restore.disabled = busy !== null;
-    restore.addEventListener("click", function () { setAccountState(entry.id, "restored"); });
+    restore.addEventListener("click", function () {
+      setAccountState(entry.id, "restored", sourceName, selectedRegion);
+    });
     row.appendChild(restore);
     card.appendChild(row);
   });
@@ -2752,106 +2966,8 @@ function accountCard(account) {
   var head = el("div", "card-head");
   head.appendChild(el("span", "region-tag", regionLabel(account.region, true)));
 
-  // "Not right now" and "not mine any more" are different decisions, so they
-  // stay separate controls: a switch the user flips, and a plain remove button.
-  var controls = el("div", "acct-controls");
-  // Greys only while an action is actually touching an account. Following the
-  // whole-panel `busy` would grey every row during a refresh or a doctor pass
-  // and drop the labels to a contrast the muted text could not carry.
-  // Any action in flight, not just the account ones: `setAccountState` answers a
-  // press made while another control is busy with "nothing" - it returns without
-  // even raising the busy banner - so a row that stayed enabled was a press that
-  // did nothing and said nothing, on the delete button of all places.
-  var rowBusy = busy !== null;
-  // A row control carries its own id because the focus hand-back has nothing else
-  // to go on: the labels are the same on every row ("remove" four times over),
-  // and the fallback that matches by label put the ring on the first row's button
-  // when the user had pressed the fifth. See `locateControl`.
-  var rowKey = "acct-" + account.id;
-  var toggle = el("button", "acct-toggle" + (off ? "" : " on"));
-  toggle.id = rowKey + "-toggle";
-  toggle.type = "button";
-  toggle.setAttribute("role", "switch");
-  toggle.setAttribute("aria-checked", off ? "false" : "true");
-  // The name a switch carries is the property it controls and does not change
-  // with its state; the visible label already says which state it is in.
-  toggle.setAttribute("aria-label", t("acct.inPool") + ": " + account.label);
-  toggle.title = off ? t("acct.switchOn") : t("acct.switchOff");
-  toggle.disabled = rowBusy;
-  toggle.appendChild(el("span", "acct-toggle-dot"));
-  toggle.addEventListener("click", function () { setAccountState(account.id, off ? "enabled" : "disabled"); });
-  controls.appendChild(toggle);
-
-  var removeBtn = el("button", "acct-remove ic-minus");
-  iconLabel(removeBtn, t("acct.remove"));
-  removeBtn.id = rowKey + "-remove";
-  removeBtn.type = "button";
-  removeBtn.setAttribute("aria-label", t("acct.remove") + ": " + account.label);
-  removeBtn.title = t("acct.removeHint");
-  removeBtn.disabled = rowBusy;
-  removeBtn.addEventListener("click", function () { setAccountState(account.id, "removed"); });
-  controls.appendChild(removeBtn);
-  // Only a sign-in this plugin wrote can be deleted. A desktop app's own file
-  // is never offered this: removing it would sign the user out of that app, so
-  // the pool-level "remove" above is as far as it goes.
-  if (account.own === true) {
-    // Irreversible, and unlike "remove" there is no list to restore from, so the
-    // second press is what confirms it. `window.confirm` cannot be used here: the
-    // panel runs in a sandboxed page, where Electron answers a script dialog by
-    // returning false without showing anything - the button looked live and
-    // deleted nothing, every time.
-    //
-    // The armed state lives here rather than on the button: a poll repaint rebuilds
-    // the row every 1.2-2 s, and a flag written onto the node was gone before the
-    // second press arrived, so every press re-armed instead of deleting.
-    var armed = pendingDelete === account.id;
-    var deleteLabel = t(armed ? "acct.deleteConfirmAgain" : "acct.delete");
-    var deleteBtn = el("button", "acct-delete ic-trash icon-only" + (armed ? " confirming" : ""));
-    if (armed) deleteBtn.appendChild(el("span", "delete-prompt", deleteLabel));
-    deleteBtn.id = rowKey + "-delete";
-    deleteBtn.type = "button";
-    deleteBtn.setAttribute("aria-label", deleteLabel + ": " + account.label);
-    deleteBtn.title = t("acct.deleteHint");
-    deleteBtn.disabled = rowBusy;
-    deleteBtn.setAttribute("aria-pressed", armed ? "true" : "false");
-    deleteBtn.addEventListener("click", function () {
-      if (pendingDelete !== account.id) {
-        pendingDelete = account.id;
-        note(t("acct.deleteConfirm", { name: account.label }), "warn");
-        // Repaint the list, not just the account picker: the label has to change
-        // to say what the next press does, or the second press looks like the
-        // first one failing.
-        renderAccounts();
-        // A press that is never followed up must not arm the row forever.
-        if (deleteTimer !== 0) clearTimeout(deleteTimer);
-        deleteTimer = setTimeout(function () {
-          deleteTimer = 0;
-          if (pendingDelete !== account.id) return;
-          pendingDelete = null;
-          // The banner still names the account that is no longer armed, so it
-          // reads as "the next press deletes this" beside a button that has gone
-          // back to its first-press label. Cleared only while it is still that
-          // prompt: anything the user has done since is not this timer's to erase.
-          if (bannerText === t("acct.deleteConfirm", { name: account.label })) note("");
-          renderAccounts();
-        }, 8000);
-        return;
-      }
-      // Checked before the arming is consumed: `setAccountState` answers a busy
-      // panel by returning without a word, so clearing the arming first would turn
-      // this press into "did nothing, said nothing" - the exact symptom the two-press
-      // shape exists to remove. The row is disabled while busy anyway; this is the
-      // press that slips in between the click and the repaint.
-      if (busy !== null) {
-        note(t("err.busy"), "warn");
-        return;
-      }
-      if (deleteTimer !== 0) { clearTimeout(deleteTimer); deleteTimer = 0; }
-      pendingDelete = null;
-      setAccountState(account.id, "deleted");
-    });
-    controls.appendChild(deleteBtn);
-  }
+  var controls = accountStateButtons("workbuddy", account.region, account);
+  if (account.own === true) controls.appendChild(accountDeleteButton("workbuddy", account));
   head.appendChild(controls);
   card.appendChild(head);
 
@@ -4690,10 +4806,15 @@ function setPreferredAccount(accountId) {
  * Every branch answers with the whole status document, so the panel redraws
  * from what was actually stored rather than from what was clicked.
  */
-function setAccountState(accountId, next) {
+function setAccountState(accountId, next, source, region) {
   if (busy !== null) return Promise.resolve();
   return runBusy("account", function () {
-    return invoke("xd.setAccountState", { region: activeRegion, accountId: accountId, state: next });
+    return invoke("xd.setAccountState", {
+      ...(source === "trae" || source === "qoder" ? { source: source } : {}),
+      region: region || activeRegion,
+      accountId: accountId,
+      state: next,
+    });
   }).catch(function (error) {
     note(t("acct.stateError", { message: error && error.message ? error.message : String(error) }));
   });
@@ -4756,7 +4877,7 @@ function parseCheckinHours(text) {
 }
 
 /** Switch the daily automatic check-in, or move its hours, in one request. */
-function setAutoCheckin(enabled, hours) {
+function setAutoCheckin(enabled, hours, perAccountDevice) {
   if (hours === null) {
     // Only switching ON needs a readable hour list. Switching OFF must not: the
     // box can hold stale invalid text from an earlier edit, and bailing out there
@@ -4768,8 +4889,15 @@ function setAutoCheckin(enabled, hours) {
     var current = state && state.autoCheckin && state.autoCheckin.hours;
     hours = Array.isArray(current) ? current : [];
   }
+  if (perAccountDevice === undefined) {
+    perAccountDevice = state && state.autoCheckin && state.autoCheckin.perAccountDevice === true;
+  }
   return runBusy("autoCheckin", function () {
-    return invoke("xd.setAutoCheckin", { enabled: enabled === true, hours: hours });
+    return invoke("xd.setAutoCheckin", {
+      enabled: enabled === true,
+      hours: hours,
+      perAccountDevice: perAccountDevice === true,
+    });
   }).then(function (result) {
     // Saved: the field now follows the host's value again.
     autoHoursDraft = null;
@@ -5162,7 +5290,7 @@ function bind() {
       note(t("auto.badHours"));
       return;
     }
-    setAutoCheckin(auto.enabled === true, hours);
+    setAutoCheckin(auto.enabled === true, hours, auto.perAccountDevice === true);
   });
   // The manual pass runs the same work the scheduled hour runs, so it is busy for
   // as long as that takes — the button reports it rather than sitting idle.

@@ -25,6 +25,7 @@ dist/
 # that points the plugin at a checkout would otherwise leave them as untracked
 # files one `git add .` away from being committed.
 signins/
+source-signins/
 *.info
 credentials-archive.json
 checkin-slots.json

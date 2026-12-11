@@ -1,7 +1,5 @@
 /** Adapt the shared core's PI interface to the Cordis services in index.ts. */
 
-import { safeMessage } from './loopback'
-
 /** One model row of a provider declaration. */
 export interface ProviderModelDescriptor {
   id: string
@@ -51,6 +49,7 @@ export interface PiBridge {
 }
 
 let bridge: PiBridge
+let startService: () => unknown
 
 /** Install the host bridge. Called once, before the core's `onLoad`. */
 export function installPi(next: PiBridge): void {
@@ -59,34 +58,25 @@ export function installPi(next: PiBridge): void {
 
 export const pi = {
   plugin: {
-    getSettings: async (): Promise<Record<string, unknown>> => bridge.getSettings(),
-    setSettings: async (patch: Record<string, unknown>): Promise<void> => bridge.setSettings(patch),
-    setCreditReserve: async (ids: string[], reserve: number): Promise<Record<string, number>> => bridge.setCreditReserve(ids, reserve),
-    getDataPath: async (): Promise<string> => bridge.getDataPath(),
+    getSettings: () => bridge.getSettings(),
+    setSettings: (patch: Record<string, unknown>) => bridge.setSettings(patch),
+    setCreditReserve: (ids: string[], reserve: number) => bridge.setCreditReserve(ids, reserve),
+    getDataPath: () => bridge.getDataPath(),
   },
   events: {
     on: (_name: 'plugin:settingsChanged', handler: (next: Record<string, unknown>) => void): void => bridge.onSettingsChanged(handler),
     off: (_name: 'plugin:settingsChanged', handler: (next: Record<string, unknown>) => void): void => bridge.offSettingsChanged(handler),
   },
+  /** Cordis starts the core's registered service after onLoad completes. */
   services: {
-    /** Cordis starts the core's registered service after onLoad completes. */
     register: (service: { id: string; start: () => unknown; stop: () => unknown }): void => {
-      services.set(service.id, { start: service.start })
+      startService = service.start
     },
   },
   declareProviders: (descriptors: ProviderDescriptor[]): DeclarationResult => bridge.declareProviders(descriptors),
 }
 
-/** The hooks the services above registered, in registration order. */
-const services = new Map<string, { start: () => unknown }>()
-
-/** Start registered services independently so one failure cannot skip another. */
+/** Start the core service; activation handles startup failures. */
 export async function startRegisteredService(): Promise<void> {
-  for (const service of services.values()) {
-    try {
-      await service.start()
-    } catch (error) {
-      console.warn('[dsh-wtq-pool] service failed to start:', safeMessage(error))
-    }
-  }
+  await startService()
 }

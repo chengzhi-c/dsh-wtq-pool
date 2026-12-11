@@ -51,7 +51,7 @@ export interface TraeGatewayOptions {
    * per-request rotation cannot do — a spent allowance otherwise costs one
    * failed round trip on every single request.
    */
-  onAttemptFailure?(credential: TraeCredential, outcome: { retryAfter?: string | null }): void
+  onAttemptFailure?(credential: TraeCredential, outcome: { kind?: TraeUpstreamErrorKind; retryAfter?: string | null }): void
 }
 
 export interface TraeGateway {
@@ -351,6 +351,7 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
               if (failure !== undefined) {
                 const classified = classifyTraeFailure(failure)
                 options.onAttemptFailure?.(credential, {
+                  kind: classified.kind,
                   ...classified.retryAfterSeconds === undefined ? {} : { retryAfter: String(classified.retryAfterSeconds) },
                 })
               } else {
@@ -430,6 +431,7 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
       // The sign-in's own failure, reported before the next attempt: the host
       // keeps it out of the lead on the requests after this one.
       options.onAttemptFailure?.(credential, {
+        kind: attempt.kind,
         ...attempt.retryAfter === undefined ? {} : { retryAfter: attempt.retryAfter },
       })
       // Only worth a line while there is someone left to rotate to.

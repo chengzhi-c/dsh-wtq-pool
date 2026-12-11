@@ -15,7 +15,7 @@ import { createLoopbackServer, guardsPass, isJsonContentType, liftUpstreamMessag
 import type { QoderRegion } from './qoder-discovery'
 import type { QoderChatModel, QoderClientCredential, QoderUpstreamErrorKind } from './qoder-client'
 import { QoderUpstreamClient } from './qoder-client'
-import { openQoderResponse, qoderRequestBody, QODER_FAILURE_KIND_HEADER } from './qoder-shim'
+import { openQoderResponse, qoderRequestBody, QoderSignInExpiredError, QODER_FAILURE_KIND_HEADER } from './qoder-shim'
 import { LOG_PREFIX } from './log'
 
 export interface QoderGatewayLogger {
@@ -45,7 +45,7 @@ export interface QoderGatewayOptions {
    * per-request rotation cannot do — a daily limit otherwise costs one failed
    * round trip on every single request.
    */
-  onAttemptFailure?(credential: QoderClientCredential, outcome: { retryAfter?: string | null }): void
+  onAttemptFailure?(credential: QoderClientCredential, outcome: { kind?: QoderUpstreamErrorKind; retryAfter?: string | null }): void
 }
 
 export interface QoderGateway {
@@ -253,6 +253,7 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
               // the hold is what keeps it from leading the next request.
               const seconds = (error as { retryAfterSeconds?: number }).retryAfterSeconds
               options.onAttemptFailure?.(credential, {
+                ...(error instanceof QoderSignInExpiredError ? { kind: 'authentication' as const } : {}),
                 ...typeof seconds === 'number' && seconds > 0 ? { retryAfter: String(seconds) } : {},
               })
             }
@@ -321,6 +322,7 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
       // The sign-in's own failure, reported before the next attempt: the host
       // keeps it out of the lead on the requests after this one.
       options.onAttemptFailure?.(credential, {
+        kind: attempt.kind,
         ...attempt.retryAfter === undefined ? {} : { retryAfter: attempt.retryAfter },
       })
       // Only worth a line while there is someone left to rotate to.

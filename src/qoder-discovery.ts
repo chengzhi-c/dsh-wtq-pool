@@ -114,9 +114,8 @@ export function qoderStorageCandidates(
  * Decrypt one Chromium OSCrypt blob.
  *
  * Pure helper (reference: dsh-connect-qoder credentials.ts): `v10` prefix,
- * 12-byte nonce, 16-byte tag, AES-256-GCM. The DPAPI unwrap that produces
- * the 32-byte `key` from `Local State` is NOT here — that stays in the full
- * chain for a later round.
+ * 12-byte nonce, 16-byte tag, AES-256-GCM. `qoder-credentials.ts` unwraps
+ * the 32-byte key stored in `Local State` before calling this helper.
  *
  * @param blob - the raw stored bytes, including the `v10` prefix.
  * @param key - the 32-byte AES key unwrapped from `Local State`.

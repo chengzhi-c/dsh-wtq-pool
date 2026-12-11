@@ -21,6 +21,8 @@ export interface QoderCredential {
   email: string
   token: string
   expiresAtMs: number
+  refreshToken?: string
+  refreshExpiresAtMs?: number
   /** Only present when the app persists one; never fabricated. */
   machineID?: string
 }
@@ -188,6 +190,8 @@ export function parseQoderAuthSession(plaintext: string): {
   email: string
   token: string
   expiresAtMs: number
+  refreshToken?: string
+  refreshExpiresAtMs?: number
 } | undefined {
   let session: unknown
   try { session = JSON.parse(plaintext) as unknown } catch { return undefined }
@@ -199,8 +203,13 @@ export function parseQoderAuthSession(plaintext: string): {
   const user = typeof rawUser === 'object' && rawUser !== null && !Array.isArray(rawUser)
     ? rawUser as Record<string, unknown>
     : {}
-  const userID = typeof user['id'] === 'string' ? user['id'] : ''
+  const userID = [user['id'], record['userID'], record['userId'], record['user_id']]
+    .find((value): value is string => typeof value === 'string' && value.trim() !== '') ?? ''
   if (userID === '') return undefined
+  const name = [user['name'], user['user_name'], user['userName'], user['username'], record['name'], record['user_name'], record['userName'], record['username']]
+    .find((value): value is string => typeof value === 'string' && value.trim() !== '') ?? ''
+  const email = [user['email'], record['email'], record['user_email']]
+    .find((value): value is string => typeof value === 'string' && value.trim() !== '') ?? ''
   // Seconds and milliseconds are both in the wild, and a numeric expiry that
   // fails to parse used to read as 0, which every caller treats as "never
   // expires": a dead token then stayed in rotation until the upstream 401'd.
@@ -219,12 +228,15 @@ export function parseQoderAuthSession(plaintext: string): {
     }
     return 0
   }
+  const refreshToken = typeof record['refreshToken'] === 'string' ? record['refreshToken'] : ''
   return {
     userID,
-    name: typeof user['name'] === 'string' ? user['name'] : '',
-    email: typeof user['email'] === 'string' ? user['email'] : '',
+    name,
+    email,
     token,
     expiresAtMs: parsedExpiry(record['expiresAt']),
+    ...(refreshToken === '' ? {} : { refreshToken }),
+    refreshExpiresAtMs: parsedExpiry(record['refreshTokenExpiresAt']),
   }
 }
 

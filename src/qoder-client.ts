@@ -51,7 +51,7 @@ export const QODER_EFFORT_ORDER: readonly string[] = ['none', 'low', 'medium', '
  */
 const QODER_TABLE_LEVELS: readonly string[] = QODER_EFFORT_ORDER.filter(level => level !== 'none')
 
-/** Upstream failure classes the future gateway answers with. */
+/** Upstream failure classes returned by the gateway. */
 export type QoderUpstreamErrorKind =
   | 'authentication'
   | 'hard_credit'
@@ -231,7 +231,7 @@ const CHAT_HEADERS_TIMEOUT_MS = 60_000
 /** Deadline for usage and model directory reads without a caller signal. */
 const DIRECTORY_TIMEOUT_MS = 30_000
 
-/** Map an HTTP status onto the failure class the future gateway answers with. */
+/** Map an HTTP status onto a gateway failure class. */
 export function classifyQoderUpstreamError(status: number): QoderUpstreamErrorKind {
   if (status === 401 || status === 403) return 'authentication'
   if (status === 402) return 'hard_credit'
@@ -628,6 +628,29 @@ export class QoderUpstreamClient {
     return models
   }
   private openApiBase(): string { return QODER_OPENAPI[this.options.region] }
+  /** Read the display identity for an account whose saved session has no name. */
+  async fetchUserInfo(signal?: AbortSignal): Promise<{ name: string; email: string }> {
+    const credential = await this.options.credential()
+    const response = await this.fetchImpl(qoderEndpoint(this.openApiBase(), '/api/v1/userinfo'), {
+      method: 'GET',
+      headers: qoderOpenApiHeaders(credential),
+      redirect: 'error',
+      signal: signal ?? AbortSignal.timeout(DIRECTORY_TIMEOUT_MS),
+    })
+    if (!response.ok) throw new Error(`Qoder user info failed: HTTP ${response.status}`)
+    const value = await response.json() as unknown
+    const envelope = value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : {}
+    const rawUser = envelope['data'] ?? value
+    const user = rawUser !== null && typeof rawUser === 'object' && !Array.isArray(rawUser)
+      ? rawUser as Record<string, unknown>
+      : {}
+    const name = [user['name'], user['nickname'], user['username'], user['user_name']]
+      .find((field): field is string => typeof field === 'string' && field.trim() !== '') ?? ''
+    const email = typeof user['email'] === 'string' ? user['email'] : ''
+    return { name, email }
+  }
   /**
    * Read the account's usage, shaped the way the IDE panel presents it.
    *

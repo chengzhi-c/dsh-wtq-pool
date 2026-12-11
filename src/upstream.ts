@@ -363,10 +363,7 @@ export function withIdleWatchdog(
  *
  * A signal handed to `fetch` stays attached to the response body afterwards:
  * undici errors the body when it fires, so a deadline meant for the headers
- * phase cuts the stream dead the moment it expires. Measured on this machine,
- * every WorkBuddy turn longer than a minute and every Trae or Qoder turn
- * longer than two was aborted mid-body, the client meeting a reset connection
- * instead of the rest of the reply.
+ * phase would otherwise abort a reply whose body is still streaming.
  *
  * The returned signal is aborted by a hang-up straight away, and by the
  * deadline only while the request is still waiting for headers. `arrived()`
