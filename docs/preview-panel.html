@@ -95,6 +95,15 @@
 
         var js = document.createElement("script");
         js.src = "../renderer/panel.js";
+        var accounts = document.getElementById("accounts");
+        var expandSampleAccounts = new MutationObserver(function () {
+          var cards = accounts.querySelectorAll("details.account");
+          if (cards.length < 2) return;
+          expandSampleAccounts.disconnect();
+          setAccountOpen(cards[0], true);
+          setAccountOpen(cards[1], true);
+        });
+        expandSampleAccounts.observe(accounts, { childList: true });
         document.body.appendChild(js);
       }).catch(function (error) {
         document.body.textContent = "面板加载失败：" + error;
