@@ -575,9 +575,9 @@ export async function answerRequest(
     log?.warn?.(LOG_PREFIX + ': request failed', error)
     const answer = answerFailure ?? ((target: ServerResponse, caught: unknown): void => {
       if (caught instanceof BodyTooLargeError) {
-        writeOpenAIError(target, 413, 'request_too_large', String(caught.message))
+        writeOpenAIError(target, 413, 'request_too_large', caught.message)
       } else {
-        writeOpenAIError(target, 500, 'internal', String(caught))
+        writeOpenAIError(target, 500, 'internal', safeMessage(caught))
       }
     })
     try {

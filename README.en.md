@@ -39,7 +39,7 @@ The plugin registers providers separately by vendor and region. When an account 
 
 ## Install
 
-Supports DeepSeek Harness `0.2.0`, `0.2.2`, and the `0.2.3` series starting at `0.2.3-alpha.2`, including prereleases allowed by `engines.dsh`. Requires Node `^22.19.0 || >=24.0.0`, as well as the Node version required by the host.
+Supports DeepSeek Harness `0.2.0`, `0.2.2`, the `0.2.3` series starting at `0.2.3-alpha.2`, and the `0.3` series starting at `0.3.0-rc.1`, including prereleases allowed by `engines.dsh`. The plugin requires Node `^22.19.0 || >=24.0.0`. DSH `0.3.0-rc.1` additionally requires Node `^24.22.3 || >=26.13.1`.
 
 ### Desktop app
 

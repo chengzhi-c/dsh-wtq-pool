@@ -6,6 +6,28 @@ require('./ts-loader.cjs')
 const SENTINEL = 'UPSTREAM_ECHO_SENTINEL_user prompt excerpt'
 const encoder = new TextEncoder()
 
+test('internal HTTP failures return bounded text without paths or credentials', async () => {
+  const { createLoopbackServer } = require('../src/loopback.ts')
+  const accessToken = 'fixture-access-token-1234567890'
+  const localPath = 'C:\\Users\\fixture\\private.json'
+  const server = createLoopbackServer({
+    port: 0,
+    label: 'privacy test',
+    handle: () => { throw new Error(`${localPath} accessToken=${accessToken} ${'x'.repeat(900)}`) },
+  })
+  await server.ready
+  try {
+    const response = await fetch(server.baseUrl())
+    const { error } = await response.json()
+    assert.equal(response.status, 500)
+    assert.ok(error.message.length <= 500)
+    assert.equal(error.message.includes(accessToken), false)
+    assert.equal(error.message.includes('C:\\Users\\fixture'), false)
+  } finally {
+    await server.close()
+  }
+})
+
 test('upstream chat failure details reach the client but not the host log', async () => {
   const { createWorkBuddyShim } = require('../src/shim.ts')
   const { createTraeGateway } = require('../src/trae-gateway.ts')
