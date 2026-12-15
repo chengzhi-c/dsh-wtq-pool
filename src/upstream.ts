@@ -1672,6 +1672,11 @@ export class WorkBuddyUpstreamClient {
     for (const raw of rawAccounts) {
       if (typeof raw !== 'object' || raw === null) continue
       const account = raw as Record<string, unknown>
+      // Billing also returns cloud resource points alongside conversation credits.
+      const capacityUnit = typeof account['CapacityUnit'] === 'string' ? account['CapacityUnit'].trim() : ''
+      const originUnit = typeof account['OriginUnit'] === 'string' ? account['OriginUnit'].trim() : ''
+      const unit = (capacityUnit || originUnit).toLowerCase()
+      if (unit !== '' && unit !== 'credit' && unit !== 'credits') continue
       const monthly = numberField(account, 'CapacityType') === 4
       const size = monthly ? numberField(account, 'CycleCapacitySize') : numberField(account, 'CapacitySize')
       const remain = monthly ? numberField(account, 'CycleCapacityRemain') : numberField(account, 'CapacityRemain')

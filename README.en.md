@@ -39,7 +39,7 @@ The plugin registers providers separately by vendor and region. When an account 
 
 ## Install
 
-Supports DeepSeek Harness `0.2.0`, `0.2.2`, the `0.2.3` series starting at `0.2.3-alpha.2`, and the `0.3` series starting at `0.3.0-rc.1`, including prereleases allowed by `engines.dsh`. The plugin requires Node `^22.19.0 || >=24.0.0`. DSH `0.3.0-rc.1` additionally requires Node `^24.22.3 || >=26.13.1`.
+Supports DeepSeek Harness `0.2.0`, `0.2.2`, the `0.2.3` series starting at `0.2.3-alpha.2`, and the `0.3` series starting at `0.3.0-rc.1`, including prereleases allowed by `engines.dsh`. The plugin requires Node `^22.19.0 || >=24.0.0`. The DSH `0.3` series requires Node `^24.22.3 || >=26.13.1`.
 
 ### Desktop app
 
@@ -142,7 +142,7 @@ The data directory is `~/.dsh/dsh-wtq-pool/`, or `$DSH_HOME/dsh-wtq-pool/` when 
 WorkBuddy panel **Delete** removes a plugin-owned sign-in and its archive entry and prevents an old desktop snapshot from rejoining; **Remove** only excludes it from distribution. External links open on click; sign-in pages and token requests use only these vendor hosts:
 
 - WorkBuddy: `copilot.tencent.com`, `www.codebuddy.cn`, `www.codebuddy.ai`, `www.workbuddy.ai`
-- Trae: renewal uses the credential’s HTTPS `trae.cn` / `trae.com.cn` / `trae.ai` subdomain; chat and usage use `api.trae.cn`, `solo.trae.cn`, `trae-api-cn.mchost.guru`, `coresg-normal.trae.ai`, `growsg-normal.trae.ai`
+- Trae: renewal uses the credential’s HTTPS `trae.cn` / `trae.com.cn` / `trae.ai` domain or subdomain; chat and usage use `api.trae.cn`, `solo.trae.cn`, `trae-api-cn.mchost.guru`, `coresg-normal.trae.ai`, `growsg-normal.trae.ai`
 - Qoder: browser authorization uses `qoder.cn` / `qoder.com`; token and model requests use `gateway.qoder.com.cn`, `openapi.qoder.com.cn`, `api3.qoder.sh`, `openapi.qoder.sh`
 
 ## Preview

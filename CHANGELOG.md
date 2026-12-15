@@ -1,5 +1,12 @@
 # 更新说明
 
+## [1.4.8]
+
+- WorkBuddy 按账单计量单位统计对话积分，排除「Buddy AI体验版资源点包」等云服务资源点；兼容 `credit`、`credits` 及旧版缺少单位的积分包。
+- 修复 Trae `trae.com.cn` 根域凭据的续期。
+- Qoder 多账号积分探测按轮次推进；并发扫描只更新仍属于当前扫描的区域状态。
+- 适配 DeepSeek Harness `0.3.0-rc.2`。
+
 ## [1.4.7]
 
 - 适配 DeepSeek Harness `0.3.0-rc.1`：升级 DSH、Cordis、pi-ai 和 React 构建依赖，并声明支持 `0.3` 系列；继续支持 DSH `0.2.0`、`0.2.2` 和 `0.2.3-alpha.2` 起的 `0.2.3` 系列。

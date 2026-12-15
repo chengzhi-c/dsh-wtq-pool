@@ -39,7 +39,7 @@
 
 ## 安装
 
-支持 DeepSeek Harness `0.2.0`、`0.2.2`、`0.2.3-alpha.2` 起的 `0.2.3` 系列，以及 `0.3.0-rc.1` 起的 `0.3` 系列（含 `engines.dsh` 允许的预发布版本）。插件要求 Node `^22.19.0 || >=24.0.0`；DSH `0.3.0-rc.1` 另要求 Node `^24.22.3 || >=26.13.1`。
+支持 DeepSeek Harness `0.2.0`、`0.2.2`、`0.2.3-alpha.2` 起的 `0.2.3` 系列，以及 `0.3.0-rc.1` 起的 `0.3` 系列（含 `engines.dsh` 允许的预发布版本）。插件要求 Node `^22.19.0 || >=24.0.0`；DSH `0.3` 系列要求 Node `^24.22.3 || >=26.13.1`。
 
 ### 桌面版
 
@@ -142,7 +142,7 @@ Trae、Qoder 冷却默认 60 秒，最长 24 小时。WorkBuddy 登录失效时�
 WorkBuddy 面板「删除」会清除插件管理的登录及归档，并阻止旧桌面快照重新加入；「移除」只将账号排除出分发。外部链接需点击后打开，登录页和令牌请求仅使用以下厂商主机：
 
 - WorkBuddy：`copilot.tencent.com`、`www.codebuddy.cn`、`www.codebuddy.ai`、`www.workbuddy.ai`
-- Trae：登录对象指定的 HTTPS `trae.cn` / `trae.com.cn` / `trae.ai` 子域用于续期；对话和额度使用 `api.trae.cn`、`solo.trae.cn`、`trae-api-cn.mchost.guru`、`coresg-normal.trae.ai`、`growsg-normal.trae.ai`
+- Trae：登录对象指定的 HTTPS `trae.cn` / `trae.com.cn` / `trae.ai` 域名或子域用于续期；对话和额度使用 `api.trae.cn`、`solo.trae.cn`、`trae-api-cn.mchost.guru`、`coresg-normal.trae.ai`、`growsg-normal.trae.ai`
 - Qoder：浏览器授权使用 `qoder.cn` / `qoder.com`；令牌与模型请求使用 `gateway.qoder.com.cn`、`openapi.qoder.com.cn`、`api3.qoder.sh`、`openapi.qoder.sh`
 
 ## 预览

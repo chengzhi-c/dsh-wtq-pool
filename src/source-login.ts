@@ -114,7 +114,8 @@ export async function refreshTraeSignIn(credential: TraeCredential, fetchImpl: t
   catch { throw new Error('Trae sign-in has no authorization host') }
   // Same official suffixes `traeRegionOfHost` accepts, so a host that identifies
   // the account's region is also one this exchange may send its refresh token to.
-  const domesticHost = host.hostname === 'trae.cn' || host.hostname.endsWith('.trae.cn')
+  const domesticHost = host.hostname === 'trae.cn' || host.hostname === 'trae.com.cn'
+    || host.hostname.endsWith('.trae.cn')
     || host.hostname.endsWith('.trae.com.cn')
   const foreignHost = host.hostname === 'trae.ai' || host.hostname.endsWith('.trae.ai')
   if (host.protocol !== 'https:' || host.username || host.password || host.port
