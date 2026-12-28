@@ -489,8 +489,9 @@ async function abandonReclaim(reclaim: ReclaimClaim, cause: unknown): Promise<ne
   throw new Error('could not complete or release the lock recovery claim', { cause })
 }
 
-/** Run `work` while holding a lock file shared by every writer to the same document. */
-export async function withFileLock(lock: string, work: () => Promise<void>): Promise<void> {
+async function acquireFileLock(lock: string, wait: true): Promise<string>
+async function acquireFileLock(lock: string, wait: false): Promise<string | undefined>
+async function acquireFileLock(lock: string, wait: boolean): Promise<string | undefined> {
   await mkdir(dirname(lock), { recursive: true, mode: 0o700 })
   const deadline = Date.now() + FILE_LOCK_WAIT_MS
   // One start-time probe per pid per acquisition. The reclaim path checks the
@@ -512,6 +513,7 @@ export async function withFileLock(lock: string, work: () => Promise<void>): Pro
     if (token !== undefined) break
     const remaining = Math.max(250, deadline - Date.now())
     const current = await lockState(lock, remaining, probe)
+    if (!wait && current === 'current') return undefined
     if (current === 'stale') {
       // A terminal claim whose unlink failed would otherwise stay beside the
       // lock, and the next attempt would add another generation every 25 ms for
@@ -539,8 +541,20 @@ export async function withFileLock(lock: string, work: () => Promise<void>): Pro
   }
   await cleanupAbandonedMarkers(lock)
   await cleanupTerminalReclaims(lock)
+  return token
+}
+
+export async function tryAcquireFileLock(lock: string): Promise<(() => Promise<void>) | undefined> {
+  const token = await acquireFileLock(lock, false)
+  if (token === undefined) return undefined
+  return async () => { await releaseOwnedFile(lock, token) }
+}
+
+export async function withFileLock<T>(lock: string, work: () => T | Promise<T>): Promise<T> {
+  const token = await acquireFileLock(lock, true)
+  let result: T
   try {
-    await work()
+    result = await work()
   } catch (error: unknown) {
     // A failed release must not hide what the work itself reported: pointing at
     // the lock sends the reader looking in the wrong place, and the real cause
@@ -561,4 +575,5 @@ export async function withFileLock(lock: string, work: () => Promise<void>): Pro
   if (released !== 'released' && released !== 'missing') {
     throw new FileLockReleaseError('work completed but the credential document lock was not released')
   }
+  return result
 }

@@ -1795,17 +1795,8 @@ export class WorkBuddyAccountPool {
    * forever, so without this the same warning fired on every request.
    */
   private noRefreshWarned = new Set<string>()
-  /**
-   * Accounts a hold the pool itself decided is keeping out of rotation, and why.
-   *
-   * Separate from `cooldownUntilMs` because the two are released by different
-   * things: an upstream's rate-limit window expires on its own, while a hold
-   * ends when the condition behind it changes. The reason is recorded because
-   * the two conditions are not the same signal: a balance read finding credits
-   * again says a spent account was topped up, and it says nothing about a
-   * sign-in the upstream refuses. Releasing both on a balance meant a 401'ing
-   * account went back to the head of the queue on every probe cycle.
-   */
+  /** A balance may recover independently of a refused sign-in or a restriction. */
+  private spentHolds = new Map<string, { readonly until: number }>()
   private heldIds = new Map<string, PoolHold>()
   /**
    * Account id → when an upstream 5xx cooldown ends.
@@ -1934,6 +1925,20 @@ export class WorkBuddyAccountPool {
     return emptied
   }
 
+  /** Each depletion has its own identity, even if two deadlines coincide. */
+  spentHold(accountId: string) {
+    return this.spentHolds.get(accountId)
+  }
+
+  private cooldownUntil(id: string): number {
+    return Math.max(this.spentHolds.get(id)?.until ?? 0, this.heldIds.get(id)?.until ?? 0, this.serverCooldowns.get(id) ?? 0)
+  }
+
+  private releaseSessionHold(account: WorkBuddyAccount, hold: PoolHold): void {
+    this.heldIds.delete(account.id)
+    if (account.cooldownUntilMs <= hold.until) account.cooldownUntilMs = this.cooldownUntil(account.id)
+  }
+
   /** Remember an account's last known balance, from the panel's probe. */
   setCreditBalance(accountId: string, total: number, nearestExpiryMs?: number): void {
     if (!Number.isFinite(total) || total < 0) return
@@ -1944,53 +1949,47 @@ export class WorkBuddyAccountPool {
     } else {
       this.creditExpiries.delete(accountId)
     }
-    // A balance that is there again is the one signal that a spent account has
-    // been topped up. The hold the pool put on it for that reason is released
-    // here; without this, the account stayed out of rotation for the whole hold
-    // after the user had already fixed it, and the only way back was a manual
-    // cooldown reset. A rate-limit cooldown is NOT released: it belongs to the
-    // upstream's window, which a balance says nothing about.
+    const spent = this.spentHolds.get(accountId)
+    if (!spent || total <= 0) return
+    this.spentHolds.delete(accountId)
     const account = this.accounts.find(item => item.id === accountId)
-    if (account === undefined) return
-    const hold = this.heldIds.get(accountId)
-    if (hold === undefined) return
-    // A hold whose window has already lapsed is not holding anything: drop the
-    // record rather than leaving an id that would clear a later, unrelated
-    // cooldown the next time this balance is read.
-    if (hold.until <= Date.now()) {
-      this.heldIds.delete(accountId)
-      return
-    }
-    if (hold.reason !== 'spent' || total <= 0) return
-    this.heldIds.delete(accountId)
-    // Only the hold this record describes is released. A rate-limit cooldown
-    // that outlasts it belongs to the upstream's window and stays.
-    if (account.cooldownUntilMs > Date.now() && account.cooldownUntilMs <= hold.until) account.cooldownUntilMs = 0
+    if (!account || spent.until <= Date.now()) return
+    if (account.cooldownUntilMs <= spent.until) account.cooldownUntilMs = this.cooldownUntil(accountId)
     this.logger?.info?.(`${LOG_PREFIX}: ${accountLogTag(account.label)} has credits again; releasing the hold`)
   }
 
   /** True when a known balance has reached the floor set for this account. */
   private reserveHolds(account: WorkBuddyAccount): boolean {
-    const floor = this.storedValue(this.creditReserves, account)
-    if (floor === undefined || floor <= 0) return false
     const balance = this.creditBalances.get(account.id)
-    return balance !== undefined && balance <= floor
+    if (balance === undefined) return false
+    const floor = this.creditReserve(account)
+    return floor !== undefined && floor > 0 && balance <= floor
+  }
+
+  private accountOrId(value: string | WorkBuddyAccount) {
+    return typeof value === 'string' ? this.accounts.find(item => item.id === value) ?? value : value
   }
 
   /** Whether this account was switched off on the panel. */
-  isDisabled(accountId: string): boolean {
-    const account = this.accounts.find(item => item.id === accountId)
-    return account === undefined
-      ? this.disabledIds.has(accountId)
+  isDisabled(value: string | WorkBuddyAccount): boolean {
+    const account = this.accountOrId(value)
+    return typeof account === 'string'
+      ? this.disabledIds.has(account)
       : this.storedIdMatches(this.disabledIds, account)
   }
 
   /** The credit floor in force for one account. */
-  creditReserve(accountId: string): number | undefined {
-    const account = this.accounts.find(item => item.id === accountId)
-    return account === undefined
-      ? this.creditReserves.get(accountId)
-      : this.storedValue(this.creditReserves, account)
+  creditReserve(value: string | WorkBuddyAccount): number | undefined {
+    if (this.creditReserves.size === 0) return undefined
+    const account = this.accountOrId(value)
+    if (typeof account === 'string') return this.creditReserves.get(account)
+    const current = this.creditReserves.get(account.id)
+    if (current !== undefined) return current
+    for (const id of previousAccountIds(account.credential)) {
+      const floor = this.creditReserves.get(id)
+      if (floor !== undefined && this.legacyKeyUnique(account, id)) return floor
+    }
+    return undefined
   }
 
   /**
@@ -2011,21 +2010,10 @@ export class WorkBuddyAccountPool {
 
   /** Whether a stored id set names this account under any of its keys. */
   private storedIdMatches(stored: ReadonlySet<string>, account: WorkBuddyAccount): boolean {
+    if (stored.size === 0) return false
     if (stored.has(account.id)) return true
     return previousAccountIds(account.credential)
       .some(id => stored.has(id) && this.legacyKeyUnique(account, id))
-  }
-
-  /** A value stored under any of this account's keys; current wins. */
-  private storedValue<T>(stored: ReadonlyMap<string, T>, account: WorkBuddyAccount): T | undefined {
-    const current = stored.get(account.id)
-    if (current !== undefined) return current
-    for (const id of previousAccountIds(account.credential)) {
-      if (!this.legacyKeyUnique(account, id)) continue
-      const value = stored.get(id)
-      if (value !== undefined) return value
-    }
-    return undefined
   }
 
   /**
@@ -2062,10 +2050,11 @@ export class WorkBuddyAccountPool {
    * reach: removing it would suppress an account the user only ever added to the
    * app, and nothing on that row says so.
    */
-  ownsSignIn(accountId: string): boolean {
-    const account = this.accounts.find(item => item.id === accountId)
-    if (account === undefined || this.unknownLiveSignIn || [...this.appHeldFiles.values()].includes(accountId)) return false
-    return this.isOwnSignInPath(account.credential.sourcePath)
+  ownsSignIn(value: string | WorkBuddyAccount): boolean {
+    const account = this.accountOrId(value)
+    return typeof account !== 'string' && !this.unknownLiveSignIn
+      && this.isOwnSignInPath(account.credential.sourcePath)
+      && ![...this.appHeldFiles.values()].includes(account.id)
   }
 
   /**
@@ -2256,6 +2245,7 @@ export class WorkBuddyAccountPool {
     this.noRefreshWarned.delete(accountId)
     this.creditBalances.delete(accountId)
     this.creditExpiries.delete(accountId)
+    this.spentHolds.delete(accountId)
     this.heldIds.delete(accountId)
     this.signInTokens.delete(accountId)
     this.refusedSignIns.delete(accountId)
@@ -3072,7 +3062,7 @@ export class WorkBuddyAccountPool {
           // cooling account cooling. The rebuilt row has to carry the hold's
           // deadline too, or it becomes eligible while `activeHold` still
           // reports it held.
-          cooldownUntilMs: Math.max(0, this.heldIds.get(id)?.until ?? 0),
+          cooldownUntilMs: this.cooldownUntil(id),
           modelCooldowns: Object.create(null) as Record<string, number>,
           modelBlocks: Object.create(null) as Record<string, number>,
           rateLimitHits: 0,
@@ -3094,11 +3084,7 @@ export class WorkBuddyAccountPool {
         ? undefined
         : signInTokens.get(id)?.find(entry => !heldSignIns.includes(entry.accessToken))
       if (replaced !== undefined && hold !== undefined && heldSignIns !== undefined) {
-        this.heldIds.delete(id)
-        // Only the cooldown this record describes is released. A rate-limit
-        // window that outlasts it belongs to the upstream, and a sign-in says
-        // nothing about that window.
-        if (existing.cooldownUntilMs <= hold.until) existing.cooldownUntilMs = 0
+        this.releaseSessionHold(existing, hold)
         // The sign-in that proved it is the one to serve with, and the ones it
         // replaced stay out of the ordering below and of every later scan.
         existing.credential = replaced
@@ -3134,8 +3120,7 @@ export class WorkBuddyAccountPool {
       // later can, through the merge above.
       if (hold.heldSignIns.length === 0) continue
       if (this.signInRefused(id, account.credential.accessToken)) continue
-      this.heldIds.delete(id)
-      if (account.cooldownUntilMs > 0 && account.cooldownUntilMs <= hold.until) account.cooldownUntilMs = 0
+      this.releaseSessionHold(account, hold)
       this.logger?.info?.(`${LOG_PREFIX}: ${accountLogTag(account.label)} has a sign-in the upstream did not refuse; releasing the hold`)
     }
 
@@ -3258,19 +3243,12 @@ export class WorkBuddyAccountPool {
 
   /** All accounts, cooldown state included. */
   list(region?: WorkBuddyRegion): readonly WorkBuddyAccount[] {
-    const kept = this.accounts.filter(account => !this.storedIdMatches(this.removedIds, account))
-    if (region === undefined) return kept
-    return kept.filter(account => regionOf(account.credential.domain) === region)
+    return this.accounts.filter(account =>
+      (region === undefined || regionOf(account.credential.domain) === region)
+      && !this.storedIdMatches(this.removedIds, account))
   }
 
-  /**
-   * Why this account cannot serve a request, or null when it can.
-   *
-   * One ladder, two readers: `available` filters with it and
-   * `unavailableReason` prints its answer. Keeping them separate meant every
-   * new disqualifier had to be added in two places, and forgetting one made the
-   * panel call an account available that the rotation would never pick.
-   */
+  /** Shared by panel filtering, dispatch and the reason shown for an unavailable account. */
   private ineligible(
     account: WorkBuddyAccount,
     now: number,
@@ -3303,7 +3281,8 @@ export class WorkBuddyAccountPool {
       // sign-in clears `session`, and a vendor restriction needs the account
       // appealed. One word for all of them sent users to top up an account
       // whose chats were refused.
-      const reason = this.heldIds.get(account.id)?.reason
+      const hold = this.heldIds.get(account.id)
+      const reason = hold && hold.until > now ? hold.reason : undefined
       return reason === 'session' ? 'sign-in refused' : reason === 'restricted' ? 'restricted by the upstream' : 'on hold'
     }
     if (modelId !== undefined && (account.modelBlocks[modelId] ?? 0) > now) return 'plan'
@@ -3335,9 +3314,11 @@ export class WorkBuddyAccountPool {
    * reported instead. Null when no hold applies or the hold has run out.
    */
   activeHold(accountId: string): { reason: PoolHoldReason; untilMs: number } | null {
+    const now = Date.now()
     const hold = this.heldIds.get(accountId)
-    if (hold === undefined || hold.until <= Date.now()) return null
-    return { reason: hold.reason, untilMs: hold.until }
+    if (hold && hold.until > now) return { reason: hold.reason, untilMs: hold.until }
+    const spent = this.spentHolds.get(accountId)
+    return spent && spent.until > now ? { reason: 'spent', untilMs: spent.until } : null
   }
   /**
    * Why this account is not being served right now, for a caller that has to
@@ -3380,48 +3361,50 @@ export class WorkBuddyAccountPool {
     excludeIds?: ReadonlySet<string>,
   ): Promise<WorkBuddyAccount | undefined> {
     const signal = this.scanAbort.signal
-    const eligibleNow = (): WorkBuddyAccount[] => {
-      const list = this.available(Date.now(), modelId, region)
-      return excludeIds === undefined ? list : list.filter(item => !excludeIds.has(item.id))
+    const canServe = (account: WorkBuddyAccount, now: number) =>
+      !excludeIds?.has(account.id) && this.ineligible(account, now, modelId, region) === null
+    const eligibleNow = (remaining?: ReadonlySet<string>) => {
+      const now = Date.now()
+      return this.accounts.filter(account =>
+        (remaining === undefined || remaining.has(account.id)) && canServe(account, now))
     }
-    if (this.accounts.length === 0) await this.scan()
-    if (signal.aborted) return undefined
     let pool = eligibleNow()
     if (pool.length === 0) {
       await this.scan()
       if (signal.aborted) return undefined
       pool = eligibleNow()
     }
-    if (pool.length === 0) return undefined
 
-    // A manual choice overrides automatic distribution, but never cooldowns.
-    const remaining = new Set(pool.map(account => account.id))
-    while (remaining.size > 0) {
-      const account = this.pickPreferred(pool, region) ?? this.pick(pool, region)
+    let remaining: Set<string> | undefined
+    while (true) {
+      const account = this.pick(pool, region, 'acquire')
       if (account === undefined) return undefined
-      remaining.delete(account.id)
       await this.ensureFresh(account)
       if (signal.aborted) return undefined
-      // Every refresh can race a disable, removal or cooldown, including a fallback's.
-      const eligible = eligibleNow()
-      if (eligible.includes(account)) {
-        return account
-      }
-      pool = eligible.filter(item => remaining.has(item.id))
+      // A refresh can race a replacement, disable or cooldown, including on retries.
+      if (this.accounts.includes(account) && canServe(account, Date.now())) return account
+
+      // Include accounts enabled during refresh, then keep retries bounded to this roster.
+      remaining ??= new Set(this.accounts.map(item => item.id))
+      remaining.delete(account.id)
+      if (remaining.size === 0) return undefined
+      pool = eligibleNow(remaining)
     }
-    return undefined
   }
 
-  private pickPreferred(pool: readonly WorkBuddyAccount[], region?: WorkBuddyRegion): WorkBuddyAccount | undefined {
-    const preferredId = this.preferredIdFor(region)
-    if (preferredId === undefined || !this.accounts.some(account => account.id === preferredId)) return undefined
-    return pool.find(account => account.id === preferredId) ?? this.successor(pool, preferredId)
-  }
-
-  private pick(pool: WorkBuddyAccount[], region?: WorkBuddyRegion): WorkBuddyAccount | undefined {
-    if (this.distribution === 'expiry') return this.pickByExpiry(pool)
-    const account = this.distribution === 'round-robin' ? this.successor(pool, this.lastServedFor(region)) : pool[0]
-    if (account !== undefined && this.distribution === 'round-robin') this.setLastServed(region, account.id)
+  private pick(
+    pool: readonly WorkBuddyAccount[],
+    region: WorkBuddyRegion | undefined,
+    mode: 'acquire' | 'preview',
+  ): WorkBuddyAccount | undefined {
+    if (pool.length === 0) return undefined
+    const preferred = this.preferredAccount(region)
+    if (preferred) return pool.find(account => account.id === preferred.id) ?? this.successor(pool, preferred.id)
+    if (this.distribution === 'expiry') return pickSoonestExpiry(pool, this.creditExpiries, Date.now())
+    if (this.distribution !== 'round-robin') return pool[0]
+    const key = region ?? ''
+    const account = this.successor(pool, this.lastServed.get(key))
+    if (mode === 'acquire' && account) this.lastServed.set(key, account.id)
     return account
   }
 
@@ -3435,7 +3418,6 @@ export class WorkBuddyAccountPool {
    * accounts behind the skipped one never served.
    */
   private successor(pool: readonly WorkBuddyAccount[], previous: string | undefined): WorkBuddyAccount | undefined {
-    if (pool.length === 0) return undefined
     const start = previous === undefined ? -1 : this.accounts.findIndex(account => account.id === previous)
     if (start === -1) return pool[0]
     const present = new Set(pool.map(account => account.id))
@@ -3446,26 +3428,9 @@ export class WorkBuddyAccountPool {
     return pool[0]
   }
 
-  /** The last account served through one region; absent regions share one. */
-  private lastServedFor(region?: WorkBuddyRegion): string | undefined {
-    return this.lastServed.get(region ?? '')
-  }
-
-  private setLastServed(region: WorkBuddyRegion | undefined, accountId: string): void {
-    this.lastServed.set(region ?? '', accountId)
-  }
-
-  private pickByExpiry(pool: readonly WorkBuddyAccount[]): WorkBuddyAccount | undefined {
-    return pickSoonestExpiry(pool, this.creditExpiries, Date.now())
-  }
-
   /** Next account for the panel and composer, without advancing the rotation. */
   preview(eligible: readonly WorkBuddyAccount[], region?: WorkBuddyRegion): WorkBuddyAccount | undefined {
-    if (eligible.length === 0) return undefined
-    const preferred = this.pickPreferred(eligible, region)
-    if (preferred !== undefined) return preferred
-    if (this.distribution === 'expiry') return this.pickByExpiry(eligible)
-    return this.distribution === 'round-robin' ? this.successor(eligible, this.lastServedFor(region)) : eligible[0]
+    return this.pick(eligible, region, 'preview')
   }
 
   /** Prefer one billing account per gateway; undefined restores automatic use. */
@@ -3482,16 +3447,17 @@ export class WorkBuddyAccountPool {
    * that could never be handed out, so automatic distribution silently served
    * another account while the panel named the old one.
    */
-  private preferredIdFor(region?: WorkBuddyRegion): string | undefined {
+  private preferredAccount(region?: WorkBuddyRegion): WorkBuddyAccount | undefined {
     const stored = this.preferredIds.get(region)
     if (stored === undefined) return undefined
-    if (this.accounts.some(account => account.id === stored)) return stored
+    const current = this.accounts.find(account => account.id === stored)
+    if (current) return current
     const claimants = this.accounts.filter(item =>
       (region === undefined || regionOf(item.credential.domain) === region)
       && previousAccountIds(item.credential).includes(stored))
     // An old nickname-only key can name more than one identity-less sign-in;
     // picking the first would silently pin the wrong account.
-    return claimants.length === 1 && claimants[0] !== undefined ? claimants[0].id : stored
+    return claimants.length === 1 ? claimants[0] : undefined
   }
 
   /**
@@ -3503,27 +3469,24 @@ export class WorkBuddyAccountPool {
    * served another account.
    */
   resolvedPreferredId(region?: WorkBuddyRegion): string | undefined {
-    return this.preferredIdFor(region)
+    return this.preferredAccount(region)?.id ?? this.preferredIds.get(region)
+  }
+
+  // A spent or reserved account still needs balance reads to detect a top-up.
+  private enabledAccount(accountId: string): WorkBuddyAccount | undefined {
+    const account = this.accounts.find(item => item.id === accountId)
+    if (account && !this.isDisabled(account) && !this.storedIdMatches(this.removedIds, account)) return account
   }
 
   /**
-   * Refresh one account after a session-dead upstream answer, ignoring the
-   * stored expiry: a revocation does not rewrite it. False when the access
-   * token is unchanged, so the caller stops retrying the same dead token.
-   */
-  async refreshAccount(accountId: string): Promise<boolean> {
-    return await this.refreshAccountOutcome(accountId) === 'refreshed'
-  }
-
-  /**
-   * The same refresh, keeping a refusal apart from a failure.
+   * Refresh after a session-dead answer, keeping a refusal apart from a failure.
    *
    * The caller needs the difference: only the upstream turning the sign-in down
    * justifies a six-hour hold, while a timeout or an unreachable host says
    * nothing about the token and must leave the account in rotation.
    */
   async refreshAccountOutcome(accountId: string): Promise<'refreshed' | 'refused' | 'failed'> {
-    const account = this.accounts.find(item => item.id === accountId)
+    const account = this.enabledAccount(accountId)
     if (account === undefined) return 'failed'
     const previous = account.credential.accessToken
     // A read the upstream just refused is the proof the session is dead. With
@@ -3574,7 +3537,7 @@ export class WorkBuddyAccountPool {
    * answer it.
    */
   async readAfterRefresh<T>(accountId: string, read: (credential: WorkBuddyCredential) => Promise<T>): Promise<T> {
-    const account = this.accounts.find(item => item.id === accountId)
+    const account = this.enabledAccount(accountId)
     if (account === undefined) throw new Error(`${LOG_PREFIX}: no account ${accountId} to read for`)
     if (this.activeHold(accountId)?.reason === 'session') throw new Error(REFUSED_SIGN_IN_MESSAGE)
     let credential = account.credential
@@ -3585,6 +3548,7 @@ export class WorkBuddyAccountPool {
       // Another read may have renewed this token while its refusal was pending.
       const outcome = account.credential.accessToken !== credential.accessToken
         ? 'refreshed' : await this.refreshAccountOutcome(accountId)
+      if (this.enabledAccount(accountId) !== account) throw error
       if (outcome === 'refreshed') {
         credential = account.credential
         try {
@@ -3672,6 +3636,7 @@ export class WorkBuddyAccountPool {
    */
   async ensureFresh(account: WorkBuddyAccount, forced = false): Promise<KeepAliveOutcome> {
     if (this.client === undefined) return 'fresh'
+    if (this.isDisabled(account)) return 'fresh'
     if (this.refreshBlockedIds.has(account.id)) return 'fresh'
     const credential = account.credential
     const issuedAt = credential.lastRefreshAtMs ?? 0
@@ -3699,6 +3664,7 @@ export class WorkBuddyAccountPool {
         return 'noToken'
       }
       try {
+        if (this.isDisabled(account)) return 'fresh'
         const outcome = await this.client!.refreshToken(credential)
         // A desktop re-login during the refresh supersedes this response; so
         // does a delete, which drops the account object from the roster. The
@@ -3783,10 +3749,7 @@ export class WorkBuddyAccountPool {
         // contradicts.
         const sessionHold = this.heldIds.get(account.id)
         if (sessionHold !== undefined && sessionHold.reason === 'session') {
-          this.heldIds.delete(account.id)
-          // Only the cooldown this hold wrote is cleared; one that outlasts it
-          // belongs to the upstream's own window and stays.
-          if (account.cooldownUntilMs > Date.now() && account.cooldownUntilMs <= sessionHold.until) account.cooldownUntilMs = 0
+          this.releaseSessionHold(account, sessionHold)
           this.logger?.info?.(`${LOG_PREFIX}: ${accountLogTag(account.label)} refreshed again; releasing the refused sign-in hold`)
         }
         this.logger?.info?.(`${LOG_PREFIX}: refreshed token for ${accountLogTag(account.label)}`)
@@ -3876,16 +3839,12 @@ export class WorkBuddyAccountPool {
       return
     }
     account.cooldownUntilMs = Math.max(account.cooldownUntilMs, until)
-    // The server window, not the merged deadline: a longer balance hold must not
-    // turn this mark into a reason that outlives the server fault by hours.
-    if (failure === 'server' && hold === false) this.serverCooldowns.set(account.id, until)
-    else this.serverCooldowns.delete(account.id)
-    // Recorded only for the account-wide hold, which is the only shape a balance
-    // read can release: a per-model cooldown belongs to the upstream's window.
-    // A live `session` hold keeps both its reason and the sign-in that caused it
-    // when another reason lands on top, because only a new sign-in clears that
-    // one; relabelling it here handed its release to a balance read.
-    if (holdReason !== undefined) {
+    // Concurrent replies can impose different deadlines. A top-up only removes the spent one.
+    if (failure === 'server' && hold === false) {
+      this.serverCooldowns.set(accountId, Math.max(until, this.serverCooldowns.get(accountId) ?? 0))
+    } else if (holdReason === 'spent') {
+      this.spentHolds.set(accountId, { until: Math.max(until, this.spentHolds.get(accountId)?.until ?? 0) })
+    } else if (holdReason !== undefined) {
       const prior = this.heldIds.get(accountId)
       const carried = prior !== undefined && prior.until > now && prior.reason === 'session' ? prior : undefined
       const reason = carried?.reason ?? holdReason
@@ -3940,6 +3899,7 @@ export class WorkBuddyAccountPool {
       account.rateLimitStreak = 0
       account.rateLimitStreakAtMs = 0
     }
+    this.spentHolds.clear()
     this.heldIds.clear()
     this.refusedSignIns.clear()
     this.serverCooldowns.clear()

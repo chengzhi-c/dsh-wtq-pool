@@ -10,7 +10,7 @@
 
 <p align="center"><sub>DeepSeek Harness edition · <a href="https://github.com/chengzhi-c/pi-desktop-wtq-pool">PI-Desktop edition</a></sub></p>
 
-<p align="center"><b>Use local WorkBuddy, Trae and Qoder accounts in DeepSeek Harness and switch accounts when one becomes unavailable.</b></p>
+<p align="center"><b>Use WorkBuddy, Trae and Qoder accounts and Doubao Work models in DeepSeek Harness.</b></p>
 
 <p align="center">
   <b>English</b> | <a href="README.md">简体中文</a>
@@ -19,8 +19,10 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#usage">Usage</a> ·
+  <a href="#doubao-work">Doubao Work</a> ·
   <a href="#features">Features</a> ·
   <a href="#settings">Settings</a> ·
+  <a href="#preview">Preview</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/chengzhi-c/dsh-wtq-pool/issues">Issues</a>
 </p>
@@ -35,11 +37,11 @@
 
 > This project is for educational use only. Unofficial clients may trigger account restrictions. Review the risks and the relevant service terms before use.
 
-The plugin registers providers separately by vendor and region. When an account is rate-limited, out of credits or signed out, requests switch accounts according to that source's rules.
+WTQ Pool groups models by source and region. WorkBuddy, Trae, Qoder and Doubao Work can select accounts according to their usage mode, or use a specified account.
 
 ## Install
 
-Supports DeepSeek Harness `0.2.0`, `0.2.2`, the `0.2.3` series starting at `0.2.3-alpha.2`, and the `0.3` series starting at `0.3.0-rc.1`, including prereleases allowed by `engines.dsh`. The plugin requires Node `^22.19.0 || >=24.0.0`. The DSH `0.3` series requires Node `^24.22.3 || >=26.13.1`.
+Supports DeepSeek Harness `0.2.0`, `0.2.2`, the `0.2.3` series starting at `0.2.3-alpha.2`, the `0.3` series starting at `0.3.0-rc.1`, and the `0.4` series starting at `0.4.0-rc.1`. The plugin itself requires Node `^22.19.0 || >=24.0.0`.
 
 ### Desktop app
 
@@ -88,20 +90,34 @@ Files in `signins/` (WorkBuddy) and `source-signins/` (Trae/Qoder) contain usabl
 
 ### Panel
 
-**Account pool** manages sign-ins and account status. **Models** controls published models and display options. **Connection check** reports gateways, catalogues, addresses and host registration. **Growth centre** manages WorkBuddy rewards.
+Open the WTQ Pool card on **Plugins** or choose **Configure** beside the plugin. Select a source, then a tab. WorkBuddy, Trae and Qoder each have separate China and Global switches. Use Left, Right, Home or End to move between tabs and Enter or Space to open one.
 
-Automatic check-in supports domestic WorkBuddy and Trae accounts, is off by default, runs at 09:00 Beijing time and can be changed in the panel. Desktop and saved Trae accounts share the device by default. Enable per-account check-in to give each account its own stable device ID. Check-in and **Run now** may use make-up cards or lottery draws.
+- **Pool** lets you choose an account, set its usage mode and inspect credits and expiry dates. Expand a WorkBuddy credit balance to set a reserve. Enter `0` to clear it. Under **Refresh sign-ins**, **Refresh now** renews plugin-managed WorkBuddy sign-ins issued at least six hours ago or expiring within five minutes. Desktop apps renew their own sign-ins.
+- **Models** has separate searches for the catalogue and selected models. The header checkbox changes only the filtered rows. Use **Fetch list** for WorkBuddy or **Refresh models** for Doubao Work. Under **Advanced**, edit display aliases, context windows, output budgets, thinking levels and image input. Keep at least one model enabled. If another window changes the same setting, the panel keeps your draft and reports a conflict. **Discard changes** loads the saved values.
+- **Connection check** runs on first entry. It reports accounts, models, listening and published gateway addresses, and host registration. Run it again after changing settings, expand **Details** or copy the report.
+- **Growth centre** is available under WorkBuddy. **Read state** refreshes rewards. Expand an account to view streak tiers and the monthly calendar. Green marks active days and gray marks inactive days. Claim streak rewards or use a make-up card on a missed day. Domestic accounts can also choose a destination, dispatch a trip, claim travel credits and draw a prize. **Run now** handles travel and growth rewards in one pass.
 
-**Refresh now** renews plugin-managed WorkBuddy sign-ins issued at least six hours ago or expiring within five minutes; the desktop app renews sign-ins it manages.
+### Daily check-in and rewards
 
-Expand an account in the growth centre to see this month’s login status. Green marks active days and gray marks inactive days. Hover over a day to see its date. The growth centre supports streak and travel rewards, destination selection, a single lottery draw and make-up check-ins. **Run now** handles cat travel and growth rewards in one pass. Actions that spend cards, trips or lottery chances require confirmation. Feature availability varies by region.
+Domestic WorkBuddy, domestic Trae desktop and saved accounts, and Doubao Work support individual check-in. **Check in every account** collects daily rewards for the current source only. Trae allows one claim per device each day. **Per-account check-in** gives each account a stable device ID of its own.
+
+Scheduled check-in is off by default. The default time is 09:00 Beijing time. To set multiple hours, enter a list such as `9,21` and save it beside the time field. Scheduled runs include daily check-in and domestic WorkBuddy growth rewards. With domestic WorkBuddy enabled, **Run now** also handles international WorkBuddy growth rewards. **Recent results** lists claims, skips and failures by source. The panel asks for confirmation when you enable the schedule, start a full run or spend a card, trip or draw.
+
+## Doubao Work
+
+Click **Add account** and sign in on the official page with a QR code or verification code. Adding an account and daily check-in require a Chromium browser such as Chrome or Edge on this computer. Set `DOUBAO_BROWSER_PATH` to choose a browser. The plugin verifies the account and encrypts the saved sign-in. Expand the account card to see usage limits and today’s check-in reward. Expand the balance for credit categories and expiry dates. **Refresh credits** updates the figures. Click **Check in** to claim it or **Recheck** to verify a pending claim. **Check in every account** beside the source heading claims the reward for every account. Existing accounts can still use the models they already support, chat, and credit queries while the browser is temporarily unavailable.
+
+Doubao Work supports dialogue and work-task models and Harness tool calls. Under **Models**, click **Refresh models**, select the models you want and save. Each account has its own settings. Under **Advanced**, set an alias and default thinking level, override image input and adjust the context window and output budget independently; image support is detected from the model catalog by default. Work-task models use Doubao's work-task protocol for multi-step work. Harness tools run local file and command operations on the user's computer. With tools enabled, reasoning can stream as it arrives. The plugin checks tool calls in the initial reply before displaying the text. If it asks the model to correct a call, only the revised reply text is shown. Harness receives validated calls for execution. Switching between dialogue and task modes starts a new Doubao conversation with the current context. Settings for models that are temporarily offline are restored when they return. The budget is a length hint and replies may exceed it. The Models page edits the selected account’s settings and shows that account in the heading.
+
+Under **Use credits from**, choose one Doubao Work account or select **Automatic (follow account usage)** to distribute requests through the account pool using the source’s configured distribution. Automatic mode publishes the union of models enabled on each account, and each request uses the target account’s own model settings. A conversation stays with its original account. After switching accounts, start a new conversation or switch back to resume an earlier one.
 
 ## Features
 
-- Sort accounts by token expiry, credit balance or name in either direction. Select a row for details, or expand and collapse the entire region at once.
-- Account distribution: priority, round robin and expiring credits first. Priority starts at the selected account, proceeds downward and wraps to the top.
-- Composer credits show the current account's balance. Click the balance to switch accounts.
-- Each model group publishes up to 64 models; catalogues refresh on demand and gateways return SSE `chat.completion.chunk` responses.
+- Sort accounts by credit balance or name. WorkBuddy, Trae and Qoder also support sorting by token expiry. Select a row for details, or expand and collapse all accounts at once.
+- Under **Account usage**, choose **Priority**, **Round-robin** or **Expiring credits first**. Priority starts at the selected account, proceeds down the list and wraps to the top.
+- For WorkBuddy, Trae, Qoder and Doubao Work, click the credit balance in the composer to switch accounts. With multiple Doubao accounts, the balance previews the account for a new chat. Choose **Enable & switch** to enable the selected model on another account, or **Auto-select** to resume pool routing.
+- Doubao Work publishes dialogue and work-task models from the account catalogue. Each model uses its listed request mode.
+- WorkBuddy, Trae and Qoder publish up to 64 models per group and stream replies over SSE. Doubao Work lists models enabled for the selected account, or the union of enabled models in automatic account-pool mode.
 
 ### Failover and recovery
 
@@ -119,7 +135,7 @@ Trae/Qoder cooldowns default to 60 seconds and can be set up to 24 hours. WorkBu
 
 ## Settings
 
-Edit settings on the plugin page or DSH settings page: source switches, WorkBuddy distribution, cooldowns, automatic check-in and composer credits. Complete definitions and defaults are in the [settings source](https://github.com/chengzhi-c/dsh-wtq-pool/blob/main/src/index.ts).
+All four sources and **Composer credits** are on by default. Account usage defaults to **Priority** and the rate-limit cooldown defaults to 60 seconds. Toggle sources and composer credits in **Pool**. Adjust the cooldown in DSH settings. See the [settings source](https://github.com/chengzhi-c/dsh-wtq-pool/blob/main/src/index.ts) for the complete list and defaults.
 
 ## Ports
 
@@ -133,9 +149,15 @@ If a preferred port is occupied, the gateway uses an ephemeral port and runtime 
 
 ## Privacy and data
 
-The plugin sends conversation content to the selected vendor and does not save local chat history. Requests also carry the selected vendor's account and device identifiers (account uid, machine id, device id), as the vendor's own desktop client does. On macOS, reading a Qoder sign-in accesses the login Keychain and may prompt for access.
+The plugin sends conversation content to the selected vendor. Direct requests from the Doubao Work adapter include the Harness application name and version in the User-Agent header.
 
-Gateways listen only on `127.0.0.1`, but local processes and OS users can still call them and spend account quota. Sign-in files and token archives have no additional encryption and rely on OS file permissions; restrict the plugin data directory ACL on Windows.
+Doubao Work exposes only allowlisted local Harness tools declared with a unique name for the current turn. When tools are enabled, their names, descriptions, parameter JSON Schemas, and annotations inside them such as defaults, examples, and comments are sent to `www.doubao.com` so the model can select and populate tools. Do not place credentials or unrelated internal information in those fields.
+
+Doubao Work stores conversation links locally in `doubao-work/conversations/conversation-bindings.json` to resume Harness conversations on Doubao Work. It does not store message bodies. The file contains local Harness session IDs, account IDs, the Doubao user ID, cloud conversation/section/local-conversation IDs, message indexes, and HMAC-SHA256 digests of context messages, tool definitions and system signatures keyed by the current account’s `sessionid` or `sessionid_ss` cookie. The plain JSON file relies on local permissions for the plugin data directory. DSH handles host-session deletion without a plugin callback, so the local ownership marker persists. Deleting an account clears the saved sign-in, model settings, cloud conversation identifiers and context digests. Existing bindings retain only the local Harness session ID and account ID. To delete cloud conversations, use the Doubao client or website.
+
+Requests also carry the selected vendor's account and device identifiers (account uid, machine id, device id). Doubao task requests also include the computer name and the absolute path of a temporary workspace, which may contain the system username. Doubao Work model, chat, credit and check-in requests use the saved browser session at `www.doubao.com`. Its official sign-in page uses `accounts.doubao.com` and `www.doubao.com`. Generation stops on `710022004`. Check the official Doubao site for verification prompts. Account, model catalog and credit queries can retry once through a temporary official page. That browser profile is deleted after the request. Check-in runs in a separate Chromium profile. Set `DOUBAO_BROWSER_PATH` to use a specific browser. Image bytes use Doubao's temporary STS credentials and are sent only to hosts under `byteimg.com`, `bytedance.com`, `bytedancevod.com`, `bytecdn.cn`, `volces.com`, or `doubao.com`. On macOS, reading a Qoder sign-in accesses the login Keychain and may prompt for access.
+
+Gateways listen only on `127.0.0.1`, but local processes and OS users can still call them and spend account quota. WorkBuddy, Trae and Qoder sign-in files and token archives have no additional encryption and rely on OS file permissions; restrict the plugin data directory ACL on Windows. Doubao Work sessions are stored in `doubao-work/state.json`, protected with current-user DPAPI on Windows and AES-256-GCM with a local key file on other systems. Protect the whole plugin data directory.
 
 The data directory is `~/.dsh/dsh-wtq-pool/`, or `$DSH_HOME/dsh-wtq-pool/` when `DSH_HOME` is set. `signins/`, `source-signins/` and `credentials-archive.json` contain usable sign-in tokens; filenames may include billing identity. Archives remain for 30 days after the later recorded access or refresh expiry; records without an expiry are cleared when deleted.
 
@@ -144,14 +166,17 @@ WorkBuddy panel **Delete** removes a plugin-owned sign-in and its archive entry 
 - WorkBuddy: `copilot.tencent.com`, `www.codebuddy.cn`, `www.codebuddy.ai`, `www.workbuddy.ai`
 - Trae: renewal uses the credential’s HTTPS `trae.cn` / `trae.com.cn` / `trae.ai` domain or subdomain; chat and usage use `api.trae.cn`, `solo.trae.cn`, `trae-api-cn.mchost.guru`, `coresg-normal.trae.ai`, `growsg-normal.trae.ai`
 - Qoder: browser authorization uses `qoder.cn` / `qoder.com`; token and model requests use `gateway.qoder.com.cn`, `openapi.qoder.com.cn`, `api3.qoder.sh`, `openapi.qoder.sh`
+- Doubao Work: official sign-in uses `accounts.doubao.com` and `www.doubao.com`; model, chat, credit, check-in and image metadata requests use `www.doubao.com`; image bytes are uploaded only to `byteimg.com`, `bytedance.com`, `bytedancevod.com`, `bytecdn.cn`, `volces.com` or `doubao.com`
 
 ## Preview
 
-![Account pool](https://github.com/chengzhi-c/dsh-wtq-pool/raw/main/docs/preview-pool.png)
+[Light preview](https://chengzhi-c.github.io/dsh-wtq-pool/?lang=en) · [Dark preview](https://chengzhi-c.github.io/dsh-wtq-pool/?lang=en&theme=dark)
 
-![Growth centre](https://github.com/chengzhi-c/dsh-wtq-pool/raw/main/docs/preview-growth.png)
+The preview loads the actual panel with sample accounts, credits, check-ins, model settings and connection reports. Reload to reset. Use the installed plugin for sign-in, file imports and account switching from the composer. To preview locally, run `node docs/serve.cjs` at the repository root and open the [local preview](http://127.0.0.1:8124/?lang=en).
 
-The [live preview](https://chengzhi-c.github.io/dsh-wtq-pool/) runs the actual panel code with demo data.
+![WorkBuddy account pool](https://github.com/chengzhi-c/dsh-wtq-pool/raw/main/docs/preview-pool.png)
+
+![WorkBuddy growth centre](https://github.com/chengzhi-c/dsh-wtq-pool/raw/main/docs/preview-growth.png)
 
 ## Development
 
@@ -176,8 +201,6 @@ pnpm test
 | [eghrhegpe/dsh-connect-qoder](https://github.com/eghrhegpe/dsh-connect-qoder) | Qoder protocol |
 | [ardeyouxipianyi/workbuddy2api-hub](https://github.com/ardeyouxipianyi/workbuddy2api-hub) | Growth centre, account retention and international activity reports |
 
-Copyright and license notices for ported code shipped with the plugin are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Other projects are listed as references.
-
 ## License
 
-This project is licensed under MIT; see [LICENSE](./LICENSE). Third-party notices for ported code shipped with the plugin are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+This project is licensed under MIT; see [LICENSE](./LICENSE).

@@ -8,32 +8,25 @@
 (function () {
   const iso = (days) => new Date(Date.now() + days * 86400000).toISOString()
   const ms = (days) => Date.now() + days * 86400000
+  const doubaoModel = {
+    contextWindow: 300000, nativeContextWindow: 300000, maxContextWindow: 1000000,
+    maxTokens: 8192, nativeMaxOutputTokens: 8192, outputBudgetCeiling: 1000000,
+    images: false, tools: true,
+    contextLengthOptions: [
+      { key: '256k', name: '256K', tokens: 256000 }, { key: '300k', name: '300K', tokens: 300000 }, { key: '1m', name: '1M', tokens: 1000000 },
+    ],
+  }
 
   const state = {
-    sources: { workbuddy: true, trae: true, qoder: true },
+    enabled: true,
+    sources: { workbuddy: true, trae: true, qoder: true, doubao: true },
     disabledRegions: [],
     unpublishedDeclarations: [],
     modelCap: 64,
     distribution: 'priority',
     showComposerPoints: true,
-    autoCheckin: {
-      enabled: true,
-      hours: [9],
-      last: {
-        slot: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' }) + 'T09',
-        claimed: 3,
-        at: iso(-0.2),
-        travel: { departed: 2, claimed: 2, failed: 0, credit: 18 },
-        growth: {
-          streak: 1, credit: 128, failed: 0,
-          detail: { accounts: 4, makeup: 1, activity: 4, streak: 1, lottery: 2, failed: 0 },
-        },
-        trae: { claimed: 1, skipped: 0, failed: 0 },
-      },
-    },
-    // The keep-alive is a duty of its own, reported on its own card: what its
-    // last run did and when. It sits beside the check-in in the status document
-    // rather than inside it, the same way the panel draws it.
+    autoCheckin: { enabled: false, hours: [9], perAccountDevice: false },
+
     keepAlive: {
       at: iso(-0.05),
       refreshed: 2,
@@ -41,8 +34,6 @@
       failed: 0,
       noToken: 0,
     },
-    // A completed growth read, so the centre shows its figures instead of
-    // asking the reader to press "read" in a still screenshot.
     growth: {
       readEpoch: 0,
       read: {
@@ -50,11 +41,11 @@
         accounts: 5,
         failed: 0,
         rows: [
-          { id: 'wb-cn-1', label: 'lin.cn@example.com', region: 'cn', makeupCards: 2, lottery: 1 },
-          { id: 'wb-cn-2', label: 'du.cn@example.com', region: 'cn', makeupCards: 0, lottery: 1 },
-          { id: 'wb-cn-3', label: 'wu.cn@example.com', region: 'cn', makeupCards: 1, lottery: 0 },
-          { id: 'wb-cn-4', label: 'qi.cn@example.com', region: 'cn', makeupCards: 0, lottery: 0, failed: true },
-          { id: 'wb-global-1', label: 'lin.ai@example.com', region: 'global', makeupCards: 1, lottery: 0 },
+          { id: 'wb-cn-1', region: 'cn', makeupCards: 2, lottery: 1 },
+          { id: 'wb-cn-2', region: 'cn', makeupCards: 0, lottery: 1 },
+          { id: 'wb-cn-3', region: 'cn', makeupCards: 1, lottery: 0 },
+          { id: 'wb-cn-4', region: 'cn', makeupCards: 0, lottery: 0, failed: true },
+          { id: 'wb-global-1', region: 'global', makeupCards: 1, lottery: 0 },
         ],
       },
     },
@@ -73,7 +64,7 @@
     accounts: [
       {
         id: 'wb-cn-1',
-        label: 'lin.cn@example.com',
+        label: '工作账号',
         region: 'cn',
         expiresAt: iso(0.02),
         cooling: false,
@@ -84,10 +75,10 @@
         creditReserve: 2000,
         credits: {
           total: 18320,
-          expiringSoon: 1200,
+          expiringSoon: 3200,
           nearestExpiryMs: ms(2),
           packages: [
-            { nameKey: 'credits.planQuota', remain: 14200, size: 20000, monthly: true, refreshAtMs: ms(21) },
+            { nameKey: 'credits.planQuota', remain: 15120, size: 20000, monthly: true, refreshAtMs: ms(21) },
             { nameKey: 'credits.addOnQuota', remain: 3200, size: 3200, expiresAtMs: ms(2) },
           ],
         },
@@ -104,7 +95,7 @@
       },
       {
         id: 'wb-cn-2',
-        label: 'du.cn@example.com',
+        label: '项目账号',
         region: 'cn',
         // Signed in from the panel rather than the desktop app: this is what
         // draws the delete action beside the switch.
@@ -125,7 +116,7 @@
       },
       {
         id: 'wb-cn-3',
-        label: 'wu.cn@example.com',
+        label: '备用账号',
         region: 'cn',
         expiresAt: iso(6),
         cooling: true,
@@ -140,7 +131,7 @@
       },
       {
         id: 'wb-cn-4',
-        label: 'qi.cn@example.com',
+        label: '测试账号',
         region: 'cn',
         // A sign-in the upstream refused. Its own expiry still reads as weeks
         // away: the upstream revokes the session without rewriting the token's
@@ -161,7 +152,7 @@
       },
       {
         id: 'wb-global-1',
-        label: 'lin.intl@example.com',
+        label: '国际账号',
         region: 'global',
         expiresAt: iso(9),
         cooling: false,
@@ -218,11 +209,11 @@
     },
 
     trae: {
-      distribution: 'round-robin',
+      distribution: 'priority',
       preferred: { cn: '', ai: '' },
       accounts: [
         {
-          id: 'trae-cn-1', label: 'Trae CN', region: 'cn', app: 'Trae CN', email: 'lin.cn@example.com',
+          id: 'trae-cn-1', label: 'Trae CN', region: 'cn', app: 'Trae CN',
           expiresAt: ms(3), expired: false, managed: true, local: true,
           usage: {
             credits: {
@@ -236,7 +227,7 @@
           checkin: { active: true, todayCheckedIn: false, deviceCheckedIn: false, amount: 100, unit: 'credits' },
         },
         {
-          id: 'trae-ai-1', label: 'Trae International', region: 'ai', app: 'Trae', email: 'lin.intl@example.com',
+          id: 'trae-ai-1', label: 'Trae International', region: 'ai', app: 'Trae', local: true,
           expiresAt: ms(8), expired: false,
           usage: { plan: { name: 'Pro', inTrial: false } },
           checkin: { active: false, todayCheckedIn: false, deviceCheckedIn: false },
@@ -272,7 +263,7 @@
     },
 
     qoder: {
-      distribution: 'expiry',
+      distribution: 'priority',
       preferred: { cn: '', global: '' },
       accounts: [
         {
@@ -288,7 +279,7 @@
           },
         },
         {
-          id: 'qoder-global-1', label: 'Qoder Global', region: 'global', expiresAt: ms(5), expired: false,
+          id: 'qoder-global-1', label: 'Qoder Global', region: 'global', expiresAt: ms(5), expired: false, local: true,
           usage: { plan: { name: 'Trial', inTrial: true } },
         },
       ],
@@ -316,47 +307,78 @@
         },
       ],
     },
+
+    doubao: {
+      enabled: true, automatic: false, distribution: 'priority', modelRevision: 0, checkinSupported: true,
+      login: { state: 'idle', message: '' }, activeAccountId: 'doubao-1', error: '',
+      accounts: [
+        {
+          id: 'doubao-1', label: '豆包主账号', source: 'browser', active: true,
+          quota: { available: 380, expiringSoon: 30, updatedAt: iso(0), windows: [
+            { name: '5 小时额度', category: '会员', limit: true, remaining: 78, total: 100, unit: '%', rolling: true, resetAt: iso(0.125) },
+            { name: '月度积分', category: '会员', remaining: 350, total: 500, resetAt: iso(21) },
+            { name: '签到奖励', category: '活动赠送', remaining: 30, total: 30, resetAt: iso(2) },
+          ] },
+          checkin: { status: 'success', reward: 30 },
+        },
+        {
+          id: 'doubao-2', label: '豆包备用账号', source: 'browser', active: false,
+          quota: { available: 120, updatedAt: iso(0), windows: [{ name: '创作积分', category: '创作额度包', remaining: 120, total: 200, resetAt: iso(9) }] },
+          checkin: { status: 'pending', reward: 20 },
+        },
+      ],
+      models: [
+        { ...doubaoModel, id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', enabled: true,
+          reasoning: true, nativeThinkingLevels: ['off', 'low', 'medium', 'high'], defaultThinkingLevel: 'medium' },
+        { ...doubaoModel, id: 'deepseek-v4.1-flash-task', name: 'DeepSeek V4.1 Flash (任务)', enabled: false,
+          reasoning: true, nativeThinkingLevels: ['off', 'low', 'medium', 'high'] },
+        { ...doubaoModel, id: 'glm-5.4', name: 'GLM-5.4', enabled: false, reasoning: false },
+      ],
+      selection: { enabledModelIds: ['deepseek-v4.1-flash'], overrides: {} },
+    },
   }
 
-  // The check view fills only from `xd.doctor`, never from `xd.state`.
-  const doctor = {
-    ok: true,
-    // Every id and detail below is the shape `doctor()` emits: the provider
-    // label comes from PROVIDER_NAME_BY_REGION, and each count is the number
-    // this file's own `models`/`selection` data would actually declare.
-    findings: [
-      { id: 'plugin-enabled', ok: true, detail: 'enabled' },
-      { id: 'source-workbuddy', ok: true, detail: 'on' },
-      { id: 'source-trae', ok: true, detail: 'enabled; accounts: 2 (cn: 1, ai: 1); models served: cn: 1, ai: 1' },
-      { id: 'source-qoder', ok: true, detail: 'enabled; accounts: 2 (cn: 1, global: 1); models served: cn: 2, global: 1' },
-      { id: 'accounts', ok: true, detail: 'Accounts found: 5' },
-      { id: 'rotation', ok: true, detail: 'Ready accounts: 3/5' },
-      { id: 'host-registered-providers', ok: true, detail: 'the host is serving every provider this plugin declares' },
-      { id: 'at-rest-key', ok: true, detail: 'no at-rest key failure' },
-      { id: 'WB CN: endpoint', ok: true, detail: 'listening on http://127.0.0.1:42831/v1' },
-      { id: 'WB CN: models', ok: true, detail: 'Models: 3' },
-      { id: 'WB CN: declared', ok: true, detail: 'registered with the running host' },
-      { id: 'WB Intl: endpoint', ok: true, detail: 'listening on http://127.0.0.1:42841/v1' },
-      { id: 'WB Intl: models', ok: true, detail: 'Models: 1' },
-      { id: 'WB Intl: declared', ok: true, detail: 'registered with the running host' },
-      { id: 'WB CN: published address', ok: true, detail: 'matches the endpoint this gateway bound (http://127.0.0.1:42831/v1)' },
-      { id: 'WB Intl: published address', ok: true, detail: 'matches the endpoint this gateway bound (http://127.0.0.1:42841/v1)' },
-      { id: 'Trae CN: published address', ok: true, detail: 'matches the endpoint this gateway bound (http://127.0.0.1:42851/v1)' },
-      { id: 'Trae Intl: published address', ok: true, detail: 'matches the endpoint this gateway bound (http://127.0.0.1:42861/v1)' },
-      { id: 'Qoder CN: published address', ok: true, detail: 'matches the endpoint this gateway bound (http://127.0.0.1:42871/v1)' },
-      { id: 'Qoder Intl: published address', ok: true, detail: 'matches the endpoint this gateway bound (http://127.0.0.1:42881/v1)' },
-      { id: 'declaration-written', ok: true, detail: 'up to date' },
-    ],
+  function doctor(doc) {
+    const findings = []
+    const add = (id, detail, ok = true) => findings.push({ id, detail, ok })
+    const disabled = 'disabled in plugin settings'
+    add('plugin-enabled', 'enabled')
+    add('source-workbuddy', doc.sources.workbuddy ? 'enabled' : disabled)
+    const endpoints = []
+    for (const source of ['trae', 'qoder']) {
+      const { accounts, gateways } = doc[source]
+      const regions = gateways.map(({ region, models, port }) => {
+        const label = (source === 'trae' ? 'Trae' : 'Qoder') + (region === 'cn' ? ' CN' : ' Intl')
+        endpoints.push([label, 'http://127.0.0.1:' + port + '/v1'])
+        const usable = accounts.filter(row => row.region === region && !row.disabled && !row.expired).length
+        return { usable, detail: region + ': ' + usable + ' usable, ' + models + ' models' }
+      })
+      add('source-' + source, regions.map(row => row.detail).join(', ') || disabled, regions.every(row => row.usable > 0))
+    }
+    const models = doubao.automatic ? [...profiles.values()].flatMap(row => row.enabledModelIds) : doc.doubao.selection.enabledModelIds
+    const count = new Set(models).size
+    const accountInfo = doc.doubao.activeAccountId ? 'Enabled models: ' + count : 'Select a Doubao Work account'
+    add('source-doubao', doc.sources.doubao ? accountInfo : disabled, !doc.sources.doubao || count > 0)
+    const ready = doc.accounts.filter(row => !row.disabled && !row.cooling).length
+    const active = Object.keys(doc.shims).length > 0
+    add('accounts', active ? 'Accounts found: ' + doc.accounts.length : disabled, !active || doc.accounts.length > 0)
+    add('rotation', active ? 'Ready accounts: ' + ready + '/' + doc.accounts.length : disabled, !active || ready > 0)
+    add('at-rest-key', 'no at-rest key failure')
+    add('host-registered-providers', 'the host is serving every provider this plugin declares')
+    for (const [region, shim] of Object.entries(doc.shims)) {
+      const label = region === 'cn' ? 'WB CN' : 'WB Intl'
+      endpoints.push([label, shim.baseUrl])
+      add(label + ': endpoint', 'listening on ' + shim.baseUrl)
+      add(label + ': models', 'Models: ' + doc.models.filter(model => model.region === region).length)
+      add(label + ': declared', 'registered with the running host')
+    }
+    for (const [label, url] of endpoints) add(label + ': published address', 'matches the endpoint this gateway bound (' + url + ')')
+    add('declaration-written', 'up to date')
+    const ok = findings.every(row => row.ok)
+    const report = ['WTQ Pool doctor (demo)', new Date().toISOString(), 'overall: ' + (ok ? 'PASS' : 'FAIL'), '',
+      ...findings.map(row => (row.ok ? 'PASS  ' : 'FAIL  ') + row.id + ' - ' + row.detail)].join('\n')
+    return { ok, findings, report }
   }
-
-  doctor.report = [
-    'WTQ Pool doctor',
-    new Date().toISOString(),
-    'overall: PASS',
-    '',
-    ...doctor.findings.map((f) => (f.ok ? 'PASS  ' : 'FAIL  ') + f.id + ' - ' + f.detail),
-    '',
-  ].join('\n')
 
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
   const month = today.slice(0, 7)
@@ -369,6 +391,7 @@
     { tier: '28d', days: 28, credit: 150, energy: 5 },
   ]
   state.growth.read.rows.forEach((row, index) => {
+    row.label = state.accounts.find(account => account.id === row.id).label
     row.days = progress[index]
     row.tierList = tiers.map(tier => ({ ...tier, status: row.days < tier.days ? 'locked' : index === 0 && tier.days === 7 ? 'claimed' : 'unlocked' }))
     row.tiers = row.tierList.filter(tier => tier.status === 'unlocked').length
@@ -410,8 +433,8 @@
         tier.status = 'claimed'
         row.tiers -= 1
         row.makeupCards += 1
-        details.lottery.chances += 1
-        result = { credit_granted: tier.credit, cards_granted: 1, chances_granted: 1 }
+        if (details.lottery.module.enabled) details.lottery.chances += 1
+        result = { credit_granted: tier.credit, cards_granted: 1, chances_granted: details.lottery.module.enabled ? 1 : 0 }
         break
       }
       case 'lottery':
@@ -440,14 +463,14 @@
     row.lottery = details.lottery.chances
     const credit = result.credit_granted ?? result.reward_credit ?? result.credit ?? 0
     const account = state.accounts.find(item => item.id === id)
-    if (account.credits) account.credits.total += credit
+    if (account.credits && credit) addCredits(account.credits, credit)
     return result
   }
 
   async function invokeGrowth(channel, payload) {
     if (channel === 'xd.growthState') {
       state.growth.read.readAt = Date.now()
-      return { growth: copy(state.growth.read), readEpoch: state.growth.readEpoch }
+      return { growth: copy(growthRead()), readEpoch: state.growth.readEpoch }
     }
     if (channel === 'xd.growthDetails') return { details: copy(growthDetails[payload.id]) }
     if (channel === 'xd.growthAction') return { result: growthAction(payload) }
@@ -455,7 +478,7 @@
       const detail = { accounts: 0, makeup: 0, activity: 0, streak: 0, lottery: 0, failed: 0 }
       const travel = { departed: 0, claimed: 0, failed: 0, credit: 0 }
       let credit = 0
-      for (const row of state.growth.read.rows.filter(item => !item.failed)) {
+      for (const row of growthRead().rows.filter(item => !item.failed)) {
         detail.accounts += 1
         for (const tier of row.tierList.filter(item => item.status === 'unlocked')) {
           credit += growthAction({ id: row.id, action: 'streak', value: tier.tier }).credit_granted
@@ -476,11 +499,210 @@
       }
       const growth = { credit: credit + travel.credit, streak: detail.streak, failed: 0, detail, travel }
       state.growth.last = { at: new Date().toISOString(), ...growth }
-      return { state: copy(state), growth }
+      return { state: snapshot(), growth }
     }
     throw new Error('不支持的成长操作')
   }
-  const api = { state, doctor, invokeGrowth }
+  const { doubao } = state
+  const profiles = new Map(doubao.accounts.map(({ id }) => [id, copy(doubao.selection)]))
+  const pool = source => source === 'workbuddy' ? state : state[source]
+  const available = (source, region) => state.sources[source] && !state.disabledRegions.includes(source + ':' + region)
+  const enabledAccounts = source => pool(source).accounts.filter(row => available(source, row.region) && !row.disabled && !row.removed)
+
+  function growthRead() {
+    const ids = new Set(enabledAccounts('workbuddy').map(row => row.id))
+    const rows = state.growth.read.rows.filter(row => ids.has(row.id))
+    return { ...state.growth.read, rows, accounts: rows.length, failed: rows.filter(row => row.failed).length }
+  }
+
+  // Keep parked regions and per-account choices in the demo until the page reloads.
+  function snapshot() {
+    const doc = copy(state)
+    doc.growth.read = copy(growthRead())
+    for (const source of ['workbuddy', 'trae', 'qoder']) {
+      const view = source === 'workbuddy' ? doc : doc[source]
+      view.removedAccounts = view.accounts.filter(row => row.removed)
+      view.accounts = view.accounts.filter(row => !row.removed && available(source, row.region))
+      if (source === 'workbuddy') {
+        doc.models = doc.models.filter(model => available(source, model.region))
+        for (const region of Object.keys(doc.shims)) {
+          if (!available(source, region)) delete doc.shims[region]
+          const candidates = doc.accounts.filter(row => row.region === region && !row.disabled && !row.cooling)
+          const chosen = candidates.find(row => row.id === doc.preferredAccountIds[region]) ?? candidates[0]
+          for (const row of doc.accounts.filter(row => row.region === region)) {
+            row.preferred = row.id === doc.preferredAccountIds[region]
+            row.active = row === chosen
+          }
+        }
+      } else {
+        view.gateways = view.gateways.filter(row => available(source, row.region))
+      }
+    }
+    doc.doubao.enabled = doc.sources.doubao
+    if (!doc.sources.doubao || !doubao.activeAccountId) doc.doubao.models = []
+    if (!doc.sources.doubao) doc.doubao.accounts = []
+    for (const model of doc.models) model.alias = doc.selectionByRegion[model.region].overrides[model.id]?.alias
+    for (const gateway of [...doc.trae.gateways, ...doc.qoder.gateways]) {
+      gateway.models = gateway.selection.enabledModelIds.length
+      for (const model of gateway.roster) model.alias = gateway.selection.overrides[model.id]?.alias
+    }
+    doc.doubao.selection = copy(profiles.get(doubao.activeAccountId) ?? { enabledModelIds: [], overrides: {} })
+    for (const model of doc.doubao.models) {
+      model.enabled = doc.doubao.selection.enabledModelIds.includes(model.id)
+      model.alias = doc.doubao.selection.overrides[model.id]?.alias
+    }
+    for (const row of doc.doubao.accounts) row.active = row.id === doubao.activeAccountId
+    return doc
+  }
+
+  function saveModels({ gateway, selection, overrideEdits }) {
+    const [source, region] = gateway.split(':')
+    const saved = region ? state[source].gateways.find(row => row.region === region).selection : state.selectionByRegion[source]
+    saved.enabledModelIds = selection.enabledModelIds
+    for (const [id, names] of Object.entries(overrideEdits)) {
+      const fields = saved.overrides[id] ?? {}
+      for (const name of names) delete fields[name]
+      Object.assign(fields, selection.overrides[id])
+      if (Object.keys(fields).length) saved.overrides[id] = fields
+      else delete saved.overrides[id]
+    }
+  }
+
+  function addCredits(credits, amount) {
+    credits.total += amount
+    let rewards = credits.packages.find(row => row.packageName === '签到奖励')
+    if (!rewards) {
+      rewards = { packageName: '签到奖励', remain: 0, size: 0 }
+      credits.packages.push(rewards)
+    }
+    rewards.remain += amount
+    rewards.size += amount
+  }
+
+  function claim(source, id) {
+    let claimed = 0
+    for (const row of enabledAccounts(source)) {
+      if (id && row.id !== id) continue
+      const check = row.checkin
+      if (!check || check.todayCheckedIn || check.deviceCheckedIn) continue
+      if (source === 'doubao') {
+        if (check.status !== 'pending') continue
+        check.status = 'success'
+        row.quota.available += check.reward
+        row.quota.windows.push({ name: '签到奖励', category: '活动赠送', remaining: check.reward, total: check.reward, resetAt: iso(2) })
+      } else {
+        if (!check.active) continue
+        check.todayCredit = check.dailyCredit ?? check.amount
+        const credits = row.credits ?? row.usage.credits
+        addCredits(credits, check.todayCredit)
+      }
+      check.todayCheckedIn = true
+      claimed++
+    }
+    return { claimed, skipped: 0, failed: 0 }
+  }
+
+  async function invoke(channel, payload = {}) {
+    const { source = 'workbuddy', region, accountId, enabled } = payload
+    const group = pool(source)
+    const account = group.accounts.find(row => row.id === accountId)
+    const preferred = group.preferred ?? state.preferredAccountIds
+    switch (channel) {
+      case 'xd.state': case 'xd.rescan': case 'xd.fetchModels': case 'xd.doubao.refreshModels': break
+      case 'xd.startLogin': case 'xd.startQoderLogin': case 'xd.doubao.startLogin':
+        throw new Error(document.documentElement.lang === 'en'
+          ? 'Demo accounts only. Sign in from the installed plugin.' : '演示页仅使用示例账号，请在插件内登录。')
+      case 'xd.saveSourceAccounts': {
+        const rows = group.accounts.filter(row => row.region === region && row.local)
+        for (const row of rows) row.managed = true
+        return { count: rows.length, state: snapshot() }
+      }
+      case 'xd.deleteSourceAccount':
+        if (account.local) account.managed = false
+        else {
+          group.accounts = group.accounts.filter(row => row !== account)
+          if (preferred[region] === accountId) preferred[region] = ''
+        }
+        return { state: snapshot() }
+      case 'xd.setSource':
+        state.sources[source] = enabled
+        if (source === 'workbuddy') state.growth.readEpoch++
+        break
+      case 'xd.setRegionEnabled': {
+        const key = source + ':' + region
+        state.disabledRegions = state.disabledRegions.filter(value => value !== key)
+        if (!enabled) state.disabledRegions.push(key)
+        if (source === 'workbuddy') state.growth.readEpoch++
+        break
+      }
+      case 'xd.distribution': case 'xd.sourceDistribution': group.distribution = payload.distribution; break
+      case 'xd.preferAccount': case 'xd.preferSourceAccount': preferred[region] = accountId; break
+      case 'xd.setAccountState':
+        if (payload.state === 'deleted') state.accounts = state.accounts.filter(row => row !== account)
+        account.disabled = payload.state === 'disabled'
+        account.removed = payload.state === 'removed'
+        if (preferred[region] === accountId) preferred[region] = ''
+        if (source === 'workbuddy') state.growth.readEpoch++
+        break
+      case 'xd.setCreditReserve': account.creditReserve = payload.reserve; break
+      case 'xd.resetCooldowns':
+        for (const row of state.accounts) {
+          if (!row.hold) Object.assign(row, { cooling: false, cooldownUntil: null, modelCooldowns: [], rateLimitHits: 0 })
+        }
+        break
+      case 'xd.setComposerPoints': state.showComposerPoints = enabled; break
+      case 'xd.setAutoCheckin':
+        Object.assign(state.autoCheckin, payload)
+        if (payload.hours) state.autoCheckin.hours = payload.hours.length ? payload.hours.sort((a, b) => a - b) : [9]
+        break
+      case 'xd.keepAlive': state.keepAlive.at = iso(0); break
+      case 'xd.checkin': case 'xd.sourceCheckin': {
+        const { claimed } = claim(source, accountId)
+        return { state: snapshot(), result: { outcome: claimed ? 'claimed' : 'skipped', credit: account.checkin.todayCredit } }
+      }
+      case 'xd.checkinAll': case 'xd.runCheckinNow': {
+        const batch = channel === 'xd.checkinAll'
+        const wanted = name => (!batch || source === name) && available(name, 'cn')
+        const slot = today + 'T' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', timeZone: 'Asia/Shanghai' })
+        const last = { manual: true, slot, at: iso(0), workbuddy: wanted('workbuddy') }
+        if (last.workbuddy) Object.assign(last, claim('workbuddy'))
+        if (wanted('trae')) last.trae = claim('trae')
+        if (wanted('doubao')) last.doubao = claim('doubao')
+        if (!batch && last.workbuddy) {
+          const { growth } = await invokeGrowth('xd.growthRun')
+          last.growth = growth
+          last.travel = growth.travel
+        }
+        state.autoCheckin.last = last
+        if (batch) return { state: snapshot(), ...last }
+        break
+      }
+      case 'xd.doubao.selectAccount':
+        doubao.automatic = !accountId
+        doubao.activeAccountId = accountId || doubao.activeAccountId
+        break
+      case 'xd.doubao.deleteAccount':
+        doubao.accounts = doubao.accounts.filter(row => row.id !== accountId)
+        profiles.delete(accountId)
+        if (accountId === doubao.activeAccountId) doubao.activeAccountId = doubao.automatic ? doubao.accounts[0]?.id : undefined
+        break
+      case 'xd.doubao.refreshQuota': {
+        const row = doubao.accounts.find(row => row.id === accountId)
+        row.quota.updatedAt = iso(0)
+        return { doubao: { accounts: [copy(row)] } }
+      }
+      case 'xd.doubao.checkin': claim('doubao', accountId); break
+      case 'xd.doubao.saveModels':
+        profiles.set(accountId, { enabledModelIds: payload.enabledModelIds, overrides: payload.overrides })
+        doubao.modelRevision++
+        break
+      case 'xd.saveModels': saveModels(payload); break
+      case 'xd.doctor': return doctor(snapshot())
+      default: return invokeGrowth(channel, payload)
+    }
+    return snapshot()
+  }
+  const api = { state, invoke, invokeGrowth }
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api
   if (typeof window !== 'undefined') window.__previewData = api

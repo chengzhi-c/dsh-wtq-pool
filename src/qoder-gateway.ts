@@ -11,12 +11,14 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { createLoopbackServer, guardsPass, isJsonContentType, liftUpstreamMessage, listedModels, pumpToResponse, readRequestBody, relayStreamOf, requestPathname, retryAfterHeader, writeJson, writeOpenAIError } from './loopback'
+import { chatMessagesError, createLoopbackServer, guardsPass, isJsonContentType, liftUpstreamMessage, listedModels, readRequestBody, requestPathname, retryAfterHeader, writeJson, writeOpenAIError } from './loopback'
 import type { QoderRegion } from './qoder-discovery'
 import type { QoderChatModel, QoderClientCredential, QoderUpstreamErrorKind } from './qoder-client'
 import { QoderUpstreamClient } from './qoder-client'
 import { openQoderResponse, qoderRequestBody, QoderSignInExpiredError, QODER_FAILURE_KIND_HEADER } from './qoder-shim'
 import { LOG_PREFIX } from './log'
+import { sourceCredentialExpired } from './source-pool'
+import { createDirectoryCache, forwardGatewayResponse } from './gateway-common'
 
 export interface QoderGatewayLogger {
   info?(...args: unknown[]): void
@@ -71,12 +73,6 @@ const CATALOG_FAILURE_BACKOFF_MS = 30_000
 export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
   const logger = options.logger
   const shutdown = new AbortController()
-  let cachedModels: readonly QoderChatModel[] = []
-  let catalogAt = 0
-  let catalogFailedAt = 0
-  let catalogErrorText = ''
-  let catalogInFlight: { promise: Promise<QoderChatModel[]>; force: boolean } | undefined
-
   /**
    * Every sign-in that could read the directory, in the order the chat path
    * would try them.
@@ -88,7 +84,8 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
    */
   async function directoryCredentials(): Promise<QoderClientCredential[]> {
     const credentials = await options.credentials()
-    return credentials.filter(credential => credential.token !== '')
+    const now = Date.now()
+    return credentials.filter(credential => credential.token !== '' && !sourceCredentialExpired(credential, now))
   }
 
   function clientFor(credential: QoderClientCredential): QoderUpstreamClient {
@@ -99,56 +96,18 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
     })
   }
 
-  /** Read the directory, at most once per TTL even under concurrent requests. */
-  async function models(force = false): Promise<readonly QoderChatModel[]> {
-    const fresh = Date.now() - catalogAt < MODELS_TTL_MS
-    if (!force && fresh && cachedModels.length > 0) return cachedModels
-    if (catalogInFlight !== undefined) {
-      if (!force || catalogInFlight.force) return catalogInFlight.promise
-      await catalogInFlight.promise.catch(() => {})
-      return models(true)
-    }
-    // A read that just failed is not retried on the next request: the cached
-    // roster serves in the meantime, and a cold cache fails fast instead of
-    // walking five upstream functions again.
-    if (!force && catalogFailedAt > 0 && Date.now() - catalogFailedAt < CATALOG_FAILURE_BACKOFF_MS) {
-      if (cachedModels.length > 0) return cachedModels
-      throw new Error(`Qoder model directory read failed recently, backing off: ${catalogErrorText}`)
-    }
-    const promise = (async () => {
-      try {
-        // Walk the sign-ins until one answers: the directory is a per-account
-        // read, and a revoked sign-in fails it the same way it fails a chat.
-        const candidates = await directoryCredentials()
-        if (candidates.length === 0) throw new Error('no Qoder sign-in found on this machine')
-        let lastError: unknown
-        for (const credential of candidates) {
-          shutdown.signal.throwIfAborted()
-          try {
-            const read = await clientFor(credential).fetchModels(
-              AbortSignal.any([shutdown.signal, AbortSignal.timeout(MODELS_TIMEOUT_MS)]),
-            )
-            cachedModels = read
-            catalogAt = Date.now()
-            catalogFailedAt = 0
-            return read
-          } catch (error: unknown) {
-            lastError = error
-          }
-        }
-        throw lastError ?? new Error('no Qoder sign-in could read the model directory')
-      } catch (error: unknown) {
-        catalogFailedAt = Date.now()
-        catalogErrorText = error instanceof Error ? error.message : String(error)
-        throw error
-      }
-    })()
-    const entry = { promise, force }
-    catalogInFlight = entry
-    return promise.finally(() => {
-      if (catalogInFlight === entry) catalogInFlight = undefined
-    })
-  }
+  const credentialId = (credential: QoderClientCredential): string => credential.userID || credential.token
+  const directory = createDirectoryCache({
+    label: 'Qoder',
+    ttlMs: MODELS_TTL_MS,
+    failureBackoffMs: CATALOG_FAILURE_BACKOFF_MS,
+    timeoutMs: MODELS_TIMEOUT_MS,
+    signal: shutdown.signal,
+    credentials: directoryCredentials,
+    credentialId,
+    fetch: (credential: QoderClientCredential, signal) => clientFor(credential).fetchModels(signal),
+    merge: (_cached: readonly QoderChatModel[], read: readonly QoderChatModel[]) => read,
+  })
 
   async function chatCompletions(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!isJsonContentType(req)) {
@@ -172,6 +131,11 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
       writeOpenAIError(res, 400, 'invalid_request_error', 'model is required')
       return
     }
+    const messagesError = chatMessagesError((JSON.parse(raw) as Record<string, unknown>)['messages'])
+    if (messagesError !== undefined) {
+      writeOpenAIError(res, 400, 'invalid_request_error', messagesError)
+      return
+    }
     // Trimmed once, here, so the roster check, the reply and the `X-Model-Key`
     // header all name the same string: Trae's gateway does this, and without it
     // `" glm"` is a 404 here and a success there.
@@ -181,23 +145,25 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
     // rather than burning a quota attempt upstream; a fallback to the cached
     // roster keeps a transient directory failure from turning into a refusal.
     let reason = 'Qoder model directory is not available yet'
-    let roster = await models().catch((error: unknown) => {
+    let roster = await directory.get().catch((error: unknown) => {
       reason = 'Qoder model directory could not be read: ' + String(error instanceof Error ? error.message : error)
-      return cachedModels
+      return directory.current()
     })
     if (watcher.signal.aborted) return
     if (roster.length === 0) {
       writeOpenAIError(res, 503, 'upstream_unavailable', reason)
       return
     }
-    if (!roster.some(entry => entry.id === model)) {
+    const modelEntry = listedModels(roster, options.listedIds?.() ?? []).find(entry => entry.id === model)
+    if (modelEntry === undefined) {
       writeOpenAIError(res, 404, 'not_found', `model not in the Qoder directory: ${model}`)
       return
     }
 
     let credentials: QoderClientCredential[]
     try {
-      credentials = (await options.credentials('chat')).filter(credential => credential.token !== '')
+      const now = Date.now()
+      credentials = (await options.credentials('chat')).filter(credential => credential.token !== '' && !sourceCredentialExpired(credential, now))
     } catch (error: unknown) {
       writeOpenAIError(res, 503, 'upstream_unavailable', String(error instanceof Error ? error.message : error))
       return
@@ -207,8 +173,7 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
       return
     }
     if (watcher.signal.aborted) return
-    const directory = roster.find(entry => entry.id === model)
-    const call = qoderRequestBody(raw, model, directory)
+    const call = qoderRequestBody(raw, model, modelEntry)
 
     /**
      * One sign-in's attempt: the chat call plus the peek that turns a refusal
@@ -308,10 +273,12 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
       | { ok: true; relayed: Response }
       | { ok: false; status: number; message: string; kind?: QoderUpstreamErrorKind; retryAfter?: string | null }
       | undefined
-    for (let index = 0; index < credentials.length; index += 1) {
+    const attempted = new Set<string>()
+    while (true) {
       if (watcher.signal.aborted) return
-      const credential = credentials[index]
-      if (credential === undefined) continue
+      const credential = credentials.find(candidate => !attempted.has(credentialId(candidate)))
+      if (credential === undefined) break
+      attempted.add(credentialId(credential))
       const attempt = await attemptOnce(credential)
       if (attempt.ok) {
         opened = attempt
@@ -325,12 +292,18 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
         kind: attempt.kind,
         ...attempt.retryAfter === undefined ? {} : { retryAfter: attempt.retryAfter },
       })
-      // Only worth a line while there is someone left to rotate to.
-      if (index < credentials.length - 1) {
-        logger?.warn?.(
-          `${LOG_PREFIX}: qoder sign-in failed on ${model} (http ${attempt.status}); rotating`,
-        )
-      }
+      const now = Date.now()
+      const current = await options.credentials().catch(() => [])
+      const currentById = new Map(current.filter(candidate =>
+        candidate.token !== '' && !sourceCredentialExpired(candidate, now),
+      ).map(candidate => [credentialId(candidate), candidate] as const))
+      credentials = credentials.map(candidate => currentById.get(credentialId(candidate))).filter(
+        (candidate): candidate is QoderClientCredential => candidate !== undefined,
+      )
+      if (!credentials.some(candidate => !attempted.has(credentialId(candidate)))) break
+      logger?.warn?.(
+        `${LOG_PREFIX}: qoder sign-in failed on ${model} (http ${attempt.status}); rotating`,
+      )
     }
 
     if (opened === undefined || !opened.ok) {
@@ -353,39 +326,7 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
       return
     }
     const relayed = opened.relayed
-    // The peek can take seconds on a slow first token; a caller who stopped
-    // waiting in that window still has a response object that reports writable.
-    // Cancel the bridge too: its push loop is parked on this stream's queue and
-    // would otherwise keep one timer alive for the rest of the process.
-    if (watcher.signal.aborted) {
-      void relayStreamOf(relayed).cancel().catch(() => {})
-      return
-    }
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    })
-    // Headers before the first token: Node holds them until the first body
-    // write, and a queued or thinking upstream otherwise shows the client no
-    // response at all until it produces something.
-    res.flushHeaders()
-    // The bridge's own stream, not the wrapper `Response` puts around it, and
-    // pumped directly rather than through `Readable.fromWeb`: both adapters
-    // stop delivering a stream this plugin built in the plugin process.
-    void pumpToResponse(relayStreamOf(relayed), res).catch((error: unknown) => {
-      // Transport-level only: a relay failure arrives through `onFailure`
-      // above, so anything reaching here is the socket itself. An `AbortError`
-      // is this gateway's own `res.on('close')` reaching the relay - the caller
-      // stopped waiting, which is the intended path, not a Qoder failure, and
-      // one warning per cancelled turn buried everything worth reading.
-      const aborted = watcher.signal.aborted || (error instanceof Error && error.name === 'AbortError')
-      if (!aborted) {
-        logger?.warn?.(LOG_PREFIX + ': qoder relay stream failed mid-flight', error instanceof Error ? error.name : 'unknown error')
-      }
-      if (res.writable) res.end()
-    })
+    if (!forwardGatewayResponse(relayed, res, watcher, 'qoder', logger)) return
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -393,16 +334,16 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
     const url = requestPathname(req.url)
     if (req.method === 'GET' && (url === '/healthz' || url === '/healthz/')) {
       const credentials = await options.credentials().catch(() => [])
-      writeJson(res, 200, { ok: true, source: 'qoder', credentials: credentials.length, models: cachedModels.length })
+      writeJson(res, 200, { ok: true, source: 'qoder', credentials: credentials.length, models: directory.current().length })
       return
     }
     if (req.method === 'GET' && (url === '/v1/models' || url === '/v1/models/')) {
       const force = req.headers['cache-control'] === 'no-cache'
       let served: readonly QoderChatModel[]
       try {
-        served = await models(force)
+        served = await directory.get(force)
       } catch (error: unknown) {
-        served = cachedModels
+        served = directory.current()
         if (force || served.length === 0) {
           writeOpenAIError(res, 503, 'upstream_unavailable', String(error instanceof Error ? error.message : error))
           return
@@ -434,7 +375,7 @@ export function createQoderGateway(options: QoderGatewayOptions): QoderGateway {
     ready,
     baseUrl,
     port,
-    models: () => cachedModels,
+    models: () => directory.current(),
     close: async () => {
       shutdown.abort()
       await server.close()

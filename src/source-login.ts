@@ -70,19 +70,23 @@ function qoderToken(value: Record<string, unknown>, current: QoderCredential): Q
   const user = typeof value['user'] === 'object' && value['user'] !== null && !Array.isArray(value['user'])
     ? value['user'] as Record<string, unknown>
     : {}
-  const userID = value['user_id'] ?? value['userId'] ?? user['id'] ?? current.userID
+  const isNonBlankString = (field: unknown): field is string => typeof field === 'string' && field.trim() !== ''
+  const ids = [value['user_id'], value['userId'], user['id']]
+  const userID = ids.every(id => id == null) ? current.userID : ids.find(isNonBlankString)
   if (typeof userID !== 'string' || userID.trim() === '') throw new Error('Qoder authorization returned no account identity')
   const refreshToken = value['refresh_token'] ?? value['refreshToken']
-  const name = value['user_name'] || value['userName'] || user['name'] || user['user_name'] || user['userName'] || user['username'] || value['name'] || value['username']
-  const email = value['email'] || value['user_email'] || user['email'] || user['user_email']
-  const expiresIn = Number(value['expires_in'])
+  const name = [value['user_name'], value['userName'], user['name'], user['user_name'], user['userName'], user['username'], value['name'], value['username']]
+    .find(isNonBlankString)
+  const email = [value['email'], value['user_email'], user['email'], user['user_email']].find(isNonBlankString)
+  const ttl = value['expires_in']
+  const expiresIn = typeof ttl === 'number' || typeof ttl === 'string' ? Number(ttl) : 0
   const expiresAtMs = sourceExpiryMs(value['expires_at'] ?? value['expiresAt'])
     || (Number.isFinite(expiresIn) && expiresIn > 0 ? Date.now() + expiresIn * 1000 : 0)
   return {
     ...current, token, userID,
-    name: typeof name === 'string' && name !== '' ? name : current.name,
-    email: typeof email === 'string' && email !== '' ? email : current.email,
-    expiresAtMs: expiresAtMs || current.expiresAtMs,
+    name: name ?? current.name,
+    email: email ?? current.email,
+    expiresAtMs,
     ...(typeof refreshToken === 'string' && refreshToken !== '' ? { refreshToken } : {}),
     refreshExpiresAtMs: sourceExpiryMs(value['refresh_token_expires_at'] ?? value['refreshTokenExpiresAt']) || current.refreshExpiresAtMs,
   }
@@ -103,7 +107,9 @@ export async function refreshQoderSignIn(credential: QoderCredential, fetchImpl:
     method: 'POST', signal, headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ refresh_token: credential.refreshToken, machine_id: credential.machineID }),
   }, fetchImpl)
-  return qoderToken(value!, credential)
+  const renewed = qoderToken(value!, credential)
+  if (new Date(renewed.expiresAtMs).getTime() > Date.now()) return renewed
+  throw new Error('Qoder renewal returned no valid future expiry')
 }
 
 export async function refreshTraeSignIn(credential: TraeCredential, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<TraeCredential> {

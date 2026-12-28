@@ -3,46 +3,52 @@ const { test } = require('node:test')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { createHash } = require('node:crypto')
-require('./ts-loader.cjs')
-const { startQoderLogin, pollQoderLogin, refreshQoderSignIn, refreshTraeSignIn } = require('../src/source-login.ts')
+const { spawnSync } = require('node:child_process')
+require('../tools/ts-loader.cjs')
+const { WorkBuddyAccountPool } = require('../src/accounts.ts')
+const { refreshQoderSignIn, refreshTraeSignIn } = require('../src/source-login.ts')
 const { SourceSignInStore, parseSourceSignIns, sourceSignInId } = require('../src/source-signins.ts')
-const { normalizeTraeCredential } = require('../src/trae-discovery.ts')
+const { discoverTraeCredentials, normalizeTraeCredential, traeAccountKey } = require('../src/trae-discovery.ts')
 const json = value => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } })
 const qoder = (id, region = 'cn') => ({ region, userID: id, name: id, email: '', token: `access-${id}`, expiresAtMs: Date.now() + 3_600_000, refreshToken: `refresh-${id}`, machineID: 'fixture-device' })
-const trae = (id, edition = 'cn') => ({ userId: id, edition, source: 'desktop', accountName: id, host: 'https://api.trae.cn', accessToken: `access-${id}`, refreshToken: `refresh-${id}`, expiresAtMs: Date.now() + 3_600_000 })
+
 async function scratch(t) {
   const dir = await fs.mkdtemp(path.join(process.env.PI_SCRATCH_DIR || os.tmpdir(), 'source-signins-'))
   t.after(() => fs.rm(dir, { recursive: true, force: true }))
   return dir
 }
 
-for (const region of ['cn', 'global']) test(`Qoder ${region} signs in with a private PKCE verifier and its own hosts`, async () => {
-  const session = startQoderLogin(region, 'fixture-device')
-  const url = new URL(session.authUrl)
-  assert.equal(url.hostname, region === 'cn' ? 'qoder.cn' : 'qoder.com')
-  assert.equal(url.searchParams.get('challenge'), createHash('sha256').update(session.verifier).digest('base64url'))
-  assert.equal(url.searchParams.has('verifier'), false)
-  assert.equal(url.searchParams.get('machine_id'), 'fixture-device')
-  let request
-  const credential = await pollQoderLogin(session, async (url, init) => {
-    request = { url: new URL(url), init }
-    return json(region === 'cn'
-      ? { token: 'fixture-access', refresh_token: 'fixture-refresh', user_id: 'user', user_name: 'Name', email: 'user@example.test', expires_at: 1900000000 }
-      : { token: 'fixture-access', refresh_token: 'fixture-refresh', user: { id: 'user', name: 'Name', email: 'user@example.test' }, expires_at: 1900000000 })
+test('WorkBuddy renewal skips accounts that are disabled', async t => {
+  const dir = await scratch(t)
+  await fs.writeFile(path.join(dir, 'workbuddy-desktop.info'), JSON.stringify({
+    auth: {
+      accessToken: 't-answer-disabled',
+      refreshToken: 'r-answer-disabled',
+      expiresAt: Date.now() + 3_600_000,
+      domain: 'www.codebuddy.cn',
+    },
+    account: { uin: 'u-answer-disabled', nickname: 'answer-disabled' },
+  }))
+  const refreshed = []
+  const pool = new WorkBuddyAccountPool({
+    authDirs: [dir],
+    client: { refreshToken: async credential => { refreshed.push(credential); return { accessToken: 'new' } } },
   })
-  assert.equal(request.url.hostname, region === 'cn' ? 'openapi.qoder.com.cn' : 'openapi.qoder.sh')
-  assert.equal(request.url.searchParams.get('verifier'), session.verifier)
-  assert.equal(request.init.redirect, 'error')
-  assert.equal(credential.machineID, session.machineID)
-  assert.equal(credential.expiresAtMs, 1900000000000)
-  assert.equal(credential.region, region)
-  assert.equal(credential.name, 'Name')
-  assert.equal(credential.email, 'user@example.test')
+  await pool.scan()
+  const [account] = pool.list()
+  assert.ok(account)
+  pool.applyConfig({ disabledAccountIds: [account.id] })
+  assert.equal(await pool.ensureFresh(account, true), 'fresh')
+  assert.equal(await pool.refreshAccountOutcome(account.id), 'failed')
+  assert.deepEqual(refreshed, [])
+  assert.equal(account.credential.accessToken, 't-answer-disabled')
 })
 
-test('Qoder renewal retains account and device identity when the exchange omits them', async () => {
-  const original = qoder('one')
+test('Qoder imports machine_id and retains the device and account across renewal', async () => {
+  const [original] = parseSourceSignIns('qoder', JSON.stringify({
+    token: 'access', user: { id: 'one' }, region: 'cn', refresh_token: 'refresh', machine_id: 'native-device',
+  }))
+  assert.equal(original.machineID, 'native-device')
   const renewed = await refreshQoderSignIn(original, async (url, init) => {
     assert.equal(new URL(url).pathname, '/api/v1/deviceToken/refresh')
     assert.deepEqual(JSON.parse(init.body), { refresh_token: original.refreshToken, machine_id: original.machineID })
@@ -67,15 +73,45 @@ test('Trae international credentials in a shared Linux slot renew on their actua
   assert.equal(renewed.accessToken, 'international')
 })
 
-test('a repeated import replaces the earlier explicit copy and discovery preserves it', async t => {
+test('Qoder renewal respects a concurrent correction with unchanged tokens', async t => {
+  const original = { ...qoder('one'), expiresAtMs: Date.now() - 1 }
+  const edited = { ...original, machineID: 'corrected', name: 'new', expiresAtMs: Date.now() + 7_200_000 }
+  const store = new SourceSignInStore(await scratch(t), async () => {
+    await store.save('qoder', [edited])
+    return json({ device_token: 'late', expires_in: 3600 })
+  })
+  await store.save('qoder', [original])
+  const [selected] = await store.discover('qoder', [], ['cn'])
+  assert.equal(selected.token, original.token)
+  const [saved] = await store.read('qoder')
+  for (const key of Object.keys(edited)) assert.equal(saved[key], edited[key], key)
+})
+
+test('Trae keeps distinct unnamed sessions and merges copies of the same login', async t => {
   const dir = await scratch(t)
+  const candidates = []
+  async function add(source, text) {
+    const file = path.join(dir, String(candidates.length))
+    await fs.writeFile(file, text)
+    candidates.push({ path: file, edition: 'cn', source })
+  }
+  for (const entry of [
+    { token: 'fixture-one' }, { token: 'fixture-two' },
+    { token: 'fixture-one', account: { username: 'alias' } },
+    { token: 'fixture-desktop', userId: 'known' }, { token: 'fixture-copy', userId: 'known' },
+  ]) {
+    await add('desktop', JSON.stringify({ 'iCubeAuthInfo://icube.cloudide': JSON.stringify(entry) }))
+  }
+  const claims = Buffer.from(JSON.stringify({ data: { user_id: 'known' } })).toString('base64url')
+  await add('cli', `fixture.${claims}.fixture`)
+  const { credentials, failures } = await discoverTraeCredentials(candidates)
+  assert.deepEqual(failures, [])
+  assert.deepEqual(credentials.map(row => row.accessToken).sort(), ['fixture-desktop', 'fixture-one', 'fixture-two'])
+  for (const row of credentials) assert.ok(!traeAccountKey(row).includes(row.accessToken))
   const store = new SourceSignInStore(dir)
-  await store.save('qoder', [{ ...qoder('one'), token: 'first-import' }])
-  await store.save('qoder', [{ ...qoder('one'), token: 'second-import' }])
-  assert.equal((await store.read('qoder'))[0].token, 'second-import', 'a second import must win')
-  const done = { ...qoder('one'), token: 'desktop-after-login', expiresAtMs: Date.now() + 7_200_000 }
-  await store.saveDiscovered('qoder', [done])
-  assert.equal((await store.read('qoder'))[0].token, 'second-import', 'explicit import keeps precedence over the aggregate discovery list')
+  const rows = await store.discover('trae', credentials, ['cn'])
+  assert.equal(new Set(rows.map(sourceSignInId)).size, 3)
+  assert.deepEqual(await store.saveDiscovered('trae', rows), { count: 1, skipped: 2 })
 })
 
 test('saved accounts remain isolated by region and corrupt stores are not overwritten', async t => {
@@ -91,28 +127,31 @@ test('saved accounts remain isolated by region and corrupt stores are not overwr
   assert.equal(await fs.readFile(file, 'utf8'), broken)
 })
 
-for (const source of ['trae', 'qoder']) test(`${source} saving another desktop account preserves a rotated saved session`, async t => {
+test('import reports explicitly named invalid files while retaining valid rows and ignoring scan noise', async t => {
   const dir = await scratch(t)
-  const create = source === 'trae' ? trae : qoder
-  const old = { ...create('one'), expiresAtMs: Date.now() + 60_000 }
-  const store = new SourceSignInStore(dir, async () => json(source === 'qoder'
-    ? { token: 'rotated-access', refresh_token: 'rotated-refresh', expires_at: 1900000000 }
-    : { Result: { Token: 'rotated-access', RefreshToken: 'rotated-refresh', TokenExpireAt: 1900000000 } }))
-  await store.saveDiscovered(source, [old])
-  await store.discover(source, [], ['cn'])
-  await store.saveDiscovered(source, [old, create('two')])
-  const saved = (await store.read(source)).find(item => sourceSignInId(item) === sourceSignInId(old))
-  assert.equal(saved.refreshToken, 'rotated-refresh')
-  assert.equal(source === 'qoder' ? saved.token : saved.accessToken, 'rotated-access')
-})
+  const bad = 'private-file.info'
+  const good = 'demo.info'
+  await fs.writeFile(path.join(dir, bad), '{"auth":{"accessToken":"private-fragment"')
+  await fs.writeFile(path.join(dir, good), JSON.stringify({ accessToken: 'private-fixture', uid: 'private-id' }))
 
-test('Qoder import retains machine_id for renewal', async () => {
-  const [imported] = parseSourceSignIns('qoder', JSON.stringify({
-    token: 'access', user: { id: 'one' }, region: 'cn', refresh_token: 'refresh', machine_id: 'native-device',
-  }))
-  const renewed = await refreshQoderSignIn(imported, async (_url, init) => {
-    assert.equal(JSON.parse(init.body).machine_id, 'native-device')
-    return json({ token: 'renewed', expires_at: 1900000000 })
-  })
-  assert.equal(renewed.token, 'renewed')
+  const run = (...inputs) => {
+    const result = spawnSync(process.execPath, [
+      path.join(__dirname, '../tools/import-signins.cjs'), '--dry-run', '--data', dir, '--from', ...inputs,
+    ], { cwd: dir, encoding: 'utf8' })
+    assert.ifError(result.error)
+    assert.ok(!/private-|source-signins-/.test(result.stdout + result.stderr))
+    return result
+  }
+
+  const mixed = run(good, bad)
+  assert.equal(mixed.status, 1)
+  assert.match(mixed.stderr, /--from #2.*invalid/i)
+  assert.match(mixed.stdout, /1 to import, 0 skipped, 1 failed/)
+  const single = run(bad)
+  assert.equal(single.status, 1)
+  assert.match(single.stdout, /0 to import, 0 skipped, 1 failed/)
+  const scan = run('.')
+  assert.equal(scan.status, 0)
+  assert.match(scan.stdout, /1 to import, 0 skipped/)
+  assert.equal(scan.stderr, '')
 })

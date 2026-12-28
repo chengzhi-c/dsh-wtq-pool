@@ -49,7 +49,7 @@ function parseArgs(argv) {
     else if (arg === '--dry-run') options.dryRun = true
     else if (arg === '--force') options.force = true
     else if (arg === '--help' || arg === '-h') usage()
-    else usage('unknown argument ' + arg)
+    else usage('unknown argument at position ' + (index + 1))
   }
   if (options.data === '') usage('--data is required')
   if (options.from.length === 0) usage('--from is required')
@@ -60,38 +60,47 @@ function parseArgs(argv) {
 function readSignIn(file, existing = false) {
   let text
   try {
-    text = fs.readFileSync(file, 'utf8')
+    text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
   } catch (error) {
     if (error.code === 'ENOENT') return undefined
     throw error
   }
   const credential = parseWorkBuddyAuth(text, file)
+  if (credential) credential.refreshTokenProvided = hasAuthField(text, 'refreshToken')
   if (existing) return credential ?? sealedSignInMetadata(text, file)
   if (credential) delete credential.linkedUin // Only this pool can establish a local binding.
   return credential?.refreshTokenUnavailable ? undefined : credential
 }
 
-function collectFiles(from) {
-  const files = []
-  for (const entry of from) {
+function hasAuthField(text, field) {
+  try {
+    const parsed = JSON.parse(text)
+    const auth = parsed && typeof parsed === 'object' && parsed.auth && typeof parsed.auth === 'object'
+      ? parsed.auth : parsed
+    return auth !== null && typeof auth === 'object' && Object.hasOwn(auth, field)
+  } catch {
+    return false
+  }
+}
+
+function* collectFiles(from, fail) {
+  for (const [index, entry] of from.entries()) {
+    const label = `--from #${index + 1}`
     const resolved = path.resolve(entry)
-    let stat
     try {
-      stat = fs.statSync(resolved)
-    } catch {
-      throw new Error('no such path: ' + entry)
-    }
-    if (stat.isFile()) {
-      files.push(resolved)
-      continue
-    }
-    for (const child of fs.readdirSync(resolved, { withFileTypes: true })) {
-      if (child.isFile() && /\.(json|info)$/i.test(child.name)) {
-        files.push(path.join(resolved, child.name))
+      if (fs.statSync(resolved).isFile()) {
+        yield { file: resolved, label, explicit: true }
+        continue
       }
+      for (const child of fs.readdirSync(resolved, { withFileTypes: true })) {
+        if (child.isFile() && /\.(json|info)$/i.test(child.name)) {
+          yield { file: path.join(resolved, child.name), label }
+        }
+      }
+    } catch {
+      fail(label, 'cannot access path')
     }
   }
-  return files
 }
 
 function rememberUin(byUid, { uid, uin, linkedUin, domain }) {
@@ -99,6 +108,29 @@ function rememberUin(byUid, { uid, uin, linkedUin, domain }) {
   if (!uid || !uin) return
   const region = byUid[regionOf(domain ?? '')]
   region.set(uid, !region.has(uid) || region.get(uid) === uin ? uin : null)
+}
+
+function mergeMissingFields(credential, previous) {
+  if (!previous) return credential
+  return {
+    ...credential,
+    ...credential.refreshToken === '' && credential.refreshTokenProvided === false && previous.refreshToken !== ''
+      ? { refreshToken: previous.refreshToken } : {},
+    ...credential.expiresAtMs <= 0 && previous.expiresAtMs > 0
+      ? { expiresAtMs: previous.expiresAtMs } : {},
+    ...credential.refreshExpiresAtMs === undefined && previous.refreshExpiresAtMs !== undefined
+      ? { refreshExpiresAtMs: previous.refreshExpiresAtMs } : {},
+    ...(!credential.lastRefreshAtMs || credential.lastRefreshAtMs <= 0) && previous.lastRefreshAtMs !== undefined
+      ? { lastRefreshAtMs: previous.lastRefreshAtMs } : {},
+    ...credential.domain === '' && previous.domain !== ''
+      ? { domain: previous.domain } : {},
+    ...credential.linkedUin === undefined && previous.linkedUin !== undefined
+      ? { linkedUin: previous.linkedUin } : {},
+    ...credential.enterpriseId === undefined && previous.enterpriseId !== undefined
+      ? { enterpriseId: previous.enterpriseId } : {},
+    ...credential.nickname === undefined && previous.nickname !== undefined
+      ? { nickname: previous.nickname } : {},
+  }
 }
 
 async function knownSignIns(dataDir) {
@@ -139,9 +171,23 @@ async function main() {
 
   const rows = []
   const incoming = []
-  for (const file of collectFiles(options.from)) {
-    const credential = readSignIn(file)
-    if (credential === undefined) continue
+  let failed = 0
+  function fail(label, reason) {
+    console.error(`error: ${label}: ${reason}`)
+    failed++
+  }
+  for (const { file, label, explicit } of collectFiles(options.from, fail)) {
+    let credential
+    try {
+      credential = readSignIn(file)
+    } catch {
+      fail(label, 'cannot read file')
+      continue
+    }
+    if (credential === undefined) {
+      if (explicit) fail(label, 'invalid or unreadable sign-in')
+      continue
+    }
     const region = regionOf(credential.domain)
     if (options.region !== 'all' && region !== options.region) {
       rows.push({ region, action: 'skipped', why: 'region filter' })
@@ -186,8 +232,13 @@ async function main() {
       rows.push({ region, action: 'skipped', why: 'identity key belongs to another region' })
       continue
     }
-    if (previous === undefined || isFresher({ ...resolved, sourcePath: previous.sourcePath }, previous, signIns)) {
-      candidates.set(id, resolved)
+    const completed = mergeMissingFields(resolved, owner)
+    if (completed.linkedUin && completed.uid && !linkedOwners[region].has(completed.linkedUin)) {
+      linkedOwners[region].set(completed.linkedUin, completed.uid)
+    }
+    if (previous !== undefined) rows.push({ region, action: 'skipped', why: 'duplicate in this batch' })
+    if (previous === undefined || isFresher({ ...completed, sourcePath: previous.sourcePath }, previous, signIns)) {
+      candidates.set(id, completed)
     }
   }
   for (const [id, resolved] of candidates) {
@@ -198,13 +249,23 @@ async function main() {
     }
     const existing = known.get(id)
     // Compare both versions at the destination's source rank.
-    if (existing && !isFresher({ ...resolved, sourcePath: existing.sourcePath }, existing, signIns)) {
+    const archivedSourceMissing = existing?.sourcePath !== undefined
+      && existing.sourcePath !== '' && !fs.existsSync(existing.sourcePath)
+    if (existing && !archivedSourceMissing
+      && !isFresher({ ...resolved, sourcePath: existing.sourcePath }, existing, signIns)) {
       rows.push({ region, action: 'skipped', why: 'the copy on disk is at least as fresh' })
       continue
     }
-    if (!options.dryRun && !await importOwnSignIn(signIns, { ...ownSignInOf(resolved), lastRefreshAtMs: resolved.lastRefreshAtMs ?? 0 }, options.force)) {
-      rows.push({ region, action: 'skipped', why: options.force ? 'the copy on disk is at least as fresh' : 'already known to the pool' })
-      continue
+    if (!options.dryRun) {
+      try {
+        if (!await importOwnSignIn(signIns, { ...ownSignInOf(resolved), lastRefreshAtMs: resolved.lastRefreshAtMs ?? 0 }, options.force)) {
+          rows.push({ region, action: 'skipped', why: options.force ? 'the copy on disk is at least as fresh' : 'already known to the pool' })
+          continue
+        }
+      } catch {
+        fail('import', 'cannot write sign-in')
+        continue
+      }
     }
     rows.push({
       region,
@@ -219,7 +280,9 @@ async function main() {
   }
   const imported = rows.filter((row) => row.action === 'imported' || row.action === 'would import').length
   console.log('\n' + imported + ' to import, ' + (rows.length - imported) + ' skipped'
+    + (failed ? `, ${failed} failed` : '')
     + (options.dryRun ? ' (dry run, nothing written)' : ''))
+  if (failed) process.exitCode = 1
 }
 
 if (require.main === module) main().catch((error) => { console.error('error: ' + safeMessage(error)); process.exit(1) })

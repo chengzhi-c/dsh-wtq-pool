@@ -18,8 +18,11 @@
 
 import { randomUUID } from 'node:crypto'
 import type { QoderRegion } from './qoder-discovery'
+import { sourceExpiryMs } from './source-login'
 import { buildCosyAuthHeaders, encodeBody, QODER_GATEWAYS } from './qoder-upstream'
 import { headersDeadline, readErrorBody, withIdleWatchdog } from './upstream'
+import { classifyUpstreamHttpError } from './upstream-errors'
+import type { UpstreamHttpErrorKind } from './upstream-errors'
 
 /** One callable Qoder model, as the `chat` group lists it. */
 export interface QoderChatModel {
@@ -53,12 +56,7 @@ const QODER_TABLE_LEVELS: readonly string[] = QODER_EFFORT_ORDER.filter(level =>
 
 /** Upstream failure classes returned by the gateway. */
 export type QoderUpstreamErrorKind =
-  | 'authentication'
-  | 'hard_credit'
-  | 'soft_rate'
-  | 'not_found'
-  | 'server'
-  | 'client'
+  | UpstreamHttpErrorKind
   | 'aborted'
   // A 200 that ended before a single frame: the sign-in answered nothing, which
   // says nothing about the accounts behind it. Separate from `server` because
@@ -72,6 +70,7 @@ export type QoderChatResult =
 export interface QoderClientCredential {
   userID: string
   token: string
+  expiresAtMs?: number
   name?: string
   email?: string
   machineID?: string
@@ -178,8 +177,6 @@ function qoderDedicatedPackage(value: unknown): QoderDedicatedPackage | undefine
     ...expiresAtMs === undefined ? {} : { expiresAtMs },
   }
 }
-/** Anything below this epoch-millisecond value must be seconds (1e12 ms ≈ 2001). */
-const QODER_EPOCH_SECONDS_BOUNDARY_MS = 1e12
 /**
  * A date past this is not a date: the API spells "no expiry at all" as the
  * largest timestamp it can write, which read as `9999-12-31` on the card.
@@ -188,35 +185,9 @@ const QODER_EPOCH_SECONDS_BOUNDARY_MS = 1e12
  */
 const QODER_EPOCH_CEILING_MS = 7258118400000
 
-function qoderRawEpochMs(value: unknown): number | undefined {
-  if (value === null || value === undefined) return undefined
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value) || value <= 0) return undefined
-    return value < QODER_EPOCH_SECONDS_BOUNDARY_MS ? Math.floor(value * 1000) : Math.floor(value)
-  }
-  if (typeof value === 'string') {
-    // A numeric spelling is an epoch, not a date string: `Date.parse` answers
-    // NaN for both "1793902169" and "1793902169000", so a plan whose expiry
-    // arrived as a string read as undated and the card called it "never
-    // expires". The credential parser already reads it this way; the two
-    // spellings of one field must not disagree.
-    const numeric = Number(value)
-    if (Number.isFinite(numeric) && numeric > 0) {
-      return numeric < QODER_EPOCH_SECONDS_BOUNDARY_MS ? Math.floor(numeric * 1000) : Math.floor(numeric)
-    }
-    const parsed = Date.parse(value)
-    return Number.isFinite(parsed) ? parsed : undefined
-  }
-  return undefined
-}
-
-/**
- * Coerce one upstream timestamp (seconds, ms, RFC 3339) into epoch
- * milliseconds, dropping the far-future value that means "never expires".
- */
 function qoderEpochMs(value: unknown): number | undefined {
-  const ms = qoderRawEpochMs(value)
-  return ms !== undefined && ms <= QODER_EPOCH_CEILING_MS ? ms : undefined
+  const ms = Math.floor(sourceExpiryMs(value))
+  return ms > 0 && ms <= QODER_EPOCH_CEILING_MS ? ms : undefined
 }
 
 /**
@@ -231,14 +202,23 @@ const CHAT_HEADERS_TIMEOUT_MS = 60_000
 /** Deadline for usage and model directory reads without a caller signal. */
 const DIRECTORY_TIMEOUT_MS = 30_000
 
-/** Map an HTTP status onto a gateway failure class. */
-export function classifyQoderUpstreamError(status: number): QoderUpstreamErrorKind {
-  if (status === 401 || status === 403) return 'authentication'
-  if (status === 402) return 'hard_credit'
-  if (status === 429) return 'soft_rate'
-  if (status === 404) return 'not_found'
-  if (status >= 500) return 'server'
-  return 'client'
+/** A Qoder request rejected because it contains an unsupported parameter. */
+function isUnsupportedRequestResponse(status: number, body: string): boolean {
+  if (status !== 403) return false
+  try {
+    const value = JSON.parse(body) as unknown
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+    const code = (value as Record<string, unknown>)['code']
+    return code === 10605 || code === '10605'
+  } catch {
+    return false
+  }
+}
+
+/** Map an HTTP response onto a gateway failure class. */
+export function classifyQoderUpstreamError(status: number, body = ''): QoderUpstreamErrorKind {
+  if (isUnsupportedRequestResponse(status, body)) return 'client'
+  return classifyUpstreamHttpError(status)
 }
 
 /** Flatten a content value into plain text; image blocks contribute nothing. */
@@ -268,7 +248,7 @@ function toQoderMessages(messages: unknown): Array<Record<string, unknown>> {
   // They are matched back to the assistant call they answer; a result nobody
   // called is refused rather than dropped, because a model that cannot see the
   // tool output it asked for repeats the call or answers from nothing.
-  const callsByName = new Map<string, string[]>()
+  const callsByName = new Map<string, { ids: string[]; next: number }>()
   const answered = new Set<string>()
   for (const raw of messages as Array<Record<string, unknown>>) {
     if (raw === null || typeof raw !== 'object') continue
@@ -305,6 +285,9 @@ function toQoderMessages(messages: unknown): Array<Record<string, unknown>> {
           const args = typeof fn === 'object' && fn !== null
             ? (fn as Record<string, unknown>)['arguments']
             : (call as Record<string, unknown>)['arguments']
+          const calls = callsByName.get(name)
+          if (calls) calls.ids.push(id)
+          else callsByName.set(name, { ids: [id], next: 0 })
           toolCalls.push({
             id,
             type: 'function',
@@ -316,21 +299,21 @@ function toQoderMessages(messages: unknown): Array<Record<string, unknown>> {
         }
       }
       const entry: Record<string, unknown> = { role: 'assistant', content: textOf(raw['content']) }
-      if (toolCalls.length > 0) {
-        entry['tool_calls'] = toolCalls
-        for (const call of toolCalls) {
-          const name = String((call['function'] as Record<string, unknown>)['name'])
-          callsByName.set(name, [...(callsByName.get(name) ?? []), String(call['id'])])
-        }
-      }
+      if (toolCalls.length > 0) entry['tool_calls'] = toolCalls
       out.push(entry)
       continue
     }
     if (raw['role'] === 'function') {
       const name = raw['name']
-      const callId = typeof name === 'string'
-        ? (callsByName.get(name) ?? []).find((id) => !answered.has(id))
-        : undefined
+      const calls = typeof name === 'string' ? callsByName.get(name) : undefined
+      let callId: string | undefined
+      while (calls && calls.next < calls.ids.length) {
+        const id = calls.ids[calls.next++]!
+        if (!answered.has(id)) {
+          callId = id
+          break
+        }
+      }
       if (callId === undefined) {
         throw new Error(`toQoderMessages: function message "${typeof name === 'string' ? name : ''}" does not answer any assistant tool_call; the tool loop cannot match it`)
       }
@@ -535,17 +518,18 @@ function qoderContextWindowOf(record: Record<string, unknown>): number | undefin
  * `is_editable`, and one of them even carries a promotion. Offered in the picker
  * they read as four opaque names between Auto and Qwen3.8-Max. The keys are what
  * Qoder's API has returned for them across versions, so they are matched by key
- * on whichever directory lists them. The `auto` route stays: it is a model choice
- * a user recognises, and it is the row the directory marks `is_default`.
+ * on whichever directory lists them. The Auto entry is hidden so the picker
+ * contains only concrete models.
  */
-const QODER_UNNAMED_ROUTES = new Set(['ultimate', 'efficient', 'smodel', 'cmodel'])
+const QODER_HIDDEN_MODEL_KEYS = new Set(['auto', 'ultimate', 'efficient', 'smodel', 'cmodel'])
 
 /** One directory row → one callable model, or undefined when unusable. */
 export function qoderModelOf(entry: unknown): QoderChatModel | undefined {
   if (entry === null || typeof entry !== 'object') return undefined
   const record = entry as Record<string, unknown>
-  if (typeof record['key'] !== 'string' || record['key'].length === 0) return undefined
-  if (QODER_UNNAMED_ROUTES.has(record['key'])) return undefined
+  if (typeof record['key'] !== 'string' || record['key'].length > 256) return undefined
+  const id = record['key'].trim()
+  if (id === '' || QODER_HIDDEN_MODEL_KEYS.has(id)) return undefined
   if (record['enable'] === false) return undefined
   if (typeof record['display_name'] !== 'string' || record['display_name'].length === 0) return undefined
   const config = record['thinking_config'] as
@@ -574,7 +558,7 @@ export function qoderModelOf(entry: unknown): QoderChatModel | undefined {
     ? maxInputTokens
     : Math.max(contextConfig, maxInputTokens ?? 0)
   return {
-    id: record['key'] as string,
+    id,
     name: record['display_name'] as string,
     ...maxInputTokens === undefined ? {} : { maxInputTokens },
     ...contextWindow === undefined ? {} : { contextWindow },
@@ -617,9 +601,13 @@ export class QoderUpstreamClient {
     }
     const chat = readQoderCatalogShape(await response.json() as unknown)
     const models: QoderChatModel[] = []
+    const seen = new Set<string>()
     for (const raw of chat) {
       const model = qoderModelOf(raw)
-      if (model !== undefined) models.push(model)
+      if (model !== undefined && !seen.has(model.id)) {
+        seen.add(model.id)
+        models.push(model)
+      }
     }
     // An empty roster is a failed read, not a directory that happens to list
     // nothing: the host drops a provider whose discovery came back empty, and a
@@ -696,23 +684,19 @@ export class QoderUpstreamClient {
       const neverExpires = expiresAtMs === undefined
         && rawExpiry !== undefined && rawExpiry !== null && rawExpiry !== ''
       const rawPackages = record['dedicated_resource_packages'] ?? record['dedicatedResourcePackages']
-      const now = Date.now()
-      const dedicatedPackages = Array.isArray(rawPackages)
-        // A package past its own expiry is not a package the user can spend, and
-        // Qoder keeps reporting one with credits left on it. WorkBuddy drops the
-        // same shape upstream (`src/upstream.ts`), so without this the panel showed
-        // an expired row with a red "expiring soon" badge that never went away.
-        ? rawPackages.map(qoderDedicatedPackage)
-          .filter((entry): entry is QoderDedicatedPackage => entry !== undefined)
-          .filter((entry) => entry.expiresAtMs === undefined || entry.expiresAtMs > now)
+      const packages = Array.isArray(rawPackages)
+        ? rawPackages.map(qoderDedicatedPackage).filter((entry): entry is QoderDedicatedPackage => entry !== undefined)
         : []
-      if (userQuota === undefined && addOnQuota === undefined && dedicatedPackages.length === 0) {
+      // An expired pool is a valid answer. The older route can omit its expiry.
+      if (userQuota === undefined && addOnQuota === undefined && packages.length === 0) {
         throw new Error('Qoder usage contained no usable quota')
       }
+      const now = Date.now()
+      const active = (expiry?: number) => expiry === undefined || expiry > now
       return {
-        ...userQuota === undefined ? {} : { userQuota },
+        ...userQuota !== undefined && active(expiresAtMs) ? { userQuota } : {},
         ...addOnQuota === undefined ? {} : { addOnQuota },
-        dedicatedPackages,
+        dedicatedPackages: packages.filter(entry => active(entry.expiresAtMs)),
         ...expiresAtMs === undefined ? {} : { expiresAtMs },
         ...neverExpires ? { neverExpires: true } : {},
         source,
@@ -793,7 +777,7 @@ export class QoderUpstreamClient {
       return {
         ok: false,
         status: response.status,
-        kind: classifyQoderUpstreamError(response.status),
+        kind: classifyQoderUpstreamError(response.status, text),
         message: text.slice(0, 300) || `Qoder returned HTTP ${response.status}`,
         // The rate limit's own wait time, carried out so the gateway can answer
         // with it: the in-stream path already relays one.

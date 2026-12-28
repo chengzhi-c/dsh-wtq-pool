@@ -175,7 +175,7 @@ function traeRegionOfHost(host: string | undefined): TraeRegion | undefined {
   if (trimmed === '') return undefined
   let hostname: string
   try {
-    hostname = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`).hostname
+    hostname = new URL(/^https?:\/\//iu.test(trimmed) ? trimmed : `https://${trimmed}`).hostname
   } catch {
     return undefined
   }
@@ -251,7 +251,8 @@ export function traeAccountKey(credential: TraeCredential): string {
   const region = traeRegionOfCredential(credential)
   const userId = credential.userId.trim()
   if (userId !== '') return `id:${region}:${userId}`
-  return `name:${region}\u0000${credential.accountName ?? credential.email ?? ''}`
+  // Without a user ID only copies of the same session can be safely merged.
+  return `session:${region}:${createHash('sha256').update(credential.accessToken).digest('hex')}`
 }
 
 /** Prefer a usable desktop sign-in: it can serve both chat and daily check-in. */

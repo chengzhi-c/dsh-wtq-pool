@@ -6,10 +6,9 @@
  * bound to the WorkBuddy pool, upstream client and catalog — is untouched by
  * this.
  */
-import { randomUUID } from 'node:crypto'
 import type { TraeStreamEvent } from './trae-sse'
 import { SseDecoder, decodeTraeEvent } from './trae-sse'
-import { PEEK_MAX_BYTES, PEEK_MAX_CHUNKS, openAIFinishReason, redactSecrets, replaySource, retryAfterHeader, withRelayStream, type ReplayReadResult } from './loopback'
+import { brokenFrameData, bridgeOpenAIStream, cancelReader, PEEK_MAX_BYTES, PEEK_MAX_CHUNKS, redactSecrets, replaySource, retryAfterHeader, withRelayStream, type ReplayReadResult } from './loopback'
 import { readErrorBody } from './upstream'
 
 /** What the gateway must answer when Trae refuses inside the stream. */
@@ -323,226 +322,51 @@ export function bridgeTraeStream(
   model: string,
   options: TraeRelayOptions = {},
 ): ReadableStream<Uint8Array> {
-  const id = options.id ?? `chatcmpl-${randomUUID().replaceAll('-', '').slice(0, 24)}`
-  const created = options.created ?? Math.floor(Date.now() / 1000)
-  const decoder = new TextDecoder()
-  const encoder = new TextEncoder()
   const sse = new SseDecoder()
-  const reader = source.getReader()
-  let cancelled = false
-  // A producer parked on a full queue waits for this; the consumer's next read
-  // (pull) or its cancel resolves it, with a slow re-check as a fallback.
-  let wakeRoom: (() => void) | undefined
-  const waitForRoom = (): Promise<void> => new Promise((resolve) => {
-    let settled = false
-    const wake = (): void => {
-      if (settled) return
-      settled = true
-      wakeRoom = undefined
-      resolve()
-    }
-    wakeRoom = wake
-    setTimeout(wake, 50)
-  })
-  let sawToolCalls = false
-  let emittedFinishReason = false
-  let upstreamDone = false
-  // OpenAI-shaped usage, widened past `number` because the cache breakdown
-  // nests under `prompt_tokens_details`.
-  let usage: Record<string, number | Record<string, number>> | undefined
-  // Upstream queue and progress frames carry no client-visible delta. Writing a
-  // comment keeps the downstream connection alive and resets client idle
-  // timers while a request waits behind other traffic.
-  let lastKeepaliveAt = 0
-  const keepalive = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
-    const now = Date.now()
-    if (now - lastKeepaliveAt < 10_000) return
-    lastKeepaliveAt = now
-    controller.enqueue(encoder.encode(': keepalive\n\n'))
-  }
-
-  const chunk = (delta: Record<string, unknown> | null, finishReason: string | null = null): Uint8Array =>
-    encoder.encode(`data: ${JSON.stringify({
-      id,
-      object: 'chat.completion.chunk',
-      created,
-      model,
-      choices: delta === null ? [] : [{ index: 0, delta, finish_reason: finishReason }],
-      ...usage === undefined ? {} : { usage },
-    })}\n\n`)
-  // Clients that follow the OpenAI shape expect `role` on the first chunk.
-  // Emitted lazily, right before the first real delta, so a stream that fails
-  // immediately never carries a chunk that could read as output.
-  let started = false
-  const roleChunk = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
-    if (started) return
-    started = true
-    controller.enqueue(chunk({ role: 'assistant', content: '' }))
-  }
-
-  const consume = (event: ReturnType<SseDecoder['push']>[number], controller: ReadableStreamDefaultController<Uint8Array>): void => {
-    if (cancelled) return
-    const decoded = decodeTraeEvent(event)
-    if (decoded.type === 'done' || event.event === 'done') upstreamDone = true
-    // Every frame, not only the ones the decoder could not place: a refusal
-    // riding on the `output` or `done` event name reaches the bridge as an empty
-    // delta or a terminator, and answering it as content gave the client an
-    // empty turn. The peek looks at all of them for the same reason.
-    const failure = traeFailureOf(decoded)
-    if (failure !== undefined) {
-      // The frame is attached to the thrown error: a failure after output has
-      // started can no longer change the status the client holds, but the
-      // gateway still has to cool the right account for the right reason.
-      const refusal = new Error(describeTraeFailure(failure)) as Error & { traeFailure?: TraeFailure }
-      refusal.traeFailure = failure
-      throw refusal
-    }
-    if (decoded.type === 'unknown') {
-      keepalive(controller)
-      return
-    }
-    if (decoded.type === 'delta') {
-      const delta: Record<string, unknown> = {}
-      if (decoded.text !== '') delta['content'] = decoded.text
-      if (decoded.reasoning !== undefined && decoded.reasoning !== '') delta['reasoning_content'] = decoded.reasoning
-      const toolCalls = normalizeTraeToolCalls(decoded.toolCalls)
-      if (toolCalls.length > 0) {
-        sawToolCalls = true
-        delta['tool_calls'] = toolCalls
-      }
-      if (Object.keys(delta).length > 0) {
-        roleChunk(controller)
-        controller.enqueue(chunk(delta))
-      }
-      if (decoded.finishReason === undefined) {
-        keepalive(controller)
+  return bridgeOpenAIStream(source, model, options, function* (text, eof) {
+    const events = sse.push(text)
+    if (eof) events.push(...sse.finish())
+    for (const event of events) {
+      if (event.data === '[DONE]') {
+        yield 'done'
         return
       }
-    }
-    if (decoded.type === 'usage') {
-      // Trae's cache counters are a SUBSET of prompt_tokens (OpenAI convention),
-      // so they forward under the canonical spelling; dropping them made every
-      // session report "0 cache" even when Trae served a warm prefix.
-      const details: Record<string, number> = {
-        ...decoded.cacheReadTokens === undefined ? {} : { cached_tokens: decoded.cacheReadTokens },
-        ...decoded.cacheWriteTokens === undefined ? {} : { cache_write_tokens: decoded.cacheWriteTokens },
+      const decoded = decodeTraeEvent(event)
+      const failure = traeFailureOf(decoded)
+      if (failure !== undefined) {
+        // The gateway uses this frame to classify a refusal after output began.
+        throw Object.assign(new Error(describeTraeFailure(failure)), { traeFailure: failure })
       }
-      usage = {
-        ...decoded.inputTokens === undefined ? {} : { prompt_tokens: decoded.inputTokens },
-        ...decoded.outputTokens === undefined ? {} : { completion_tokens: decoded.outputTokens },
-        ...decoded.totalTokens === undefined ? {} : { total_tokens: decoded.totalTokens },
-        // Omit the details object entirely when Trae sent neither field, so a
-        // provider that never reports cache keeps its previous wire shape.
-        ...Object.keys(details).length === 0 ? {} : { prompt_tokens_details: details },
-      }
-      if (emittedFinishReason) controller.enqueue(chunk(null))
-      return
-    }
-    if (decoded.type !== 'done' && decoded.type !== 'delta') {
-      keepalive(controller)
-      return
-    }
-    if (emittedFinishReason) return
-    upstreamDone = true
-    emittedFinishReason = true
-    controller.enqueue(chunk({}, openAIFinishReason(decoded.finishReason, sawToolCalls)))
-  }
-
-  let released = false
-  /**
-   * Release the upstream reader, once, on the way out.
-   *
-   * Cancelling it is what frees the upstream socket; a turn that ended normally
-   * used to leave the source uncancelled and the reader locked.
-   */
-  const release = async (): Promise<void> => {
-    if (released) return
-    released = true
-    await reader.cancel().catch(() => {})
-    try { reader.releaseLock() } catch { /* already released */ }
-  }
-
-  return new ReadableStream<Uint8Array>({
-    /**
-     * Push from one loop rather than pull one chunk at a time.
-     *
-     * The pull-driven version asked the host to call back for every upstream
-     * chunk, and in the plugin process those callbacks stopped arriving after a
-     * few kilobytes, leaving a turn that had started and then went silent. A
-     * single loop owns the read side; `desiredSize` is the only backpressure, so
-     * at most a chunk or two is held ahead of the client.
-     */
-    start(controller) {
-      void (async () => {
-        try {
-          for (;;) {
-            const next = await reader.read()
-            if (cancelled) return
-            if (!next.done) {
-              for (const event of sse.push(decoder.decode(next.value, { stream: true }))) consume(event, controller)
-              // `done` closes the answer, not the connection: a frame that
-              // shares its chunk is still consumed above. A frame that arrives
-              // in a later chunk is not waited for, because a body the server
-              // leaves open would hold the turn open with it - the terminal
-              // marker is what a client finishes on.
-              if (!upstreamDone) {
-                while (!cancelled && (controller.desiredSize ?? 1) <= 0) {
-                  await waitForRoom()
-                }
-                continue
-              }
-            }
-            // The decoder is flushed before the SSE tail: a stream that ends in
-            // the middle of a multi-byte character holds those bytes, and
-            // `finish()` alone left them on the floor with the rest of the tail.
-            const rest = decoder.decode()
-            const events = rest === '' ? sse.finish() : [...sse.push(rest), ...sse.finish()]
-            for (const event of events) consume(event, controller)
-            // A clean EOF is a valid termination even without an explicit done
-            // event; the client still needs a non-null finish_reason.
-            if (!emittedFinishReason) {
-              emittedFinishReason = true
-              controller.enqueue(chunk({}, openAIFinishReason(undefined, sawToolCalls)))
-            }
-            controller.enqueue(encoder.encode('data: [DONE]\n\n'))
-            controller.close()
-            return
-          }
-        } catch (error: unknown) {
-          // Same contract as the Qoder bridge: a failure after output has
-          // started cannot change the 200 the client already holds, so the
-          // stream ends in the shape a client can finish on - an in-band error
-          // frame, the terminal finish chunk, then `[DONE]`.
-          if (cancelled) controller.error(error)
-          else {
-            // An abort is this gateway's own `res.on('close')` reaching the
-            // relay: the caller stopped waiting, which is the intended path and
-            // not an upstream failure.
-            if (!(error instanceof Error && error.name === 'AbortError')) {
-              try { options.onFailure?.(error) } catch { /* the frames below are the answer */ }
-            }
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({
-              id,
-              object: 'chat.completion.chunk',
-              created,
-              model,
-              choices: [],
-              error: { message: redactSecrets(error instanceof Error ? error.message : String(error)), type: 'upstream_error' },
-            })}\n\n`))
-            if (!emittedFinishReason) {
-              emittedFinishReason = true
-              controller.enqueue(chunk({}, openAIFinishReason(undefined, sawToolCalls)))
-            }
-            controller.enqueue(encoder.encode('data: [DONE]\n\n'))
-            controller.close()
-          }
-        } finally {
-          await release()
+      if (decoded.type === 'unknown') {
+        yield brokenFrameData(decoded.data) ? 'unreadable' : 'keepalive'
+      } else if (decoded.type === 'delta') {
+        const delta: Record<string, unknown> = {}
+        if (decoded.text !== '') delta['content'] = decoded.text
+        if (decoded.reasoning) delta['reasoning_content'] = decoded.reasoning
+        const calls = normalizeTraeToolCalls(decoded.toolCalls)
+        if (decoded.toolCalls !== undefined && (!Array.isArray(decoded.toolCalls) || calls.length !== decoded.toolCalls.length)) {
+          yield 'unreadable'
         }
-      })()
-    },
-    pull() { wakeRoom?.() },
-    cancel(reason) { cancelled = true; wakeRoom?.(); return reader.cancel(reason) },
+        if (calls.length > 0) delta['tool_calls'] = calls
+        if (Object.keys(delta).length > 0) yield { delta }
+        else if (!decoded.finishReason) yield 'keepalive'
+        if (decoded.finishReason) yield { finish: decoded.finishReason }
+      } else if (decoded.type === 'done') {
+        yield { finish: decoded.finishReason }
+      } else if (decoded.type === 'usage') {
+        // Trae cache reads are already included in prompt_tokens.
+        const details = {
+          ...decoded.cacheReadTokens === undefined ? {} : { cached_tokens: decoded.cacheReadTokens },
+          ...decoded.cacheWriteTokens === undefined ? {} : { cache_write_tokens: decoded.cacheWriteTokens },
+        }
+        yield { usage: {
+          ...decoded.inputTokens === undefined ? {} : { prompt_tokens: decoded.inputTokens },
+          ...decoded.outputTokens === undefined ? {} : { completion_tokens: decoded.outputTokens },
+          ...decoded.totalTokens === undefined ? {} : { total_tokens: decoded.totalTokens },
+          ...Object.keys(details).length === 0 ? {} : { prompt_tokens_details: details },
+        } }
+      } else yield 'keepalive'
+    }
   })
 }
 
@@ -585,7 +409,10 @@ export async function openTraeResponse(
   }
   const source = response.body
   if (source === null) {
-    return Response.json({ error: { message: `Trae SOLO response ${response.status} carried no body`, type: 'upstream_error', code: 502 } }, { status: 502 })
+    return Response.json(
+      { error: { message: `Trae SOLO response ${response.status} carried no body`, type: 'upstream_error', code: 502 } },
+      { status: 502, headers: { [TRAE_FAILURE_KIND_HEADER]: 'empty_stream' } },
+    )
   }
   const reader = source.getReader()
   const decoder = new TextDecoder()
@@ -593,6 +420,7 @@ export async function openTraeResponse(
   const buffered: Uint8Array[] = []
   let bufferedBytes = 0
   let sawOutput = false
+  let sawFrame = false
   let failure: TraeFailure | undefined
   let ended = false
   let terminal = false
@@ -600,11 +428,12 @@ export async function openTraeResponse(
   let pendingRead: Promise<ReplayReadResult> | undefined
   const inspect = (events: ReturnType<SseDecoder['push']>): void => {
     for (const event of events) {
+      sawFrame = true
       const decoded = decodeTraeEvent(event)
       if (graceDeadline === 0 && (decoded.type === 'queue' || decoded.type === 'progress')) {
         graceDeadline = Date.now() + PEEK_OUTPUT_GRACE_MS
       }
-      terminal ||= decoded.type === 'done' || event.event === 'done'
+      terminal ||= decoded.type === 'done' || (decoded.type === 'delta' && decoded.finishReason !== undefined)
       if (decoded.type === 'delta' && (decoded.text !== ''
         || (decoded.reasoning !== undefined && decoded.reasoning !== '')
         || normalizeTraeToolCalls(decoded.toolCalls).length > 0)) sawOutput = true
@@ -653,14 +482,14 @@ export async function openTraeResponse(
     // an over-long line. Without this the reader was never cancelled, so the
     // upstream socket stayed open until its own idle timeout while the caller
     // saw a 500 that named a parse failure rather than the truncated read.
-    await reader.cancel().catch(() => {})
+    cancelReader(reader)
     throw error
   }
   // Nothing has been forwarded yet, so a failure found here can still become a
   // real status code. Once output has started, the stream is already committed.
   if (failure !== undefined && !sawOutput) {
     // A host's capture clone can keep tee cancellation pending until EOF.
-    void reader.cancel().catch(() => {})
+    cancelReader(reader)
     const { status, kind, retryAfterSeconds } = classifyTraeFailure(failure)
     const wait = retryAfterHeader(retryAfterSeconds)
     return Response.json(
@@ -674,32 +503,15 @@ export async function openTraeResponse(
       },
     )
   }
-  // A 200 whose body ended before a single frame is an upstream hiccup, not an
-  // answer: WorkBuddy answers the same shape the same way. Passing it through
-  // as a stream told the client the turn succeeded with nothing in it, so the
-  // account that hiccuped stayed at the head of the queue and the healthy
-  // sign-ins were never tried. A turn that did carry frames - a model that
-  // genuinely answered nothing, a tool call with no prose - is an answer and
-  // stays one, which is why the test is on the byte count and not on content.
-  if (failure === undefined && bufferedBytes === 0 && ended) {
-    await reader.cancel().catch(() => {})
-    // The class travels on the response so the gateway can tell this apart from
-    // an upstream that is down for everyone: an empty 200 is the account's
-    // answer, so the turn belongs to the next sign-in, while a 5xx is the
-    // service's and rotating only spends the healthy accounts on it.
+  // Comments and whitespace produce no SSE event.
+  if (ended && !sawFrame) {
+    reader.releaseLock()
     return Response.json(
       { error: { message: 'Trae SOLO returned an empty answer stream', type: 'upstream_error', code: 502 } },
       { status: 502, headers: { [TRAE_FAILURE_KIND_HEADER]: 'empty_stream' } },
     )
   }
-  const replayed = replaySource(buffered, {
-    read() {
-      const next = pendingRead ?? reader.read()
-      pendingRead = undefined
-      return next
-    },
-    cancel(reason) { return reader.cancel(reason) },
-  }, ended)
+  const replayed = replaySource(buffered, reader, ended, pendingRead)
   const relay = bridgeTraeStream(replayed, model, options)
   return withRelayStream(new Response(relay, {
     status: 200,

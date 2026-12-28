@@ -8,6 +8,7 @@
  * @module dsh-wtq-pool/catalog
  */
 
+import { MAX_MODEL_ID_LENGTH } from './source-models'
 import type { WorkBuddyUpstreamModel } from './upstream'
 
 /** One model the provider exposes. */
@@ -131,8 +132,15 @@ export class WorkBuddyCatalog {
    * `catalogFromUpstream` before this is reached.
    */
   update(models: readonly WorkBuddyModelInfo[]): void {
-    if (models.length === 0) return
-    this.models = models
+    // Match saved selections and overrides against the same IDs the host publishes.
+    const byId = new Map<string, WorkBuddyModelInfo>()
+    for (const model of models) {
+      const id = model.id.trim()
+      if (!id || model.id.length > MAX_MODEL_ID_LENGTH || byId.has(id)) continue
+      byId.set(id, id === model.id ? model : { ...model, id })
+    }
+    if (byId.size === 0) return
+    this.models = [...byId.values()]
     this.live = true
   }
 

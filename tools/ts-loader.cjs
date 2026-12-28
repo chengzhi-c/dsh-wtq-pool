@@ -14,7 +14,15 @@ registerHooks({
   resolve(specifier, context, next) {
     const ownSource = context.parentURL?.startsWith('file:')
       && fileURLToPath(context.parentURL).startsWith(path.join(root, 'src') + path.sep)
-    return next(ownSource && specifier.startsWith('.') && path.extname(specifier) === '' ? specifier + '.ts' : specifier, context)
+    if (ownSource && specifier.startsWith('.')) {
+      const extension = path.extname(specifier)
+      if (extension === '') specifier += '.ts'
+      else if (extension === '.js') {
+        const sourcePath = path.resolve(path.dirname(fileURLToPath(context.parentURL)), specifier.slice(0, -3) + '.ts')
+        if (fs.existsSync(sourcePath)) specifier = specifier.slice(0, -3) + '.ts'
+      }
+    }
+    return next(specifier, context)
   },
   load(url, context, next) {
     if (url.startsWith('file:') && url.endsWith('.ts')) return {

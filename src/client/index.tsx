@@ -13,7 +13,7 @@ import * as React from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { panelUrl, PANEL_BASE } from './panel-url.ts'
-import { ComposerPoints, COMPOSER_SLOT_ID, composerEn, composerZh } from './composer.tsx'
+import { ComposerPoints, COMPOSER_SLOT_ID, composerEn, composerZh, type ComposerProps } from './composer.tsx'
 import { PLUGIN_NAME, ROW_ID } from '../ids.ts'
 
 /** The slot registry face the host client runtime augments onto `Context`. */
@@ -26,6 +26,10 @@ interface SlotsFace {
 interface LocaleFace {
   register(namespace: string, dictionaries: { zh: unknown; en: unknown }): () => void
   bind(namespace: string): (key: string, params?: Record<string, unknown>) => string
+}
+
+interface ModelDirectories {
+  directoryFor(sessionId: string): { store: ComposerProps['directory'] }
 }
 
 /** What this module needs from the host client runtime. */
@@ -41,7 +45,7 @@ const NAMESPACE = 'settings.dsh-wtq-pool'
 
 const zh: Record<string, string> = {
   'row.title': 'WTQ Pool',
-  'row.desc': '将本机 WorkBuddy、Trae、Qoder 桌面登录接入统一账号池，并按设置切换账号。',
+  'row.desc': '接入 WorkBuddy、Trae、Qoder 和豆包工作账号，并在面板中管理账号与模型。',
   'card.title': '账号池',
   'card.open': '重新载入面板',
   'card.fullscreen': '全屏',
@@ -54,7 +58,7 @@ const zh: Record<string, string> = {
 
 const en: Record<string, string> = {
   'row.title': 'WTQ Pool',
-  'row.desc': 'Connects local WorkBuddy, Trae and Qoder desktop sign-ins to one account pool and switches accounts according to its settings.',
+  'row.desc': 'Connect WorkBuddy, Trae, Qoder and Doubao Work accounts and manage accounts and models in one panel.',
   'card.title': 'Account pool',
   'card.open': 'Reload panel',
   'card.fullscreen': 'Full screen',
@@ -115,15 +119,16 @@ function PanelCard({ t, view }: CardProps): React.ReactElement | null {
   // registered its routes yet, and that 404 is a wait rather than a verdict.
   React.useEffect(() => {
     if (view === 'summary') return undefined
-    let live = true
+    const controller = new AbortController()
+    const { signal } = controller
     let retry: ReturnType<typeof setTimeout> | undefined
     setMissing(false)
     setProbeFailure(null)
     const attempts = 3
     const probe = (remaining: number): void => {
-      fetch(`${PANEL_BASE}/panel.css`)
+      fetch(`${PANEL_BASE}/panel.css`, { signal })
         .then((response) => {
-          if (!live) return
+          if (signal.aborted) return
           if (response.ok) {
             if (remaining < attempts) setRecoveries(value => value + 1)
             setMissing(false)
@@ -143,7 +148,7 @@ function PanelCard({ t, view }: CardProps): React.ReactElement | null {
             return
           }
           void response.text().then((body) => {
-            if (!live) return
+            if (signal.aborted) return
             let detail = ''
             try {
               const parsed = JSON.parse(body) as { error?: unknown }
@@ -152,13 +157,13 @@ function PanelCard({ t, view }: CardProps): React.ReactElement | null {
             setMissing(true)
             setProbeFailure(detail === '' ? `HTTP ${response.status}` : `HTTP ${response.status}: ${detail}`)
           }).catch(() => {
-            if (!live) return
+            if (signal.aborted) return
             setMissing(true)
             setProbeFailure(`HTTP ${response.status}`)
           })
         })
         .catch(() => {
-          if (!live) return
+          if (signal.aborted) return
           if (remaining > 1) {
             retry = setTimeout(() => probe(remaining - 1), 500)
             return
@@ -169,7 +174,7 @@ function PanelCard({ t, view }: CardProps): React.ReactElement | null {
     }
     probe(attempts)
     return () => {
-      live = false
+      controller.abort()
       if (retry !== undefined) clearTimeout(retry)
     }
   }, [view, generation])
@@ -327,17 +332,14 @@ export function apply(ctx: XdPoolClientContext): void {
   seat('plugins.bundle.config', PLUGIN_NAME)
   seat('plugins.row.config', `${PLUGIN_NAME}#${ROW_ID}`)
 
-  // The credit readout. Registered unconditionally: its gate reads the host's
-  // own selection projection and renders nothing for every other provider, so
-  // it neither competes for the composer row nor starts a poll until one of
-  // this plugin's models is selected.
-  try {
-    ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+  ctx.inject(['slots', 'modelDirectories'], scope => {
+    const slots = scope.get('slots') as SlotsFace
+    const models = scope.get('modelDirectories') as ModelDirectories
+    slots.inject('conversation.input.left', () => slots.register({
       name: 'conversation.input.left',
       id: COMPOSER_SLOT_ID,
       order: 4,
+      inject: (sessionId: string) => ({ directory: models.directoryFor(sessionId).store }),
     }, ComposerPoints))
-  } catch (error: unknown) {
-    console.error('[dsh-wtq-pool] the composer readout did not mount (the providers are unaffected):', error)
-  }
+  })
 }

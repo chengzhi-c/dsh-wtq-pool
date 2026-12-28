@@ -5,10 +5,8 @@
  * serve the next request, but only while the selected model belongs to this
  * plugin. That condition is the point: the row is shared with the shell's own
  * controls, so a plugin that drew there unconditionally would be occupying space
- * the user did not ask it to occupy. The host hands every entry the session's
- * selection through `useProjection('modelSelection')`, which is what the model
- * picker writes and what the next request will use, so the readout cannot
- * disagree with the model actually in effect.
+ * the user did not ask it to occupy. The model picker's directory resolves
+ * both explicit selections and the default model for a new session.
  *
  * Everything shown comes from the plugin's own host half over the panel bridge:
  * this module makes no upstream call of its own and never reads a token.
@@ -21,14 +19,18 @@ import { createPortal } from 'react-dom'
 
 import { PANEL_BASE } from '../panel-route.ts'
 
-/** What this plugin needs from the composer slot's standard props. */
 export interface ComposerProps {
-  /** Read one of the host's own projections for this session. */
-  useProjection?: ((key: string, selector?: unknown, equal?: unknown) => unknown) | undefined
+  directory: {
+    subscribe(listener: () => void): () => void
+    getSnapshot(): { current: { provider: string; model: string } | null }
+  }
 }
 
 export const composerZh: Record<string, string> = {
   'composer.title': '账号积分',
+  'composer.newChat': '新会话',
+  'composer.automatic': '自动选择',
+  'composer.enable': '启用并切换',
   'composer.account': '账号',
   'composer.balance': '积分',
   'composer.switching': '切换中…',
@@ -46,6 +48,9 @@ export const composerZh: Record<string, string> = {
 
 export const composerEn: Record<string, string> = {
   'composer.title': 'Account credits',
+  'composer.newChat': 'New chat',
+  'composer.automatic': 'Auto-select',
+  'composer.enable': 'Enable & switch',
   'composer.account': 'Account',
   'composer.balance': 'Credits',
   'composer.switching': 'Switching…',
@@ -96,9 +101,12 @@ export const COMPOSER_SLOT_ID = 'dsh-wtq-pool-composer-points'
 
 /** One account row of the readout's popup. */
 interface ComposerAccount {
-  id?: string
+  id: string
+  needsModel?: boolean
   label?: string
-  active?: boolean
+  /** The next request can use a different account from the saved preference. */
+  active: boolean
+  preferred: boolean
   total?: number
   plan?: string
   packages?: Array<{ packageName?: string; nameKey?: string; remain?: number; monthly?: boolean; neverExpires?: boolean; expiresAtMs?: number }>
@@ -121,6 +129,8 @@ function packageText(pack: NonNullable<ComposerAccount['packages']>[number], t: 
 /** The document `xd.composerPoints` answers with. */
 interface ComposerDocument {
   show?: boolean
+  /** The poll retries while our model's window is missing from the snapshot. */
+  contextWindow?: number
   /**
    * Whether the selected route is this plugin's at all.
    *
@@ -134,6 +144,7 @@ interface ComposerDocument {
   label?: string
   total?: number | null
   accounts?: ComposerAccount[]
+  automatic?: boolean
   /**
    * The choice was stored, but the named account cannot serve yet: the pool
    * skips a cooling, switched-off or reserve-held one, so the marked row is
@@ -157,18 +168,6 @@ interface ComposerDocument {
    * flag is what tells the two apart.
    */
   enabled?: boolean
-}
-
-/** The selected route, out of the host's `modelSelection` projection. */
-function selectionOf(projection: unknown): { provider: string; model: string } | undefined {
-  if (projection === null || typeof projection !== 'object') return undefined
-  const row = (projection as { next?: unknown }).next ?? (projection as { lastUsed?: unknown }).lastUsed
-  if (row === null || typeof row !== 'object') return undefined
-  const provider = (row as { provider?: unknown }).provider
-  const model = (row as { model?: unknown }).model
-  if (typeof provider !== 'string' || provider === '') return undefined
-  if (typeof model !== 'string' || model === '') return undefined
-  return { provider, model }
 }
 
 /**
@@ -284,6 +283,8 @@ const CSS = `
    are restated for the table, so the row follows the popup's own type and a long
    account name is bounded by the cell instead of stretching the panel. */
 .xd-points-table .xd-points-btn{font-size:inherit;line-height:inherit;padding:0;max-width:250px}
+.xd-points-name{overflow:hidden;text-overflow:ellipsis}
+.xd-points-enable{color:#4f9f7c;flex:none}
 /* The selected row's name is a disabled button. The hosts disagree about how to
    dim one - PI-Desktop has a global button:disabled rule that fades it, DeepSeek
    Harness has none - so the fade is stated here and both read the same. */
@@ -295,7 +296,7 @@ const CSS = `
 .xd-points-dot{display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:#4f9f7c;vertical-align:middle}
 .xd-points-row{cursor:pointer}
 .xd-points-row:hover{background:var(--dsw-alias-bg-layer-3,rgba(127,127,127,.12))}
-.xd-points-row.is-active{cursor:default}
+.xd-points-row.is-disabled{cursor:default}
 .xd-points-packs{margin:2px 0 0;padding:0;list-style:none;color:var(--dsw-alias-label-tertiary,#8b8d93)}
 .xd-points-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
 .xd-points-refresh{border:0;background:transparent;color:var(--dsw-alias-label-tertiary,#8b8d93);font:inherit;font-size:12px;padding:3px 8px;border-radius:999px;cursor:pointer}
@@ -330,7 +331,7 @@ injectStyle()
  * selected model is another plugin's. The row is shared, so the honest state is
  * to be absent from it.
  */
-export function ComposerPoints(props: ComposerProps): React.ReactElement | null {
+export function ComposerPoints({ directory }: ComposerProps): React.ReactElement | null {
   const t = (key: string): string => {
     const dict = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en')
       ? composerEn
@@ -338,9 +339,9 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
     return dict[key] ?? composerEn[key] ?? key
   }
 
-  const useProjection = props.useProjection
-  const projection = useProjection === undefined ? undefined : useProjection('modelSelection')
-  const selection = selectionOf(projection)
+  const subscribe = React.useCallback((listener: () => void) => directory.subscribe(listener), [directory])
+  const getSelection = React.useCallback(() => directory.getSnapshot().current, [directory])
+  const selection = React.useSyncExternalStore(subscribe, getSelection)
   const provider = selection?.provider ?? ''
   const model = selection?.model ?? ''
   const route = provider + '\n' + model
@@ -362,26 +363,14 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
   const panelRef = React.useRef<HTMLDivElement | null>(null)
   const restartPollRef = React.useRef<() => void>(() => {})
 
-  // The composer slot is the host's, and a host line that hands no projection
-  // down leaves this readout with nothing to gate on: it would sit in the row
-  // rendering nothing, for the whole session, with nothing said. One warning per
-  // mount names the cause instead.
   React.useEffect(() => {
-    if (props.useProjection === undefined) {
-      console.warn('[dsh-wtq-pool] the composer slot passed no useProjection; the credits readout stays hidden')
-    }
-  }, [])
-
-  React.useEffect(() => {
-    if (provider === '' || model === '') {
-      setPoints(null)
-      return undefined
-    }
     setPoints(null)
+    if (provider === '' || model === '') return undefined
     let stopped = false
     let timer = 0
     let request = 0
     let startedAt: number | null = null
+    let lastVisibleRefresh = 0
     // Re-armed rather than fixed-interval: the readout asks again quickly while
     // a balance of ours is still unread, and slowly once it has one - or once
     // the route turns out not to be ours, in which case there is nothing coming
@@ -405,13 +394,14 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
           if (next.enabled === false) {
             setPoints(null)
             setOpen(false)
-            schedule(false)
+            schedule(next.ours === true && typeof next.contextWindow !== 'number')
             return
           }
           const shown = next.show === true ? next : null
           setPoints(shown)
           if (shown === null) setOpen(false)
-          schedule(next.ours === true && typeof next.total !== 'number')
+          schedule(next.ours === true && (typeof next.contextWindow !== 'number'
+            || next.show === true && typeof next.total !== 'number'))
         })
         .catch(() => {
           if (stopped || current !== request) return
@@ -421,11 +411,23 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
         })
     }
     restartPollRef.current = () => { window.clearTimeout(timer); startedAt = null; pull() }
+    const refreshWhenVisible = (): void => {
+      if (document.visibilityState !== 'visible') return
+      const now = Date.now()
+      if (now - lastVisibleRefresh < 250) return
+      lastVisibleRefresh = now
+      restartPollRef.current()
+    }
+    window.addEventListener('focus', refreshWhenVisible)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
     pull()
     return () => {
       stopped = true
       window.clearTimeout(timer)
+      window.removeEventListener('focus', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
       restartPollRef.current = () => {}
+      if (routeRef.current.route === route) routeRef.current = { route }
     }
   }, [provider, model])
   // Dismissal follows the shell's own convention for an anchored popup: any
@@ -491,20 +493,22 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
     }
   }, [points, errorFor])
 
-  const balance = balanceOf(points)
   if (points === null) return null
+  const balance = balanceOf(points)
 
+  const pickDisabled = (account: ComposerAccount): boolean => busy || (account.preferred && !account.needsModel)
   const pick = (account: ComposerAccount): void => {
-    if (busy || account.active === true) return
+    if (pickDisabled(account)) return
     const requestedRoute = routeRef.current
     setBusy(true)
     setError('')
+    setErrorFor('')
     invoke('xd.composerPrefer', {
       provider,
       model,
       source: points.source ?? '',
       region: points.region ?? '',
-      accountId: account.id ?? '',
+      accountId: account.id,
     }).then((next) => {
       if (routeRef.current !== requestedRoute) return
       setBusy(false)
@@ -513,15 +517,15 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
       // that merely went missing between the popup's read and this click.
       if (next.saved !== true) {
         setError(t('composer.refused'))
-        setErrorFor('')
         return
       }
-      if (next.show !== true) {
+      const shown = next.show === true ? next : null
+      if (shown === null && account.id !== '') {
         setError(t('composer.saved'))
-        setErrorFor(account.id ?? '')
+        setErrorFor(account.id)
         return
       }
-      setPoints(next)
+      setPoints(shown)
       restartPollRef.current()
       // `unavailable` means the choice was stored but the account cannot serve
       // yet - the pool skips a cooling, switched-off or reserve-held one - so
@@ -529,7 +533,7 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
       // if the popup closed on it.
       if (next.unavailable === true) {
         setError(t('composer.unavailable'))
-        setErrorFor(account.id ?? '')
+        setErrorFor(account.id)
         return
       }
       setOpen(false)
@@ -562,16 +566,29 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
       })
   }
 
-  const accounts = Array.isArray(points.accounts) ? points.accounts : []
+  let accounts = Array.isArray(points.accounts) ? points.accounts : []
+  const multi = accounts.length > 1
+  const title = points.source === 'doubao-work' && multi ? t('composer.newChat') + ' · ' + t('composer.title') : t('composer.title')
+  if (multi || accounts[0]?.preferred) {
+    const automatic = points.automatic === true
+    const previewNewChat = points.source === 'doubao-work' && automatic
+    if (previewNewChat) accounts = accounts.map(account => ({ ...account, active: false }))
+    const label = previewNewChat && points.label
+      ? t('composer.automatic') + ' · ' + points.label : t('composer.automatic')
+    accounts = [{ id: '', label, active: previewNewChat, preferred: automatic, total: automatic ? balance : undefined }, ...accounts]
+  }
   const rect = open && rootRef.current !== null ? rootRef.current.getBoundingClientRect() : null
 
   return React.createElement('span', { className: 'xd-points', ref: rootRef },
     React.createElement('button', {
       type: 'button',
       className: 'xd-points-btn',
-      title: t('composer.click'),
+      title: multi ? title : t('composer.click'),
       'aria-expanded': open,
-      onClick: () => setOpen((value) => !value),
+      onClick: () => {
+        if (!open && points.source === 'doubao-work') restartPollRef.current()
+        setOpen(!open)
+      },
     },
       React.createElement('span', { className: 'xd-points-mark', 'aria-hidden': 'true' }),
       balance === undefined ? '—' : formatCredits(balance),
@@ -588,11 +605,11 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
           className: 'xd-points-panel',
           ref: panelRef,
           role: 'dialog',
-          'aria-label': t('composer.title'),
+          'aria-label': title,
           style: positionStyle(rect),
         },
           React.createElement('div', { className: 'xd-points-bar' },
-            React.createElement('span', null, t('composer.title')),
+            React.createElement('span', null, title),
             React.createElement('button', {
               type: 'button',
               className: 'xd-points-refresh',
@@ -601,15 +618,16 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
             }, refreshing ? t('composer.refreshing') : t('composer.refresh')),
           ),
           error === '' ? null : React.createElement('p', { role: 'alert' }, error),
-          busy ? React.createElement('p', null, t('composer.switching')) : null,
+          busy ? React.createElement('p', { role: 'status' }, t('composer.switching')) : null,
           React.createElement('table', { className: 'xd-points-table' },
             React.createElement('thead', null, React.createElement('tr', null,
               React.createElement('th', null, t('composer.account')),
               React.createElement('th', null, t('composer.balance')),
             )),
-            React.createElement('tbody', null, accounts.map((account, index) => React.createElement('tr', {
-              key: account.id ?? account.label ?? String(index),
-              className: 'xd-points-row' + (account.active === true ? ' is-active' : ''),
+            React.createElement('tbody', null, accounts.map(account => React.createElement('tr', {
+              key: account.id,
+              className: 'xd-points-row' + (pickDisabled(account) ? ' is-disabled' : ''),
+              onClick: () => pick(account),
             },
               React.createElement('td', null,
                 account.active === true
@@ -622,9 +640,12 @@ export function ComposerPoints(props: ComposerProps): React.ReactElement | null 
                   // a long one is ellipsised rather than stretching the panel.
                   // The full value stays reachable on hover instead of being lost.
                   title: account.label ?? '',
-                  disabled: account.active === true || busy,
-                  onClick: () => pick(account),
-                }, account.label ?? '—'),
+                  'aria-current': account.preferred === true ? 'true' : undefined,
+                  disabled: pickDisabled(account),
+                },
+                  React.createElement('span', { className: 'xd-points-name' }, account.label ?? '—'),
+                  account.needsModel ? React.createElement('span', { className: 'xd-points-enable' }, t('composer.enable')) : null,
+                ),
               ),
               React.createElement('td', null,
                 typeof account.total === 'number' ? formatCredits(account.total) : (account.plan ?? '—'),

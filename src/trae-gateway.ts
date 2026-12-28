@@ -8,12 +8,14 @@
  * identity, `fetchImpl`), so the whole path can be exercised offline.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { createLoopbackServer, guardsPass, isJsonContentType, liftUpstreamMessage, listedModels, pumpToResponse, readRequestBody, relayStreamOf, requestPathname, retryAfterHeader, writeJson, writeOpenAIError } from './loopback'
+import { chatMessagesError, createLoopbackServer, guardsPass, isJsonContentType, liftUpstreamMessage, listedModels, readRequestBody, requestPathname, retryAfterHeader, writeJson, writeOpenAIError } from './loopback'
 import type { TraeCredential } from './trae-discovery'
 import type { TraeIdentity, TraeReasoningCapability, TraeSoloModel, TraeSoloVariant, TraeUpstreamErrorKind } from './trae-upstream'
 import { TraeSoloUpstreamClient, mergeTraeDirectory, traeVariantFor } from './trae-upstream'
 import { openTraeResponse, classifyTraeFailure, TRAE_FAILURE_KIND_HEADER, type TraeFailure } from './trae-shim'
 import { LOG_PREFIX } from './log'
+import { sourceCredentialExpired } from './source-pool'
+import { createDirectoryCache, forwardGatewayResponse } from './gateway-common'
 
 export interface TraeGatewayLogger {
   info?(...args: unknown[]): void
@@ -118,12 +120,6 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
   const logger = options.logger
   const shutdown = new AbortController()
 
-  let cachedModels: readonly TraeSoloModel[] = []
-  let catalogAt = 0
-  let catalogFailedAt = 0
-  let catalogErrorText = ''
-  let catalogInFlight: { promise: Promise<readonly TraeSoloModel[]>; force: boolean } | undefined
-
   /**
    * Every sign-in that could read the directory, in the order the chat path
    * would try them.
@@ -135,7 +131,8 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
    */
   async function directoryCredentials(): Promise<TraeCredential[]> {
     const credentials = await options.credentials()
-    return credentials.filter(credential => credential.accessToken !== '')
+    const now = Date.now()
+    return credentials.filter(credential => credential.accessToken !== '' && !sourceCredentialExpired(credential, now))
   }
 
   function clientFor(credential: TraeCredential): TraeSoloUpstreamClient {
@@ -146,57 +143,19 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
     })
   }
 
-  /** Read the directory, at most once per TTL even under concurrent requests. */
-  async function models(force = false): Promise<readonly TraeSoloModel[]> {
-    const fresh = Date.now() - catalogAt < MODELS_TTL_MS
-    if (!force && fresh && cachedModels.length > 0) return cachedModels
-    if (catalogInFlight !== undefined) {
-      if (!force || catalogInFlight.force) return catalogInFlight.promise
-      await catalogInFlight.promise.catch(() => {})
-      return models(true)
-    }
-    // A read that just failed is not retried on the next request: the cached
-    // roster serves in the meantime, and a cold cache fails fast instead of
-    // walking five upstream functions again.
-    if (!force && catalogFailedAt > 0 && Date.now() - catalogFailedAt < CATALOG_FAILURE_BACKOFF_MS) {
-      if (cachedModels.length > 0) return cachedModels
-      throw new Error(`Trae model directory read failed recently, backing off: ${catalogErrorText}`)
-    }
-    const promise = (async () => {
-      try {
-        // Walk the sign-ins until one answers: the directory is a per-account
-        // read, and a revoked sign-in fails it the same way it fails a chat.
-        const candidates = await directoryCredentials()
-        if (candidates.length === 0) throw new Error('no Trae sign-in found on this machine')
-        let lastError: unknown
-        for (const credential of candidates) {
-          shutdown.signal.throwIfAborted()
-          try {
-            const read = await clientFor(credential).fetchModels(
-              AbortSignal.any([shutdown.signal, AbortSignal.timeout(MODELS_TIMEOUT_MS)]),
-            )
-            // Keep cached parameters for failed detail reads within the current roster.
-            cachedModels = read.partial ? mergeTraeDirectory(cachedModels, read.models, read.failedFunctions) : read.models
-            catalogAt = Date.now()
-            catalogFailedAt = 0
-            return cachedModels
-          } catch (error: unknown) {
-            lastError = error
-          }
-        }
-        throw lastError ?? new Error('no Trae sign-in could read the model directory')
-      } catch (error: unknown) {
-        catalogFailedAt = Date.now()
-        catalogErrorText = error instanceof Error ? error.message : String(error)
-        throw error
-      }
-    })()
-    const entry = { promise, force }
-    catalogInFlight = entry
-    return promise.finally(() => {
-      if (catalogInFlight === entry) catalogInFlight = undefined
-    })
-  }
+  const credentialId = (credential: TraeCredential): string => credential.userId || credential.accessToken
+  const directory = createDirectoryCache({
+    label: 'Trae',
+    ttlMs: MODELS_TTL_MS,
+    failureBackoffMs: CATALOG_FAILURE_BACKOFF_MS,
+    timeoutMs: MODELS_TIMEOUT_MS,
+    signal: shutdown.signal,
+    credentials: directoryCredentials,
+    credentialId,
+    fetch: (credential: TraeCredential, signal) => clientFor(credential).fetchModels(signal),
+    merge: (cached: readonly TraeSoloModel[], read: Awaited<ReturnType<TraeSoloUpstreamClient['fetchModels']>>) =>
+      read.partial ? mergeTraeDirectory(cached, read.models, read.failedFunctions) : read.models,
+  })
 
   async function chatCompletions(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!isJsonContentType(req)) {
@@ -221,24 +180,29 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
       return
     }
     model = model.trim()
+    const messagesError = chatMessagesError((JSON.parse(raw) as Record<string, unknown>)['messages'])
+    if (messagesError !== undefined) {
+      writeOpenAIError(res, 400, 'invalid_request_error', messagesError)
+      return
+    }
 
     // The directory is read first so the request carries the function that
     // actually lists this model; a fallback to the cached roster keeps a
     // transient directory failure from turning into a 4001 upstream.
-    const directory = await models().catch(() => cachedModels)
+    const roster = await directory.get().catch(() => directory.current())
     if (watcher.signal.aborted) return
-    let functions = functionMapOf(directory)
-    if (functions.size === 0) functions = functionMapOf(cachedModels)
+    const cached = directory.current()
+    let functions = functionMapOf(roster)
+    if (functions.size === 0) functions = functionMapOf(cached)
     if (functions.size === 0) {
       writeOpenAIError(res, 503, 'upstream_unavailable',
-        catalogErrorText !== '' ? catalogErrorText : 'Trae model directory is not available yet')
+        directory.errorText() !== '' ? directory.errorText() : 'Trae model directory is not available yet')
       return
     }
-    // A model the directory does not list is refused here, on the same terms as
-    // Qoder's gateway. Without it any string the caller sends becomes a
-    // `config_name` upstream, which answers 4001 with its own error text — a
-    // quota attempt spent to learn something the roster already knew.
-    if (!directory.some(entry => entry.id === model) && !cachedModels.some(entry => entry.id === model)) {
+    // Apply discovery's stale-id fallback once across both directory snapshots.
+    const candidates = roster === cached ? roster : [...roster, ...cached]
+    const entry = listedModels(candidates, options.listedIds?.() ?? []).find(row => row.id === model)
+    if (entry === undefined) {
       writeOpenAIError(res, 404, 'not_found', `model not in the Trae directory: ${model}`)
       return
     }
@@ -248,8 +212,14 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
     // refresh landing during it would leave this request pairing one generation's
     // entry with another generation's published figure.
     const published = options.publishedWindowOf?.(model)
-    const entry = directory.find((row) => row.id === model) ?? cachedModels.find((row) => row.id === model)
-    const serving = entry === undefined ? undefined : traeVariantFor(entry, published)
+    const serving = traeVariantFor(entry, published)
+    // A narrower fallback must never upgrade a normal request to the paid Max tier.
+    const needsMax = (row: TraeSoloVariant | undefined) => published !== undefined && row !== undefined && (
+      row.contextWindow !== undefined
+        ? published > row.contextWindow
+        : row.maxContextWindow !== undefined && published >= row.maxContextWindow
+    )
+    const maxMode = needsMax(serving)
 
     /**
      * Which functions to try for this model, in order.
@@ -267,23 +237,28 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
     }
     pushFunction(serving?.function ?? functions.get(model))
     // The window in force: what the host published, else the model's own default.
-    const target = published ?? entry?.contextWindow
-    if (entry !== undefined && target !== undefined) {
+    const target = published ?? entry.contextWindow
+    if (target !== undefined) {
       const reach = (row: TraeSoloVariant): number => Math.max(row.contextWindow ?? 0, row.maxContextWindow ?? 0)
       // Answers that can still reach the published window come first, then the
       // ones that cannot: a narrower answer is a worse fit than the leader but a
       // better outcome than refusing the turn outright, and the upstream rejects
       // it on its own if the request really does not fit.
-      const answering = [...(entry.variants ?? [])].sort((a, b) => {
-        const fits = (row: TraeSoloVariant): number => (reach(row) >= target ? 1 : 0)
-        return fits(b) - fits(a) || reach(b) - reach(a) || (b.maxTokens ?? 0) - (a.maxTokens ?? 0)
+      const fits = (row: TraeSoloVariant) => (maxMode ? reach(row) : row.contextWindow ?? 0) >= target
+      const variants = [...(entry.variants ?? [])]
+      variants.sort((a, b) => {
+        const aFits = fits(a)
+        if (aFits !== fits(b)) return aFits ? -1 : 1
+        if (aFits && !maxMode) return (b.maxTokens ?? 0) - (a.maxTokens ?? 0) || reach(a) - reach(b)
+        return (b.contextWindow ?? 0) - (a.contextWindow ?? 0) || (b.maxTokens ?? 0) - (a.maxTokens ?? 0)
       })
-      for (const row of answering) pushFunction(row.function)
+      for (const row of variants) pushFunction(row.function)
     }
 
     let credentials: TraeCredential[]
     try {
-      credentials = (await options.credentials('chat')).filter(credential => credential.accessToken !== '')
+      const now = Date.now()
+      credentials = (await options.credentials('chat')).filter(credential => credential.accessToken !== '' && !sourceCredentialExpired(credential, now))
     } catch (error: unknown) {
       writeOpenAIError(res, 503, 'upstream_unavailable', String(error instanceof Error ? error.message : error))
       return
@@ -293,7 +268,7 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
       return
     }
     if (watcher.signal.aborted) return
-    const capabilities = capabilityMapOf([...cachedModels, ...directory])
+    const capabilities = capabilityMapOf([...directory.current(), ...roster])
 
     /**
      * One sign-in's attempt: the chat call plus the peek that turns a refusal
@@ -305,7 +280,7 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
       | { ok: true; relayed: Response }
       | { ok: false; status: number; message: string; kind?: TraeUpstreamErrorKind; retryAfter?: string | null }
     > => {
-      const variant = entry?.variants?.find(row => row.function === functionName) ?? serving
+      const variant = entry.variants?.find(row => row.function === functionName) ?? serving
       // The level the client picked is translated into Trae's own spelling from
       // what this model advertises; a level it does not advertise is left out
       // rather than sent as a spelling SOLO would ignore.
@@ -315,13 +290,7 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
         functionName,
         capabilities.get(model),
         undefined,
-        // Max mode is asked for only when the published window is above the tier
-        // this function serves: that is the case the host sized its budget for.
-        // The window has to be *stated* for that comparison to mean anything: a
-        // row that names only an output budget has no default tier to exceed, and
-        // reading it as 0 put the Max flag on every request to it.
-        published !== undefined && variant?.contextWindow !== undefined
-          && published > variant.contextWindow,
+        maxMode && needsMax(variant),
       )
       if (!result.ok) return { ok: false, status: result.status, message: result.message, kind: result.kind, retryAfter: result.retryAfter }
       // A relay failure ends the stream in a shape the client can finish on, so
@@ -409,16 +378,24 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
       | { ok: true; relayed: Response }
       | { ok: false; status: number; message: string; kind?: TraeUpstreamErrorKind; retryAfter?: string | null }
       | undefined
-    for (let index = 0; index < credentials.length; index += 1) {
+    const attempted = new Set<string>()
+    while (true) {
       if (watcher.signal.aborted) return
-      const credential = credentials[index]
-      if (credential === undefined) continue
+      let credential = credentials.find(candidate => !attempted.has(credentialId(candidate)))
+      if (credential === undefined) break
+      const id = credentialId(credential)
+      attempted.add(id)
       let attempt = await attemptOnce(credential, functionOrder[0])
       // A refusal that names this model ("not in the directory / 4001") is about the
       // function chosen, not about the request: another answer may still serve it.
       for (let candidate = 1; candidate < functionOrder.length; candidate += 1) {
         if (attempt.ok) break
         if (!functionGone(attempt.status, attempt.kind, attempt.message)) break
+        const current = await directoryCredentials().catch(() => [])
+        if (watcher.signal.aborted) return
+        const active = current.find(entry => credentialId(entry) === id)
+        if (active === undefined) break
+        credential = active
         logger?.warn?.(`${LOG_PREFIX}: ${model} is refused by ${functionOrder[candidate - 1]} (http ${attempt.status}); trying ${functionOrder[candidate]}`)
         attempt = await attemptOnce(credential, functionOrder[candidate])
       }
@@ -434,12 +411,15 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
         kind: attempt.kind,
         ...attempt.retryAfter === undefined ? {} : { retryAfter: attempt.retryAfter },
       })
-      // Only worth a line while there is someone left to rotate to.
-      if (index < credentials.length - 1) {
-        logger?.warn?.(
-          `${LOG_PREFIX}: trae sign-in failed on ${model} (http ${attempt.status}); rotating`,
-        )
-      }
+      const current = await directoryCredentials().catch(() => [])
+      const currentById = new Map(current.map(candidate => [credentialId(candidate), candidate] as const))
+      credentials = credentials.map(candidate => currentById.get(credentialId(candidate))).filter(
+        (candidate): candidate is TraeCredential => candidate !== undefined,
+      )
+      if (!credentials.some(candidate => !attempted.has(credentialId(candidate)))) break
+      logger?.warn?.(
+        `${LOG_PREFIX}: trae sign-in failed on ${model} (http ${attempt.status}); rotating`,
+      )
     }
 
     if (opened === undefined || !opened.ok) {
@@ -462,41 +442,7 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
       return
     }
     const relayed = opened.relayed
-    // The peek can take seconds on a slow first token; a caller who stopped
-    // waiting in that window still has a response object that reports writable.
-    // Cancel the bridge too: its push loop is parked on this stream's queue and
-    // would otherwise keep one timer alive for the rest of the process.
-    if (watcher.signal.aborted) {
-      void relayStreamOf(relayed).cancel().catch(() => {})
-      return
-    }
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    })
-    // Before the first token, not with it: Node holds headers back until the
-    // first body write, so a queued or thinking upstream left the client with
-    // no response at all for as long as that took.
-    res.flushHeaders()
-    // Read the bridge's own stream rather than the wrapper `Response` puts
-    // around it, and pump it directly rather than through `Readable.fromWeb`:
-    // both adapters stop delivering this plugin-built stream after the first
-    // chunks in the plugin process, which stalled the turn before a frame
-    // reached the client.
-    void pumpToResponse(relayStreamOf(relayed), res).catch((error: unknown) => {
-      // Transport-level only: a relay failure arrives through `onFailure`
-      // above, so anything reaching here is the socket itself. An `AbortError`
-      // is this gateway's own `res.on('close')` reaching the relay - the caller
-      // stopped waiting, which is the intended path, not a Trae failure, and
-      // one warning per cancelled turn buried everything worth reading.
-      const aborted = watcher.signal.aborted || (error instanceof Error && error.name === 'AbortError')
-      if (!aborted) {
-        logger?.warn?.(LOG_PREFIX + ': trae relay stream failed mid-flight', error instanceof Error ? error.name : 'unknown error')
-      }
-      if (res.writable) res.end()
-    })
+    if (!forwardGatewayResponse(relayed, res, watcher, 'trae', logger)) return
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -504,16 +450,16 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
     const url = requestPathname(req.url)
     if (req.method === 'GET' && (url === '/healthz' || url === '/healthz/')) {
       const credentials = await options.credentials().catch(() => [])
-      writeJson(res, 200, { ok: true, source: 'trae', credentials: credentials.length, models: cachedModels.length })
+      writeJson(res, 200, { ok: true, source: 'trae', credentials: credentials.length, models: directory.current().length })
       return
     }
     if (req.method === 'GET' && (url === '/v1/models' || url === '/v1/models/')) {
       const force = req.headers['cache-control'] === 'no-cache'
       let served: readonly TraeSoloModel[]
       try {
-        served = await models(force)
+        served = await directory.get(force)
       } catch (error: unknown) {
-        served = cachedModels
+        served = directory.current()
         if (force || served.length === 0) {
           writeOpenAIError(res, 503, 'upstream_unavailable', String(error instanceof Error ? error.message : error))
           return
@@ -545,7 +491,7 @@ export function createTraeGateway(options: TraeGatewayOptions): TraeGateway {
     ready,
     baseUrl,
     port,
-    models: () => cachedModels,
+    models: () => directory.current(),
     close: async () => {
       shutdown.abort()
       await server.close()

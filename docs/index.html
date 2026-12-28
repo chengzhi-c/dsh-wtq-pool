@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WTQ Pool · 预览</title>
+  <title>WTQ Pool 1.4.9 · DeepSeek Harness 交互预览</title>
   <!--
     Preview page for the plugin panel.
 
@@ -19,7 +19,6 @@
       color-scheme: light;
       --bg: #f4f5f7;
       --panel: #ffffff;
-      --card: #ffffff;
       --fg: #1b1d21;
       --muted: #6b7280;
       --border: #e3e5ea;
@@ -30,7 +29,6 @@
       color-scheme: dark;
       --bg: #101216;
       --panel: #16181d;
-      --card: #1c1f25;
       --fg: #e8eaee;
       --muted: #9aa1ad;
       --border: #2c3038;
@@ -46,11 +44,11 @@
     }
     a { color: var(--accent); }
 
-    .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 20px 56px; }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 20px; }
 
     header.top {
-      display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px;
-      padding-bottom: 16px; border-bottom: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+      margin-bottom: 16px;
     }
     header.top h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
     header.top .tag {
@@ -59,13 +57,6 @@
     }
     header.top .spacer { flex: 1 1 auto; }
     header.top .links { display: flex; gap: 14px; font-size: 13px; }
-
-
-    .toolbar {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-      margin: 0 0 12px;
-    }
-    .toolbar .label { font-size: 12px; color: var(--muted); margin-right: 2px; }
     .seg { display: flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
     .seg button {
       appearance: none; border: 0; background: transparent; color: var(--muted);
@@ -85,81 +76,63 @@
       border-bottom: 1px solid var(--border);
     }
     .stage .caption .dot {
-      width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+      flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--accent);
     }
-    iframe { display: block; width: 100%; height: 820px; border: 0; background: var(--panel); }
-
-    footer.foot {
-      margin-top: 18px; font-size: 12px; color: var(--muted);
-      display: flex; flex-wrap: wrap; gap: 6px 16px;
+    iframe { display: block; width: 100%; height: min(1100px, 88vh); border: 0; background: var(--panel); }
+    @media (max-width: 720px) {
+      .wrap { padding: 14px 0; }
+      .top { padding-inline: 10px; }
+      .stage { border-inline: 0; border-radius: 0; }
     }
-    @media (max-width: 720px) { iframe { height: 720px; } }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header class="top">
       <h1>WTQ Pool</h1>
-      <span class="tag">DSH · 1.4.8</span>
+      <span class="tag">DSH · 1.4.9</span>
       <span class="spacer"></span>
+      <div class="seg" id="segBase" role="group" aria-label="主题">
+        <button type="button" data-base="light" aria-pressed="true">亮色</button>
+        <button type="button" data-base="dark" aria-pressed="false">暗色</button>
+      </div>
       <nav class="links">
         <a href="https://github.com/chengzhi-c/dsh-wtq-pool#readme">README</a>
         <a href="https://github.com/chengzhi-c/dsh-wtq-pool">GitHub</a>
       </nav>
     </header>
 
-    <div class="toolbar">
-      <span class="label">主题</span>
-      <div class="seg" id="segBase">
-        <button type="button" data-base="light" aria-pressed="true">亮色</button>
-        <button type="button" data-base="dark" aria-pressed="false">暗色</button>
-      </div>
-    </div>
-
     <div class="stage">
-      <div class="caption"><span class="dot"></span>交互预览 · 演示数据</div>
-      <iframe id="panel" src="./preview-panel.html" title="WTQ Pool 面板预览"></iframe>
+      <div class="caption"><span class="dot"></span><span id="scope">演示数据 · 刷新页面重置，登录与文件导入请在插件内操作</span></div>
+      <iframe id="panel" title="WTQ Pool 面板预览"></iframe>
     </div>
 
   </div>
 
   <script>
-    (function () {
-      "use strict";
-      var frame = document.getElementById("panel");
-      var root = document.documentElement;
-      var base = "light";
-
-      function press(segId, attr, value) {
-        var buttons = document.getElementById(segId).querySelectorAll("button");
-        for (var i = 0; i < buttons.length; i += 1) {
-          buttons[i].setAttribute("aria-pressed", String(buttons[i].getAttribute(attr) === value));
-        }
-      }
-
-      /* The panel ships its own source and view tabs, so the wrapper only has to
-         hand it the theme. The frame is same-origin, hence the direct call. */
-      function apply() {
-        if (frame.contentWindow.__previewSetAppearance) {
-          frame.contentWindow.__previewSetAppearance(base);
-        }
-      }
-
-      function onSegment(segId, attr, pick) {
-        document.getElementById(segId).addEventListener("click", function (event) {
-          var button = event.target.closest("button[" + attr + "]");
-          if (!button) return;
-          pick(button.getAttribute(attr));
-          press(segId, attr, button.getAttribute(attr));
-          apply();
-        });
-      }
-      onSegment("segBase", "data-base", function (v) { base = v; root.dataset.base = v; });
-
-      root.dataset.base = base;
-      // The panel boots asynchronously after the frame fetches its markup.
-      frame.addEventListener("load", apply);
-    })();
+    const frame = document.getElementById("panel");
+    const buttons = document.querySelectorAll("#segBase button");
+    const params = new URLSearchParams(location.search);
+    const english = params.get("lang") === "en";
+    if (english) {
+      document.documentElement.lang = "en";
+      document.title = "WTQ Pool 1.4.9 · DeepSeek Harness preview";
+      document.getElementById("segBase").setAttribute("aria-label", "Theme");
+      buttons[0].textContent = "Light";
+      buttons[1].textContent = "Dark";
+      document.getElementById("scope").textContent = "Demo data resets on reload. Sign in and import files in the installed plugin.";
+      frame.title = "WTQ Pool panel preview";
+    }
+    function setTheme(base) {
+      document.documentElement.dataset.base = base;
+      frame.contentDocument.documentElement.dataset.base = base;
+      for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.base === base));
+    }
+    for (const button of buttons) button.onclick = () => setTheme(button.dataset.base);
+    const theme = params.get("theme") === "dark" ? "dark" : "light";
+    setTheme(theme);
+    frame.onload = () => setTheme(document.documentElement.dataset.base);
+    frame.src = "./preview-panel.html?theme=" + theme + (english ? "&lang=en" : "");
   </script>
 </body>
 </html>

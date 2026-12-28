@@ -66,13 +66,14 @@ var EN = {
   "pool.checkinAllHint": "Collect daily check-in rewards for this source",
   "pool.checkinAllBusy": "Checking in…",
   "pool.checkinAllDone": "Checked in: {count} accounts",
-  "pool.checkinAllNone": "Every account is already checked in today",
+  "pool.checkinAllNone": "No rewards to collect",
   "pool.checkinAllFailed": "Checked in {count}, {failed} failed",
   "pool.emptyRegion": "No account is signed in for {region}.",
   "pool.emptyHint": "Sign in to that edition in the WorkBuddy desktop app, then select Detect accounts again.",
   "pool.sourceOff": "The WorkBuddy source is switched off in plugin settings.",
   "login.add": "Add account",
   "login.addHint": "Sign in to WorkBuddy in the browser. The account is added after sign-in completes.",
+  "login.starting": "Opening sign-in…",
   "login.openAgain": "Open sign-in link",
   "login.waiting": "Complete sign-in in the browser. The panel will add the account automatically.",
   "login.timeout": "Sign-in did not complete. Request a new sign-in link.",
@@ -94,12 +95,36 @@ var EN = {
   "trae.off": "The Trae source is switched off in plugin settings.",
   "qoder.title": "Qoder",
   "qoder.off": "The Qoder source is switched off in plugin settings.",
+  "doubao.title": "Doubao Work",
+  "doubao.off": "Doubao Work is disabled.",
+  "doubao.cancelLogin": "Cancel sign-in",
+  "doubao.openLogin": "Focus sign-in page",
+  "doubao.loginWaiting": "Sign in to Doubao in your browser.",
+  "doubao.loginFailed": "Could not sign in to Doubao Work.",
+  "doubao.choosePlaceholder": "Choose an account",
+  "doubao.needsLogin": "Add a Doubao Work account in the account pool.",
+  "doubao.reconnect": "Add expired Doubao accounts again to reconnect.",
+  "doubao.chooseAccountStatus": "Choose an account in the account pool.",
+  "doubao.refreshModels": "Refresh models",
+  "doubao.deleteConfirm": "Delete {name}’s saved sign-in and model settings? Existing Doubao chats for this account can no longer be continued.",
+  "doubao.refreshQuota": "Refresh credits",
+  "doubao.checkinUnavailable": "No check-in",
+  "doubao.checkinBrowserUnavailable": "A Chromium browser is required for check-in.",
+  "doubao.checkinReview": "Unconfirmed",
+  "doubao.rewardFailed": "Reward failed",
+  "doubao.checkinReviewHint": "Verify your reward on Doubao.",
+  "doubao.checkinFailed": "Check-in failed.",
+  "doubao.checkinStatus": "Recheck",
+  "doubao.modelsEmpty": "Refresh models to load the catalogue for this account.",
+  "doubao.modelsSaved": "Doubao Work model selection saved.",
+  "doubao.adapter": "DeepSeek Harness native adapter",
   "source.enable": "Enable {source}",
   "source.disable": "Disable {source}",
   "source.noAccounts": "no local sign-in found",
   "source.traeSlots": "Save each desktop sign-in before switching accounts, or import account JSON. Saved accounts stay in this plugin and renew when a valid refresh token is available.",
   "source.qoderSlots": "Add accounts through browser sign-in, save a desktop sign-in, or import account JSON. Saved accounts stay in this plugin.",
   "source.traeCheckin": "A device can claim one daily check-in. After one account claims, other accounts show “Checked in on this device”.",
+  "source.traeCheckinIndependent": "Each account uses its own stable check-in device ID.",
   "source.expired": "token expired",
   "workbuddy.title": "WorkBuddy",
   "models.noGateway": "This source has no active gateway.",
@@ -110,6 +135,7 @@ var EN = {
   "source.planTitle": "Plan",
   "source.planTrial": "trial",
   "source.quotaUnknown": "usage unavailable",
+  "source.quotaFailed": "Quota refresh failed",
   "source.checkedIn": "Checked in today",
   "source.claimable": "Available today",
   "source.deviceCheckedIn": "This device checked in today",
@@ -144,7 +170,6 @@ var EN = {
   "acct.remove": "Remove",
   "acct.removeHint": "Removes the account from the pool. Restore it under “Removed accounts”.",
   "acct.delete": "Delete",
-  "acct.deleteHint": "Deletes the local sign-in and archive.",
   "acct.deleteConfirm": "Delete {name}'s local sign-in and archive? A rescan will not restore it.",
   "acct.deleteConfirmAgain": "Confirm",
   "acct.stateError": "Could not change this account: {message}",
@@ -153,6 +178,9 @@ var EN = {
   "removed.restore": "Restore",
   "acct.modelCool": "{model} cooling until {time}",
   "credits.title": "Credits",
+  "credits.limits": "Usage limits",
+  "credits.resetsAt": "resets {time}",
+  "checkin.today": "+{credit} credits today",
   "credits.unavailable": "Unable to load credits",
   "credits.package": "{remain} / {size}",
   "credits.monthly": "monthly",
@@ -194,6 +222,8 @@ var EN = {
   "models.windowFollows": "Follows the catalogue until you enter a custom value.",
   "models.maxOutput": "Max output",
   "models.outputHelp": "Maximum length of a single model reply.",
+  "doubao.outputBudget": "Output budget",
+  "doubao.outputBudgetHelp": "Sent as a prompt hint. The model may exceed it.",
   // The ceiling is the model's own figure. The host sizes its context budget and
   // compaction threshold from the declared number, so a larger value made it
   // wait for room the upstream never had.
@@ -211,6 +241,9 @@ var EN = {
   "models.saving": "Saving…",
   "models.saved": "Model selection saved",
   "models.saveError": "Could not save: {message}",
+  "models.declarationFailed": "Settings saved. Updating the model declaration failed. Reload the plugin to retry.",
+  "models.conflict": "Another window changed the same setting for {model}. Discard changes to load the saved values.",
+  "models.listChanged": "The model list changed. Review your selection and save again.",
   "models.reload": "The model list changed. Reload the plugin to synchronize it.",
   "models.addressDrift": "The published address differs from the address bound in this run. Reload the plugin.",
   "dist.title": "Account usage",
@@ -239,8 +272,8 @@ var EN = {
   "auto.title": "Daily check-in",
   "auto.on": "On",
   "auto.off": "Off",
-  "auto.perAccountDevice": "Separate ID per account",
-  "auto.perAccountDeviceHint": "Use a separate device ID for each Trae account's check-in.",
+  "auto.perAccountDevice": "Per-account check-in",
+  "auto.perAccountDeviceHint": "Enabled: each Trae account uses its own stable device ID and can check in separately. Disabled: accounts share the desktop device ID, and only one account per device can claim each day.",
   "auto.hours": "Beijing time",
   "auto.hoursHint": "9,21",
   "auto.badHours": "Enter whole hours from 0 to 23, for example 9 or 9,21.",
@@ -255,11 +288,13 @@ var EN = {
   "auto.rowWorkbuddy": "WorkBuddy",
   "auto.rowTravel": "Travel",
   "auto.rowTrae": "Trae",
+  "auto.rowDoubao": "Doubao Work",
   "auto.rowCounts": "{label}: collected {claimed} · skipped {skipped} · failed {failed}",
   "auto.rowGrowth": "Growth: streak tiers {streak} · draws {lottery} · failed {failed}",
   "auto.rowKeepAlive": "Token keep-alive {when}: {refreshed} refreshed · {fresh} already fresh · {failed} failed · {noToken} with no refresh token",
   "auto.rowTravelCounts": "{label}: {departed} sent · {claimed} claimed",
-  "auto.hint": "Collects daily rewards for WorkBuddy and domestic Trae desktop accounts, plus WorkBuddy streak rewards. Streak rewards may consume make-up cards and lottery draws. Cat travel is available for domestic accounts only. Claimed slots are skipped; missed slots are collected during a later run that day.",
+  "auto.rowTravelAutoCounts": "{label}: {departed} sent · {claimed} claimed · failed {failed}",
+  "auto.hint": "Collects daily rewards for WorkBuddy, domestic Trae desktop accounts and Doubao Work, plus WorkBuddy streak rewards. Streak rewards may consume make-up cards and lottery draws. Cat travel is available for domestic accounts only. Claimed slots are skipped; missed slots are collected during a later run that day.",
   "keepAlive.runNow": "Refresh now",
   "keepAlive.running": "Refreshing…",
   "keepAlive.label": "Refresh sign-ins",
@@ -327,7 +362,7 @@ var EN = {
   "composer.hide": "Hide credits",
   "check.title": "Connection check",
   "check.details": "Details",
-  "check.empty": "Run the check to test connectivity to WorkBuddy, Trae and Qoder.",
+  "check.running": "Checking connections…",
   "check.pass": "PASS",
   "check.fail": "FAIL",
   "foot.shim": "Endpoint",
@@ -392,13 +427,14 @@ var ZH = {
   "pool.checkinAllHint": "领取当前来源的每日签到奖励",
   "pool.checkinAllBusy": "签到中…",
   "pool.checkinAllDone": "已签到 {count} 个账号",
-  "pool.checkinAllNone": "所有账号今天都已签到",
+  "pool.checkinAllNone": "没有可领取的奖励",
   "pool.checkinAllFailed": "已签到 {count} 个，{failed} 个失败",
   "pool.emptyRegion": "{region} 暂无登录账号。",
   "pool.emptyHint": "请在该版本的 WorkBuddy 桌面应用中登录，然后点击「重新检测账号」。",
   "pool.sourceOff": "WorkBuddy 来源已在插件设置中停用。",
   "login.add": "添加账号",
   "login.addHint": "在浏览器中登录 WorkBuddy。登录完成后，账号将自动加入账号池。",
+  "login.starting": "正在打开登录…",
   "login.openAgain": "打开登录链接",
   "login.waiting": "请在浏览器中完成登录。面板将自动添加该账号。",
   "login.timeout": "登录未完成。请重新获取登录链接。",
@@ -420,11 +456,35 @@ var ZH = {
   "trae.off": "Trae 来源已在插件设置中停用。",
   "qoder.title": "Qoder",
   "qoder.off": "Qoder 来源已在插件设置中停用。",
+  "doubao.title": "豆包工作",
+  "doubao.off": "豆包工作来源已停用。",
+  "doubao.cancelLogin": "取消登录",
+  "doubao.openLogin": "切换到登录页",
+  "doubao.loginWaiting": "请在浏览器中完成豆包登录。",
+  "doubao.loginFailed": "豆包工作登录失败。",
+  "doubao.choosePlaceholder": "选择账号",
+  "doubao.needsLogin": "请先在账号池添加豆包工作账号。",
+  "doubao.reconnect": "部分豆包账号的本机登录已失效，请重新添加对应账号。",
+  "doubao.chooseAccountStatus": "请先在账号池选择要使用的账号。",
+  "doubao.refreshModels": "刷新模型",
+  "doubao.deleteConfirm": "删除 {name} 的本机登录和模型设置？删除后，该账号原有的豆包对话将无法继续。",
+  "doubao.refreshQuota": "刷新积分",
+  "doubao.checkinUnavailable": "暂无签到",
+  "doubao.checkinBrowserUnavailable": "签到需要可用的 Chromium 浏览器。",
+  "doubao.checkinReview": "待核验",
+  "doubao.rewardFailed": "奖励发放失败",
+  "doubao.checkinReviewHint": "请在豆包核对签到奖励。",
+  "doubao.checkinFailed": "签到失败。",
+  "doubao.checkinStatus": "复查签到状态",
+  "doubao.modelsEmpty": "刷新模型以获取当前账号的可用模型。",
+  "doubao.modelsSaved": "已保存豆包工作模型选择。",
+  "doubao.adapter": "DeepSeek Harness 原生适配器",
   "source.enable": "启用{source}",
   "source.disable": "停用{source}",
   "source.traeSlots": "切换桌面账号前保存当前登录，或导入账号 JSON。已保存的账号保留在插件中，有效刷新令牌可用于续期。",
   "source.qoderSlots": "支持浏览器登录、保存桌面登录和导入账号 JSON。已添加的账号保留在插件中。",
   "source.traeCheckin": "每台设备每天只能领取一次签到奖励。一个账号领取后，其他账号将显示「本机今日已签到」。",
+  "source.traeCheckinIndependent": "每个账号使用独立的稳定签到设备号。",
   "source.expired": "令牌已过期",
   "workbuddy.title": "WorkBuddy",
   "models.noGateway": "该来源没有可用网关。",
@@ -435,6 +495,7 @@ var ZH = {
   "source.planTrial": "试用中",
   "source.checkinSkipped": "今日已领取",
   "source.quotaUnknown": "额度数据不可用",
+  "source.quotaFailed": "额度刷新失败",
   "source.checkedIn": "今日已签到",
   "source.claimable": "今日可签到",
   "source.noAccounts": "未找到本机登录",
@@ -470,7 +531,6 @@ var ZH = {
   "acct.remove": "移除",
   "acct.removeHint": "将账号移出账号池；可在「已移除的账号」中恢复。",
   "acct.delete": "删除",
-  "acct.deleteHint": "删除本机登录和归档。",
   "acct.deleteConfirm": "删除 {name} 的本机登录和归档？重新扫描无法恢复。",
   "acct.deleteConfirmAgain": "确认",
   "acct.stateError": "账号设置失败：{message}",
@@ -479,6 +539,9 @@ var ZH = {
   "removed.restore": "恢复",
   "acct.modelCool": "{model} 冷却至 {time}",
   "credits.title": "积分",
+  "credits.limits": "使用限额",
+  "credits.resetsAt": "{time} 重置",
+  "checkin.today": "今日 +{credit} 积分",
   "credits.unavailable": "无法读取积分",
   "credits.package": "{remain} / {size}",
   "credits.monthly": "月包",
@@ -520,6 +583,8 @@ var ZH = {
   "models.windowFollows": "默认跟随模型目录；输入自定义值后固定为该值。",
   "models.maxOutput": "最大输出",
   "models.outputHelp": "单次模型回复的最大长度。",
+  "doubao.outputBudget": "输出预算",
+  "doubao.outputBudgetHelp": "作为长度提示发送，模型可能超出预算。",
   "models.overCeiling": "该模型最多接受 {limit}。较大的数值已忽略。",
   "models.levels": "思考等级",
   "models.defaultLevel": "默认思考等级",
@@ -534,6 +599,9 @@ var ZH = {
   "models.saving": "保存中…",
   "models.saved": "模型选择已保存",
   "models.saveError": "保存失败：{message}",
+  "models.declarationFailed": "设置已保存，模型声明更新失败。请重新加载插件后重试。",
+  "models.conflict": "其他窗口已修改 {model} 的同一项设置。点击“放弃修改”可载入已保存的值。",
+  "models.listChanged": "模型列表已变化，请核对后重新保存。",
   "models.reload": "模型列表已变化。请重新加载插件以同步。",
   "models.addressDrift": "对外公布的地址与本次运行绑定的地址不一致。请重新加载插件。",
   "dist.title": "账号使用方式",
@@ -563,7 +631,7 @@ var ZH = {
   "auto.on": "开启",
   "auto.off": "关闭",
   "auto.perAccountDevice": "账号独立签到",
-  "auto.perAccountDeviceHint": "每个 Trae 账号使用独立设备号签到。",
+  "auto.perAccountDeviceHint": "开启后，每个 Trae 账号使用独立且稳定的设备号，可分别签到；关闭后共用桌面设备号，每台设备每天只能有一个账号领取。",
   "composer.title": "输入框积分",
   "composer.hint": "选中本插件模型时，输入框左侧显示当前账号积分。点击读数后可以更换账号。",
   "composer.show": "显示积分",
@@ -581,10 +649,12 @@ var ZH = {
   "auto.rowWorkbuddy": "WorkBuddy",
   "auto.rowTravel": "猫猫旅行",
   "auto.rowTrae": "Trae",
+  "auto.rowDoubao": "豆包工作",
   "auto.rowCounts": "{label}：领取 {claimed} · 跳过 {skipped} · 失败 {failed}",
   "auto.rowGrowth": "成长：连登 {streak} 档 · 抽奖 {lottery} 次 · 失败 {failed} 次",
   "auto.rowTravelCounts": "{label}：派出 {departed} · 领奖 {claimed}",
-  "auto.hint": "按设定时间为 WorkBuddy 和 Trae 国内桌面账号签到，并领取 WorkBuddy 连登奖励。连登奖励可能消耗补签卡和抽奖次数；猫猫旅行仅限国内账号。已领取的时段会跳过，遗漏的时段将在当天后续运行中补领。",
+  "auto.rowTravelAutoCounts": "{label}：派出 {departed} · 领奖 {claimed} · 失败 {failed}",
+  "auto.hint": "按设定时间为 WorkBuddy、Trae 国内桌面账号和豆包工作签到，并领取 WorkBuddy 连登奖励。连登奖励可能消耗补签卡和抽奖次数；猫猫旅行仅限国内账号。已领取的时段会跳过，遗漏的时段将在当天后续运行中补领。",
   "auto.rowKeepAlive": "令牌保活 {when}：刷新 {refreshed} 个 · 已是最新 {fresh} 个 · 失败 {failed} 个 · 无刷新令牌 {noToken} 个",
   "keepAlive.runNow": "立即刷新",
   "keepAlive.running": "刷新中…",
@@ -650,7 +720,7 @@ var ZH = {
   "auto.badHours": "请输入 0–23 的整数小时，例如 9 或 9,21。",
   "check.title": "连接检查",
   "check.details": "详细信息",
-  "check.empty": "运行连接检查，验证 WorkBuddy、Trae 和 Qoder 的连接。",
+  "check.running": "正在检查连接…",
   "check.pass": "通过",
   "check.fail": "未通过",
   "foot.shim": "端点",
@@ -673,14 +743,36 @@ var ZH = {
   "models.staleSelection": "{region} 的已选模型包含已下线项。当前显示完整模型列表，请重新选择并保存。",
 };
 
-var locale = String(document.documentElement.lang || navigator.language || "zh-CN");
-var TABLE = locale.toLowerCase().indexOf("zh") === 0 ? ZH : EN;
+var locale = document.documentElement.lang || "zh-CN";
+var TABLE = locale === "en" ? EN : ZH;
 function t(key, vars) {
   var text = TABLE[key] !== undefined ? TABLE[key] : (EN[key] !== undefined ? EN[key] : key);
   if (!vars) return text;
   return text.replace(/\{(\w+)\}/g, function (match, name) {
     return vars[name] === undefined ? match : String(vars[name]);
   });
+}
+
+// Doubao's quota API reports these labels in Chinese; show English names in the
+// English panel instead of leaving them untranslated.
+var DOUBAO_EN_LABELS = {
+  "积分": "Credits",
+  "会员": "Membership",
+  "创作额度包": "Creation packs",
+  "活动赠送": "Rewards",
+  "基础额度": "Base credits",
+  "加购额度": "Top-up credits",
+  "5 小时额度": "5-hour limit",
+  "每周额度": "Weekly limit",
+  "每月额度": "Monthly limit",
+  "月度积分": "Monthly credits",
+  "签到奖励": "Check-in reward",
+  "创作积分": "Creation credits",
+  "订阅": "Subscription",
+  "企业": "Enterprise",
+};
+function doubaoPanelLabel(value) {
+  return TABLE === EN && typeof value === "string" && DOUBAO_EN_LABELS[value] ? DOUBAO_EN_LABELS[value] : value;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -846,39 +938,23 @@ var pendingDelete = null;
 var deleteTimer = 0;
 var growthReadEpoch = 0;
 /** How long a read stays current before entering the page refreshes it. */
-var GROWTH_STALE_MS = 2 * 60 * 1000;
+var PANEL_STALE_MS = 2 * 60 * 1000;
 
-/** True when the figures on this card are gone, old, or older than the last run. */
-function growthStale() {
-  if (growthState === null) return true;
-  var readAt = typeof growthState.readAt === "number" ? growthState.readAt : null;
-  if (readAt === null) return true;
-  // A run since the read spent what the rows describe, so they are stale even
-  // when they are only a moment old. The scheduled pass records its growth half
-  // inside `autoCheckin.last.growth`, so the run time comes from the same place
-  // the log line does - reading only `growth.last` missed it and kept showing
-  // the figures from before the pass that just spent them.
+/** A completed run may have spent rewards still shown in the cache. */
+function growthRanSinceRead() {
   var last = growthLastRun();
-  var ranAt = last ? Date.parse(last.at) : NaN;
-  if (Number.isFinite(ranAt) && ranAt > readAt) return true;
-  // A read stamped in the future is a clock that moved, not a fresh read: it
-  // would otherwise never age, and the card would keep a stale figure forever.
-  if (readAt > Date.now() + GROWTH_STALE_MS) return true;
-  return Date.now() - readAt > GROWTH_STALE_MS;
+  return last !== null && Date.parse(last.at) > growthState?.readAt;
+}
+
+function growthStale() {
+  var readAt = growthState?.readAt;
+  return typeof readAt !== "number" || growthRanSinceRead() || Math.abs(Date.now() - readAt) > PANEL_STALE_MS;
 }
 /** Which growth rows are expanded, keyed by account id. */
 var openGrowth = {};
 var growthDestinations = new Map();
 
-/**
- * The model sheet's draft: the edits of the models ticked on the roster.
- *
- * Held in a slot rather than in one object, because the draft is rebuilt from
- * the saved selection whenever the key changes, so the ticks were gone on the
- * way back and nothing said so. Inside a slot the key is still the id set the
- * draft was built from, so a catalog that gains or loses a model rebuilds it
- * rather than reusing a shape it knows nothing about.
- */
+/** One editable draft per source and account or region. */
 var drafts = {};
 /** model id -> { enabled, alias, window, output, images, levels, defaultLevel, open } */
 var draft = null;
@@ -900,7 +976,6 @@ var loginTimer = 0;
 var doctorResult = null;
 /** Hours text typed but not yet saved, so a poll cannot overwrite it. */
 var autoHoursDraft = null;
-/** Account ids whose credit package list the user opened. Absent = collapsed. */
 var openCredits = {};
 var openAccounts = new Set();
 var openAccountNotes = new Set();
@@ -945,7 +1020,10 @@ function modelsOf(region) {
 }
 
 function renderHeader() {
-  var accounts = state ? state.accounts || [] : [];
+  var workbuddy = activeSource === "workbuddy";
+  var doubao = activeSource === "doubao";
+  var current = doubao ? state?.doubao : workbuddy ? state : state?.[activeSource];
+  var accounts = current?.accounts || [];
   // A held sign-in is not a rate limit: counting it as cooling understated how
   // many accounts the pool had actually lost, and the summary read "0 cooling"
   // over a pool where half the rows could not answer.
@@ -958,15 +1036,18 @@ function renderHeader() {
   // A pool whose every account is refused, restricted or switched off has
   // nobody to serve a turn, so the dot must not read healthy just because none
   // of them is cooling.
-  var healthy = accounts.some(function (a) {
-    return a.disabled !== true && !isCooling(a) && a.hold !== "session" && a.hold !== "restricted";
-  });
+  var healthy = doubao
+    ? sourceOn("doubao") && current?.activeAccountId && !current.error
+      && current.models?.some(function (model) { return model.enabled; })
+    : accounts.some(function (a) {
+      return !a.disabled && !a.expired && !isCooling(a) && a.hold !== "session" && a.hold !== "restricted";
+    });
   var refreshing = state !== null && state.refreshing === true;
   var dot = $("healthDot");
   dot.className = "dot " + (state === null ? "idle" : (healthy ? "ok" : "idle")) + (refreshing ? " busy" : "");
   // The progress line hangs off the fixed header, so the poll loop never
   // restarts its animation — the class only comes and goes.
-  $("topBar").classList.toggle("refreshing", refreshing);
+  $("topBar").classList.toggle("refreshing", refreshing || busy === "refresh");
 
   $("barTitle").textContent = "WTQ Pool";
   var sub = state === null
@@ -974,17 +1055,24 @@ function renderHeader() {
     : t("pool.summary", { count: accounts.length, cooling: cooling })
       + (refused > 0 ? " · " + t("pool.refused", { count: refused }) : "")
       + (restricted > 0 ? " · " + t("pool.restricted", { count: restricted }) : "");
+  if (current && !workbuddy) {
+    sub = t("source.accountCount", { count: accounts.length });
+    var selected = doubao && !current.automatic && accounts.find(function (account) { return account.id === current.activeAccountId; });
+    if (selected) sub += " · " + selected.label;
+  }
   // The first paint comes from cache while detection runs behind it, so say so
   // instead of leaving the user to wonder why the numbers are not final yet.
   if (state && state.refreshing === true) sub = sub + " · " + t("state.refreshing");
   $("barSub").textContent = sub;
 
+  show($("rescanBtn"), !doubao);
+  show($("resetBtn"), !doubao);
   iconLabel($("rescanBtn"), t("btn.rescan"));
   iconLabel($("resetBtn"), t("btn.reset"));
   iconLabel($("refreshBtn"), busy === "refresh" ? t("btn.refreshing") : t("btn.refresh"));
-  $("rescanBtn").disabled = busy !== null;
-  $("resetBtn").disabled = busy !== null;
-  $("refreshBtn").disabled = busy !== null;
+  $("rescanBtn").disabled = busy !== null || pageInteractionLocks > 0;
+  $("resetBtn").disabled = busy !== null || pageInteractionLocks > 0;
+  $("refreshBtn").disabled = busy !== null || pageInteractionLocks > 0 || (doubao && readingDoubaoAccounts.size > 0);
   // The host discovers a provider's models from this plugin's endpoint, so a
   // changed list usually lands by itself; the banner still fires when the
   // declaration could not be written at all, or when the saved selection no
@@ -1011,7 +1099,7 @@ function renderHeader() {
 
 /** Whether one source is switched on in the document; an absent flag means off. */
 function sourceOn(source) {
-  return state !== null && (state.sources || {})[source] === true;
+  return state !== null && state.enabled !== false && (state.sources || {})[source] === true;
 }
 /** The selected source: the top-level tab, one page of every view at a time. */
 var activeSource = "workbuddy";
@@ -1034,13 +1122,9 @@ function renderSourceTabs() {
   for (var j = 0; j < groups.length; j += 1) {
     groups[j].hidden = groups[j].getAttribute("data-source") !== activeSource;
   }
-  // The keep-alive renews WorkBuddy sign-ins only; leaving the card on Trae or
-  // Qoder made it look as if "Refresh now" would touch that source's tokens.
-  var keepAliveCard = $("keepAliveCard");
-  if (keepAliveCard) keepAliveCard.hidden = activeSource !== "workbuddy";
-  // The source tab owns the models view too, and a source tab click does not
-  // run the whole render, so the model page and the footer - which names the
-  // endpoint of the source on screen - are repainted from here.
+  show($("keepAliveCard"), activeSource === "workbuddy");
+  show($("composerCard"), true);
+  renderHeader();
   renderModelRegionTabs();
   renderModels();
   renderFooter();
@@ -1056,13 +1140,14 @@ function renderSourceTabs() {
  * a parked region has to stay visible - otherwise its own switch is the only
  * way back and it would have disappeared with the region.
  */
-var SOURCE_REGIONS = { workbuddy: ["cn", "global"], trae: ["cn", "ai"], qoder: ["cn", "global"] };
+var SOURCE_REGIONS = { workbuddy: ["cn", "global"], trae: ["cn", "ai"], qoder: ["cn", "global"], doubao: ["work"] };
 
 /** Each source's display name, so its switch says which source it turns off. */
 var SOURCE_TITLES = {
   workbuddy: "workbuddy.title",
   trae: "trae.title",
   qoder: "qoder.title",
+  doubao: "doubao.title",
 };
 
 /** Whether the user parked one region (国内版 / 国际版) of one source. */
@@ -1118,7 +1203,7 @@ function regionFoot(source, region) {
  */
 function sourceFoot(source) {
   var foot = el("div", "source-switch");
-  foot.appendChild(sourceToggle(source, state !== null && (state.sources || {})[source] === true));
+  foot.appendChild(sourceToggle(source, sourceOn(source)));
   return foot;
 }
 
@@ -1156,57 +1241,57 @@ function sourceRegionNav(source, regions, accounts) {
   return fillRegionNav(el("div", "regions"), source, regions, accounts, activeRegionOf(source));
 }
 
-/**
- * Which of this source region's accounts serves its requests.
- *
- * Same shape as the pool's own picker: automatic, or one named account. The
- * gateways re-read their credentials per request, so the choice applies from
- * the next request on, without a reload.
- */
 function sourcePreferredPicker(source, region, accounts) {
+  var preferred = state[source]?.preferred?.[region] || "";
+  return accountPicker(source, accounts, "sourceAccountChoice-" + source + "-" + region, preferred, function (id) {
+    setPreferredSourceAccount(source, region, id);
+  });
+}
+
+function accountPicker(source, accounts, id, preferred, onChange) {
   var card = el("div", "card");
-  var id = "sourceAccountChoice-" + source + "-" + region;
   var label = el("label", "field-label", t("acct.choose"));
   label.htmlFor = id;
   var picker = el("select", "text-input");
   picker.id = id;
-  picker.setAttribute("aria-label", t("acct.choose"));
+  picker.setAttribute("aria-label", label.textContent);
   var automatic = el("option", null, t("acct.automatic"));
   automatic.value = "";
   picker.appendChild(automatic);
-  accounts.forEach(function (account) {
-    var option = el("option", null, account.label);
+  var selectable = source === "workbuddy" ? accounts.filter(function (row) { return !row.disabled; }) : accounts;
+  selectable.forEach(function (account) {
+    var balance = accountBalance(account);
+    var name = Number.isFinite(balance) ? t("acct.choiceCredits", { label: account.label, credits: formatCredits(balance) }) : account.label;
+    var option = el("option", null, name);
     option.value = account.id;
-    // Listed but not selectable: the host refuses an expired account as the
-    // preferred one, so offering it turned a click into an error.
-    if (account.expired === true || account.disabled === true) {
+    if (account.expired || account.disabled) {
       option.disabled = true;
-      option.textContent = account.label + " · " + t(account.disabled === true ? "acct.off" : "acct.expired");
+      option.textContent = account.label + " · " + t(account.disabled ? "acct.off" : "acct.expired");
     }
     picker.appendChild(option);
   });
-  var preferred = ((state[source] || {}).preferred || {})[region] || "";
-  if (preferred !== "" && !accounts.some(function (account) { return account.id === preferred; })) {
-    var missing = el("option", null, t("acct.unavailable"));
-    missing.value = preferred;
-    picker.appendChild(missing);
+  if (preferred == null || (preferred && !selectable.some(function (account) { return account.id === preferred; }))) {
+    var missing = el("option", null, t(preferred ? "acct.unavailable" : "doubao.choosePlaceholder"));
+    missing.disabled = true;
+    picker.prepend(missing);
+    missing.selected = true;
+  } else {
+    picker.value = preferred;
   }
-  picker.value = preferred;
-  picker.disabled = busy !== null || (accounts.length === 0 && preferred === "");
-  picker.addEventListener("change", function () { setPreferredSourceAccount(source, region, picker.value); });
-  card.appendChild(label);
-  card.appendChild(picker);
-  card.appendChild(distributionControl(source, accounts));
+  picker.disabled = busy !== null || (!selectable.length && !preferred);
+  picker.addEventListener("change", function () { onChange(picker.value); });
+  card.append(label, picker, distributionControl(source, accounts));
   return card;
 }
 
-/** Remember which account serves one source region; "" means automatic. */
+/** Remember which account serves one source region. */
 function setPreferredSourceAccount(source, region, accountId) {
   return runBusy("source-account", function () {
     return invoke("xd.preferSourceAccount", { source: source, region: region, accountId: accountId });
   }).catch(function () {});
 }
 function sourceRegionLabel(region) {
+  if (region === "work") return t("doubao.title");
   return region === "cn" ? t("region.cn") : t("region.global");
 }
 
@@ -1220,14 +1305,8 @@ function renderRegionTabs() {
   fillRegionNav($("regionTabs"), "workbuddy", regions, (state && state.accounts) || [], activeRegion);
 }
 
-/**
- * The selected source's region row, on the model page.
- *
- * The editor works on one region's roster, so the region has to be switchable
- * where the roster is read, not only on the pool page - and it is the selected
- * source's row, because the page now serves all three.
- */
 function renderModelRegionTabs() {
+  if (activeSource === "doubao") { clear($("modelRegionTabs")); return; }
   if (!sourceOn(activeSource)) { clear($("modelRegionTabs")); return; }
   var source = activeSource;
   var accounts = source === "workbuddy"
@@ -1255,15 +1334,7 @@ function renderWorkbuddyHead() {
     return account.disabled !== true && account.checkin && account.checkin.active === true
       && account.checkin.todayCheckedIn !== true;
   }).length;
-  if (offerCheckin) {
-    var allButton = el("button", "ghost small checkin-all ic-calendar" + (checkinBusy === "all" ? " is-busy" : ""),
-      checkinBusy === "all" ? t("pool.checkinAllBusy") : t("pool.checkinAll"));
-    allButton.type = "button";
-    allButton.title = t("pool.checkinAllHint");
-    allButton.disabled = busy !== null || checkinBusy !== null || claimable === 0;
-    allButton.addEventListener("click", claimAllCheckins);
-    actions.appendChild(allButton);
-  }
+  if (offerCheckin) actions.appendChild(checkinAllButton("workbuddy", claimable));
 
   // Adding an account from here, rather than only from the desktop app: a user
   // with no WorkBuddy install on this machine had no way into the pool at all.
@@ -1272,13 +1343,16 @@ function renderWorkbuddyHead() {
   // the link again — the browser tab is the easiest thing to lose, and a login
   // whose URL is gone looks broken rather than unfinished.
   var waiting = loginBusy && loginSource === "workbuddy";
-  var addButton = el("button", "ghost small ic-plus" + (waiting ? " is-busy" : ""),
+  var addButton = el("button", "ghost small " + (waiting ? "is-busy" : "ic-plus"),
     waiting ? t("login.openAgain") : t("login.add"));
   addButton.type = "button";
   addButton.id = "loginAddBtn";
   addButton.title = t("login.addHint");
   addButton.disabled = busy !== null || checkinBusy !== null || (loginBusy && !waiting);
-  addButton.addEventListener("click", waiting ? reopenLogin : startLogin);
+  addButton.addEventListener("click", function () {
+    if (waiting) reopenLogin(addButton);
+    else startLogin("workbuddy", addButton);
+  });
   actions.appendChild(addButton);
 }
 
@@ -1322,33 +1396,42 @@ function sourceToggle(source, on) {
   var button = el("button", "small " + (on ? "park" : "primary"), label);
   button.type = "button";
   button.setAttribute("aria-pressed", on ? "true" : "false");
-  button.disabled = busy !== null;
-  button.addEventListener("click", function () { setSource(source, !on); });
+  button.disabled = busy !== null || state?.enabled === false;
+  button.addEventListener("click", function () {
+    if (state?.enabled === false) return;
+    setSource(source, !on);
+  });
   return button;
 }
 
-/** Shared head row for one non-pool source: its name and its own check-in pool. */
-function sourceGroupHead(source, titleKey, count, claimable, busyHere, offerCheckin) {
+function sourceHead(titleKey, count) {
   var head = el("div", "source-head");
-  head.appendChild(el("strong", null, t(titleKey)));
-  head.appendChild(el("span", "muted", t("source.accountCount", { count: count })));
-  var actions = el("div", "source-head-actions");
-  head.appendChild(actions);
-  var allButton = el("button", "ghost small checkin-all ic-calendar" + (busyHere ? " is-busy" : ""),
-    busyHere ? t("pool.checkinAllBusy") : t("pool.checkinAll"));
-  allButton.type = "button";
-  allButton.title = t("pool.checkinAllHint");
-  allButton.disabled = busy !== null || checkinBusy !== null || claimable === 0
-    || (state.sources || {})[source] !== true;
-  allButton.addEventListener("click", function () { claimSourceCheckins(source); });
-  if (offerCheckin !== false) actions.appendChild(allButton);
+  head.append(el("strong", null, t(titleKey)), el("span", "muted", t("source.accountCount", { count: count })), el("div", "source-head-actions"));
+  return head;
+}
+
+function checkinAllButton(source, claimable, hint) {
+  var running = checkinBusy === source;
+  var button = el("button", "ghost small checkin-all " + (running ? "is-busy" : "ic-calendar"),
+    t(running ? "pool.checkinAllBusy" : "pool.checkinAll"));
+  button.type = "button";
+  button.title = t(hint || "pool.checkinAllHint");
+  button.disabled = busy !== null || checkinBusy !== null || claimable === 0;
+  button.addEventListener("click", function () { claimSourceCheckins(source, button); });
+  return button;
+}
+
+function sourceGroupHead(source, titleKey, count, claimable, offerCheckin) {
+  var head = sourceHead(titleKey, count);
+  var actions = head.querySelector(".source-head-actions");
+  if (offerCheckin) actions.appendChild(checkinAllButton(source, claimable));
   var disabled = busy !== null || checkinBusy !== null || !sourceOn(source) || regionParked(source, activeRegionOf(source));
   if (source === "qoder") {
     var waiting = loginBusy && loginSource === source;
-    var login = el("button", "ghost small ic-plus" + (waiting ? " is-busy" : ""), t(waiting ? "login.openAgain" : "login.add"));
+    var login = el("button", "ghost small " + (waiting ? "is-busy" : "ic-plus"), t(waiting ? "login.openAgain" : "login.add"));
     login.type = "button";
     login.disabled = disabled || (loginBusy && !waiting);
-    login.addEventListener("click", function () { if (waiting) reopenLogin(); else startLogin(source); });
+    login.addEventListener("click", function () { if (waiting) reopenLogin(login); else startLogin(source, login); });
     actions.appendChild(login);
   }
   var add = el("button", "ghost small " + (source === "trae" ? "ic-plus" : "ic-download"), t("source.manageAdd"));
@@ -1394,10 +1477,14 @@ function setFoldLabel(button, expanded) {
 function setAccountOpen(card, open) {
   card.open = open;
   if (open) openAccounts.add(card.dataset.accountKey);
-  else openAccounts.delete(card.dataset.accountKey);
+  else {
+    openAccounts.delete(card.dataset.accountKey);
+    var credits = card.querySelector(".credits-inline.open");
+    if (credits) setCreditsOpen(credits, card.dataset.accountKey, false);
+  }
 }
 
-function accountDisclosure(source, account, status) {
+function accountDisclosure(source, account, status, showToken) {
   var key = sourceCheckinKey(source, account);
   var card = el("details", "card account" + (account.disabled || account.expired ? " card-off" : ""));
   card.dataset.accountKey = key;
@@ -1411,8 +1498,8 @@ function accountDisclosure(source, account, status) {
   if (account.active || account.preferred || state?.[source]?.preferred?.[account.region] === account.id) {
     summary.appendChild(el("span", "badge next", t(account.active ? "badge.next" : "badge.preferred")));
   }
-  summary.appendChild(status);
-  if (!account.expired) {
+  if (status) summary.appendChild(status);
+  if (showToken !== false && !account.expired) {
     var token = tokenChip(account.expiresAt);
     token.classList.add("acct-token");
     token.title = token.textContent;
@@ -1434,15 +1521,19 @@ function accountDisclosure(source, account, status) {
     event.preventDefault();
     setAccountOpen(card, !card.open);
     var group = card.closest(".source-group");
-    setFoldLabel(group.querySelector(".account-fold"), !group.querySelector("details.account:not([open])"));
+    if (group) {
+      var fold = group.querySelector(".account-fold");
+      if (fold) setFoldLabel(fold, !group.querySelector("details.account:not([open])"));
+    }
   });
   return card;
 }
 
 function accountDeleteButton(source, account) {
+  var doubao = source === "doubao";
   var key = sourceCheckinKey(source, account);
   var workbuddy = source === "workbuddy";
-  var message = t(workbuddy ? "acct.deleteConfirm" : "source.deleteSavedConfirm", { name: account.label });
+  var message = t(workbuddy ? "acct.deleteConfirm" : doubao ? "doubao.deleteConfirm" : "source.deleteSavedConfirm", { name: account.label });
   if (!workbuddy && account.local) message += " " + t("source.desktopRemains");
   var armed = pendingDelete === key;
   var label = t(armed ? "acct.deleteConfirmAgain" : "acct.delete");
@@ -1452,7 +1543,7 @@ function accountDeleteButton(source, account) {
   button.type = "button";
   button.setAttribute("aria-label", armed ? message : label + ": " + account.label);
   button.title = message;
-  button.disabled = busy !== null || checkinBusy !== null;
+  button.disabled = busy !== null || checkinBusy !== null || account.checkin?.running === true;
   button.addEventListener("click", function () {
     if (busy !== null || checkinBusy !== null) return;
     // Keep confirmation across polling redraws, scoped to this source and account.
@@ -1475,6 +1566,10 @@ function accountDeleteButton(source, account) {
     if (bannerText === message) note(null);
     if (workbuddy) {
       setAccountState(account.id, "deleted");
+    } else if (doubao) {
+      runBusy("doubao-delete", function () {
+        return invoke("xd.doubao.deleteAccount", { accountId: account.id });
+      }).catch(function () {});
     } else {
       runBusy("source-delete", function () {
         return invoke("xd.deleteSourceAccount", { source: source, accountId: account.id })
@@ -1519,8 +1614,10 @@ function accountStateButtons(source, region, account) {
 
 /** One non-pool account card: its own quota figure and today's check-in. */
 function sourceAccountCard(account, kind) {
-  var status = el("span", "badge " + (account.disabled || account.expired ? "off" : "ok"),
-    account.disabled ? t("acct.off") : account.expired ? t("source.expired") : t("badge.healthy"));
+  var inactive = account.disabled || account.expired;
+  var status = inactive ? el("span", "badge off", t(account.disabled ? "acct.off" : "source.expired"))
+    : account.usageError ? el("span", "finding-fail", t("source.quotaFailed"))
+    : el("span", "badge ok", t("badge.healthy"));
   var card = accountDisclosure(kind, account, status);
   var head = el("div", "card-head");
   if (account.email) head.appendChild(el("span", "muted", account.email));
@@ -1545,7 +1642,7 @@ function sourceAccountCard(account, kind) {
     // 0/0 plan included, because that row is the one that says it never
     // expires. The expansion is the same one the pool's cards have.
     card.appendChild(creditsBlock(usage.credits, sourceCheckinKey(kind, account), { keepEmpty: true }));
-  } else {
+  } else if (usage.plan || inactive || !account.usageError) {
     var plan = usage.plan || null;
     var quota = el("div", "credits");
     var quotaHead = el("div", "credits-head static");
@@ -1561,7 +1658,12 @@ function sourceAccountCard(account, kind) {
   }
 
   var checkin = account.checkin;
-  if (kind === "trae" && checkinOffered(checkin)) {
+  if (kind === "trae" && account.checkinError) {
+    var failedCheckin = el("div", "checkin");
+    failedCheckin.appendChild(el("span", "card-title", t("checkin.title")));
+    failedCheckin.appendChild(el("span", "hint finding-fail", account.checkinError));
+    card.appendChild(failedCheckin);
+  } else if (kind === "trae" && checkinOffered(checkin)) {
     var row = el("div", "checkin");
     row.appendChild(el("span", "card-title", t("checkin.title")));
     // Trae allows one check-in per device per day, so an account can be unclaimed
@@ -1583,7 +1685,7 @@ function sourceAccountCard(account, kind) {
     var idleLabel = doneToday ? t("btn.checkinDone")
       : deviceDone ? t("source.deviceCheckedIn") : t("btn.checkin");
     var checkedIn = doneToday || deviceDone;
-    var claim = el("button", "small " + (checkedIn ? "ic-check" : "primary ic-calendar") + (busyHere ? " is-busy" : ""),
+    var claim = el("button", "small " + (busyHere ? "primary is-busy" : checkedIn ? "ic-check" : "primary ic-calendar"),
       busyHere ? t("checkin.claiming") : idleLabel);
     if (checkedIn) iconLabel(claim, idleLabel);
     claim.type = "button";
@@ -1592,7 +1694,7 @@ function sourceAccountCard(account, kind) {
     claim.disabled = account.disabled === true || busyHere || checkinBusy !== null || busy !== null
       || checkin.active !== true || doneToday || deviceDone
       || account.expired === true;
-    claim.addEventListener("click", function () { claimSourceCheckin(kind, account); });
+    claim.addEventListener("click", function () { claimSourceCheckin(kind, account, claim); });
     row.appendChild(claim);
     card.appendChild(row);
   }
@@ -1631,14 +1733,6 @@ function gatewayLabel(row) {
   return region + " · " + row.port;
 }
 
-/**
- * What the model page is editing: the selected source's selected region.
- *
- * One page serves all three sources, so everything that differs between them
- * is answered here rather than inside the renderers - which roster the left
- * column lists, what is stored for it, which key the save writes - and Trae
- * and Qoder get the pool's own editor instead of a second copy of it.
- */
 function modelPage() {
   var source = activeSource;
   // The plugin reports how many models one provider may declare, so the panel
@@ -1654,6 +1748,28 @@ function modelPage() {
       key: activeRegion,
       error: "",
       cap: cap,
+    };
+  }
+  if (source === "doubao") {
+    var doubao = (state && state.doubao) || {};
+    var directModels = Array.isArray(doubao.models) ? doubao.models.map(function (model) {
+      return Object.assign({}, model, {
+        nativeContextWindow: model.nativeContextWindow || model.contextWindow,
+        nativeMaxOutputTokens: model.nativeMaxOutputTokens || model.maxTokens,
+        contextWindowOptions: model.contextWindowOptions ?? model.contextLengthOptions,
+        nativeSupportsImages: model.nativeImages ?? (model.images === true),
+      });
+    }) : [];
+    var anchor = (doubao.accounts || []).find(function (account) { return account.id === doubao.activeAccountId; });
+    return {
+      source: source,
+      region: "work",
+      label: doubao.automatic && anchor ? t("doubao.title") + " · " + anchor.label : t("doubao.title"),
+      list: directModels,
+      selection: doubao.selection || { enabledModelIds: directModels.filter(function (model) { return model.enabled; }).map(function (model) { return model.id; }) },
+      key: doubao.key || ("doubao:" + (doubao.activeAccountId || "none")),
+      error: doubao.error || "",
+      cap: 0,
     };
   }
   var row = sourceGatewayRow(source, activeRegionOf(source));
@@ -1675,10 +1791,344 @@ function modelPage() {
 /** Per-source strings for the non-pool sections. */
 var SOURCE_SECTIONS = {
   trae: { title: "trae.title", off: "trae.off",
-    note: "source.traeSlots", checkinNote: "source.traeCheckin" },
+    note: "source.traeSlots" },
   qoder: { title: "qoder.title", off: "qoder.off",
     note: "source.qoderSlots" },
 };
+
+var doubaoLoginTimer = 0;
+
+var readingDoubaoAccounts = new Set();
+
+/** Rows of one account list keyed by ID; each list object is indexed once. */
+var accountRowsByList = new WeakMap();
+
+function doubaoAccountById(id) {
+  var accounts = state.doubao?.accounts;
+  if (!accounts) return;
+  var rows = accountRowsByList.get(accounts);
+  if (!rows) {
+    rows = new Map();
+    accounts.forEach(function (row) { if (row && typeof row.id === "string") rows.set(row.id, row); });
+    accountRowsByList.set(accounts, rows);
+  }
+  return rows.get(id);
+}
+
+/** Quota results arriving together repaint once per frame. */
+var accountRenderQueued = false;
+
+function queueAccountRender() {
+  if (accountRenderQueued) return;
+  accountRenderQueued = true;
+  var flush = function () { accountRenderQueued = false; render(); };
+  if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(flush);
+  else if (typeof window.setTimeout === "function") window.setTimeout(flush, 0);
+  else flush();
+}
+
+function applyDoubaoReading(row, reading) {
+  row.quota = reading.quota;
+  var currentAt = Date.parse(row.checkin?.checkedAt) || 0;
+  var latestAt = Date.parse(reading.checkin?.checkedAt) || 0;
+  if (!row.checkin?.running && latestAt >= currentAt) row.checkin = reading.checkin;
+}
+
+// A deletion can return an older balance for an account that stayed in the list.
+function keepNewerDoubaoReadings(accounts) {
+  accounts?.forEach(function (row) {
+    var current = doubaoAccountById(row.id);
+    if (Date.parse(current?.quota?.updatedAt) > (Date.parse(row.quota?.updatedAt) || 0)) {
+      applyDoubaoReading(row, current);
+    }
+  });
+}
+
+async function refreshDoubaoQuota(accountId) {
+  if (!pageIsVisible() || readingDoubaoAccounts.has(accountId)) return;
+  readingDoubaoAccounts.add(accountId);
+  try {
+    var result = await invoke("xd.doubao.refreshQuota", { accountId: accountId });
+    if (!pageIsVisible()) return;
+    var latest = result.doubao.accounts[0];
+    if (latest?.id !== accountId) return;
+    var current = doubaoAccountById(accountId);
+    if (!current || current.checkin?.running || busy === "checkin-" + sourceCheckinKey("doubao", current)) return;
+    if (Date.parse(current.quota?.updatedAt) > Date.parse(latest.quota?.updatedAt)) return;
+
+    applyDoubaoReading(current, latest);
+    // A poll started before this row arrived may still carry the old balance.
+    stateRevision += 1;
+  } finally {
+    readingDoubaoAccounts.delete(accountId);
+  }
+}
+
+function refreshDoubaoAccounts(force) {
+  if (!pageIsVisible() || activeSource !== "doubao" || !sourceOn("doubao") || (!force && activeTab !== "pool")) return;
+  if (checkinBusy !== null) return;
+  var accounts = state.doubao?.accounts || [];
+  var fresh = Date.now() - PANEL_STALE_MS;
+  var started = false;
+  accounts.forEach(async function (account) {
+    if (account.checkin?.running || busy === "checkin-" + sourceCheckinKey(activeSource, account)) return;
+    if (!force && Date.parse(account.quota?.updatedAt) >= fresh) return;
+    if (readingDoubaoAccounts.has(account.id)) return;
+    started = true;
+    try {
+      await refreshDoubaoQuota(account.id);
+    } catch (error) {
+      var current = doubaoAccountById(account.id);
+      if (current && activeSource === "doubao" && pageIsVisible()) note(current.label + " · " + error.message, "warn");
+    } finally {
+      if (readingDoubaoAccounts.size === 0 && pageIsVisible()) queueAccountRender();
+    }
+  });
+  if (started) render();
+}
+
+function doubaoLoginActive(login) {
+  return login?.state === "starting" || login?.state === "waiting";
+}
+
+function scheduleDoubaoLoginPoll() {
+  if (doubaoLoginTimer || !pageIsVisible() || !doubaoLoginActive(state?.doubao?.login)) return;
+  doubaoLoginTimer = window.setTimeout(async function () {
+    if (!pageIsVisible()) { doubaoLoginTimer = 0; return; }
+    var revision = stateRevision;
+    try {
+      var result = await invoke("xd.doubao.pollLogin");
+      if (revision === stateRevision && pageIsVisible()) {
+        adopt(result.state);
+        if (!doubaoLoginActive(result.state.doubao?.login)) refreshDoubaoAccounts();
+      }
+    } catch (error) {
+      if (revision === stateRevision && pageIsVisible()) note(error.message, "warn");
+    } finally {
+      doubaoLoginTimer = 0;
+    }
+    if (pageIsVisible()) render();
+  }, 1500);
+}
+
+function updateDoubaoLogin(channel) {
+  return runBusy("doubao-login", async function () {
+    var login = await invoke(channel);
+    var info = Object.assign({}, state.doubao, { login: login });
+    adopt(Object.assign({}, state, { doubao: info }));
+  }).catch(function () {});
+}
+
+function startDoubaoLogin() {
+  return updateDoubaoLogin("xd.doubao.startLogin");
+}
+
+function cancelDoubaoLogin() {
+  return updateDoubaoLogin("xd.doubao.cancelLogin");
+}
+
+function appendDoubaoNotice(host, message, summaryKey, id, className) {
+  if (TABLE === EN && /\p{Script=Han}/u.test(message)) {
+    host.classList.add("field-head");
+    if (summaryKey) host.appendChild(el("span", className, t(summaryKey)));
+    host.appendChild(helpNote(t("check.details"), message, id));
+  } else {
+    host.appendChild(el("span", className, message));
+  }
+}
+
+function renderDoubaoStrip() {
+  var host = $("doubaoStrip");
+  clear(host);
+  if (!state) return;
+  var info = state.doubao || {};
+  var accounts = info.accounts || [];
+  var enabled = sourceOn("doubao");
+  var login = info.login || {};
+  var signingIn = doubaoLoginActive(login);
+  var head = sourceHead("doubao.title", accounts.length);
+  var actions = head.querySelector(".source-head-actions");
+  if (enabled && accounts.length > 0) {
+    var claimable = accounts.filter(function (account) {
+      var flags = doubaoCheckinFlags(account.checkin, info.checkinSupported === false);
+      return !flags.done && !flags.unavailable && account.checkin?.running !== true;
+    }).length;
+    var hint = info.checkinSupported === false ? "doubao.checkinBrowserUnavailable" : "pool.checkinAllHint";
+    actions.appendChild(checkinAllButton("doubao", claimable, hint));
+  }
+  var add = el("button", "ghost small " + (signingIn ? "is-busy" : "ic-plus"), t(signingIn ? "doubao.openLogin" : "login.add"));
+  add.type = "button";
+  add.disabled = !enabled || busy !== null || checkinBusy !== null || (loginBusy && loginSource !== "doubao");
+  add.addEventListener("click", startDoubaoLogin);
+  actions.appendChild(add);
+  if (signingIn) {
+    var cancel = el("button", "ghost small", t("doubao.cancelLogin"));
+    cancel.type = "button";
+    cancel.disabled = busy !== null;
+    cancel.addEventListener("click", cancelDoubaoLogin);
+    actions.appendChild(cancel);
+  }
+  var fetching = busy === "fetch-doubao";
+  var refresh = el("button", "ghost small " + (fetching ? "is-busy" : "ic-refresh"), t(fetching ? "btn.refreshing" : "doubao.refreshModels"));
+  refresh.type = "button";
+  refresh.disabled = !enabled || !info.activeAccountId || busy !== null;
+  refresh.addEventListener("click", fetchModelList);
+  actions.appendChild(refresh);
+  host.appendChild(head);
+  if (!enabled) {
+    host.append(el("p", "hint", t("doubao.off")), sourceFoot("doubao"));
+    return;
+  }
+  var message = signingIn ? login.message : info.error || (login.state === "error" && login.message) || (info.needsLogin && t("doubao.reconnect"));
+  if (message) {
+    var status = el("div", signingIn ? "hint" : "hint warn");
+    if (signingIn || !info.error) {
+      appendDoubaoNotice(status, message, signingIn ? "doubao.loginWaiting" : "doubao.loginFailed", "doubao-login-note");
+    } else status.textContent = message;
+    status.setAttribute("role", "status");
+    host.appendChild(status);
+  }
+  if (accounts.length) {
+    var rows = sortedAccounts(accounts.map(function (account) {
+      var row = doubaoAccountRow(account);
+      row.checkinSupported = info.checkinSupported !== false;
+      return row;
+    }), accountSort);
+    var preferred = info.automatic ? "" : info.activeAccountId;
+    var picker = accountPicker("doubao", rows, "sourceAccountChoice-doubao", preferred, function (accountId) {
+      runBusy("doubao-account", function () { return invoke("xd.doubao.selectAccount", { accountId: accountId }); }).catch(function () {});
+    });
+    var list = el("div", "source-accounts");
+    rows.forEach(function (account) {
+      if (info.automatic) account.preferred = false;
+      list.appendChild(doubaoAccountCard(account));
+    });
+    host.append(picker, list);
+  }
+  host.appendChild(sourceFoot("doubao"));
+}
+
+function doubaoAccountRow(account) {
+  var quota = account.quota;
+  var credits = quota && {
+    total: quota.available,
+    expiringSoon: quota.expiringSoon,
+    packages: quota.windows.map(function (limit) {
+      var pack = { packageName: limit.name, category: limit.category, limit: limit.limit, remain: limit.remaining, size: limit.total, unit: limit.unit };
+      if (limit.resetAt) pack[limit.rolling ? "refreshAtMs" : "expiresAtMs"] = Date.parse(limit.resetAt);
+      return pack;
+    }),
+  };
+  return { id: account.id, label: account.label, preferred: account.active, credits: credits, checkin: account.checkin };
+}
+
+/** The states a saved Doubao Work check-in presents in the panel. */
+function doubaoCheckinFlags(checkin, unsupported) {
+  var saved = checkin || {};
+  var done = saved.todayCheckedIn === true || saved.status === "success" || saved.status === "already";
+  var rewardFailed = saved.code === "CHECKIN_REWARD_FAILED";
+  var review = !done && (rewardFailed || saved.code === "CHECKIN_UNCONFIRMED" || saved.submitted === true);
+  var reward = done ? saved.todayCredit ?? saved.reward : saved.dailyCredit ?? saved.reward;
+  var unavailable = !done && (unsupported === true || (!review && saved.status === "unavailable"));
+  return {
+    done: done,
+    rewardFailed: rewardFailed,
+    review: review,
+    unavailable: unavailable,
+    reward: reward,
+  };
+}
+
+function doubaoAccountCard(account) {
+  var key = sourceCheckinKey("doubao", account);
+  var saved = account.checkin || {};
+  var flags = doubaoCheckinFlags(saved, account.checkinSupported === false);
+  var done = flags.done;
+  var rewardFailed = flags.rewardFailed;
+  var review = flags.review;
+  var unavailable = flags.unavailable;
+  var running = saved.running === true || busy === "checkin-" + key
+    || (checkinBusy === "doubao" && !done && !unavailable);
+  var badge = null;
+  if (done) badge = el("span", "badge free", t("source.checkedIn"));
+  else if (rewardFailed) badge = el("span", "badge cool", t("doubao.rewardFailed"));
+  else if (review) badge = el("span", "badge next", t("doubao.checkinReview"));
+  else if (unavailable) badge = el("span", "badge off", t("doubao.checkinUnavailable"));
+  else if (saved.status === "pending" && !running) badge = el("span", "badge next", t("source.claimable"));
+  var card = accountDisclosure("doubao", account, badge, false);
+  if (badge) badge.classList.add("checkin-status");
+  var controls = el("div", "acct-controls");
+  var reading = busy === "quota-" + key || readingDoubaoAccounts.has(account.id);
+  var refresh = el("button", "small " + (reading ? "is-busy" : "ic-refresh"), t(reading ? "btn.refreshing" : "doubao.refreshQuota"));
+  refresh.type = "button";
+  refresh.id = "quota-" + key;
+  refresh.title = refresh.textContent;
+  refresh.disabled = busy !== null || running || reading;
+  refresh.setAttribute("aria-label", refresh.textContent + ": " + account.label);
+  refresh.addEventListener("click", function () {
+    runBusy("quota-" + key, function () { return refreshDoubaoQuota(account.id); }).catch(function () {});
+  });
+  controls.append(refresh, accountDeleteButton("doubao", account));
+  card.appendChild(creditsBlock(account.credits || {}, key, { keepEmpty: true, controls: controls }));
+
+  var row = el("div", "checkin");
+  row.appendChild(el("span", "card-title", t("checkin.title")));
+  var reward = flags.reward;
+  if (!done && !review && !unavailable && reward > 0) row.appendChild(el("span", "muted", t("checkin.today", { credit: formatCredits(reward) })));
+  var label = running ? t("checkin.claiming")
+    : review ? t("doubao.checkinStatus") : t(done ? "btn.checkinDone" : "btn.checkin");
+  var button = el("button", "small doubao-checkin-button " + (running ? "ghost is-busy" : done ? "ic-check" : review ? "ghost ic-refresh" : "primary ic-calendar"), label);
+  button.type = "button";
+  button.id = "checkin-" + key;
+  button.disabled = running || done || unavailable || busy !== null || checkinBusy !== null;
+  button.setAttribute("aria-label", label + ": " + account.label);
+  if (done) iconLabel(button, label);
+  button.addEventListener("click", function () {
+    runBusy("checkin-" + key, function () {
+      return invoke("xd.doubao.checkin", { accountId: account.id, reviewOnly: review });
+    }).catch(function () {});
+  });
+  if (review || !unavailable) row.appendChild(button);
+  if (done && reward > 0) row.appendChild(el("span", "muted", t("checkin.claimed", { credit: formatCredits(reward) })));
+  var browserHint = unavailable && account.checkinSupported === false && t("doubao.checkinBrowserUnavailable");
+  if (browserHint) row.appendChild(el("span", "muted", browserHint));
+  var message = saved.message || (unavailable && !browserHint && t("doubao.checkinUnavailable"));
+  if (message && !running) {
+    var noteId = "checkin-note-" + key;
+    if (rewardFailed) {
+      row.appendChild(helpNote(t("check.details"), message, noteId));
+    } else {
+      var failed = saved.status === "error" && !review;
+      var summary = review ? "doubao.checkinReviewHint" : failed ? "doubao.checkinFailed"
+        : unavailable ? "doubao.checkinUnavailable" : null;
+      appendDoubaoNotice(row, message, summary, noteId, failed ? "hint warn" : "muted");
+    }
+  }
+  card.appendChild(row);
+  return card;
+}
+
+var shanghaiDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" });
+
+// A local re-render can reuse a snapshot from before midnight or a pack's expiry.
+function sourceAccountAt(source, account, now) {
+  var checkin = account.checkin;
+  if (source === "trae" && checkin?.day && checkin.day !== shanghaiDay.format(now)) {
+    account = { ...account, checkin: { ...checkin, todayCheckedIn: false, deviceCheckedIn: false } };
+  }
+  var credits = account.usage?.credits;
+  if (!credits?.packages) return account;
+  var packages = credits.packages.filter(function (pack) {
+    return pack.expiresAtMs === undefined || pack.expiresAtMs > now;
+  });
+  if (packages.length === credits.packages.length) return account;
+  var total = credits.total;
+  if (source === "qoder") {
+    if (packages.length === 0) return { ...account, usage: undefined };
+    total = packages.reduce(function (sum, pack) { return sum + pack.remain; }, 0);
+  }
+  return { ...account, usage: { credits: { total, packages } } };
+}
 
 /**
  * One non-pool source's section: its region row, that region's account cards
@@ -1691,7 +2141,10 @@ function renderSourceStrip(source) {
   if (state === null) return;
   var section = SOURCE_SECTIONS[source];
   var info = state[source] || {};
-  var accounts = Array.isArray(info.accounts) ? info.accounts : [];
+  var now = Date.now();
+  var accounts = (Array.isArray(info.accounts) ? info.accounts : []).map(function (account) {
+    return sourceAccountAt(source, account, now);
+  });
   var regions = SOURCE_REGIONS[source];
   var on = sourceOn(source);
   var claimable = accounts.filter(function (account) {
@@ -1710,8 +2163,7 @@ function renderSourceStrip(source) {
   var offerCheckin = source === "trae" && accounts.some(function (account) {
     return account.region === region && account.disabled !== true && checkinOffered(account.checkin);
   });
-  host.appendChild(sourceGroupHead(source, section.title, accounts.length, on ? claimable : 0,
-    checkinBusy === source, offerCheckin));
+  host.appendChild(sourceGroupHead(source, section.title, accounts.length, on ? claimable : 0, offerCheckin));
   if (!on) {
     host.appendChild(el("p", "hint", t(section.off)));
     // The switch stays here while the source is off, because that is the only
@@ -1722,7 +2174,7 @@ function renderSourceStrip(source) {
   host.appendChild(sourceRegionNav(source, regions, accounts));
   renderRemoved(host, source, region);
   var rules = section.note ? t(section.note) : "";
-  if (offerCheckin && section.checkinNote) rules += "\n" + t(section.checkinNote);
+  if (offerCheckin) rules += "\n" + traeCheckinHint();
   if (rules) host.firstChild.querySelector(".source-head-actions").appendChild(helpNote(t(section.title), rules));
   if (regionParked(source, region)) {
     host.appendChild(parkedRegionBlock(source, region));
@@ -1747,40 +2199,37 @@ function renderSourceStrip(source) {
 }
 
 /** Collect today's reward for just one source's pool. */
-function claimSourceCheckins(source) {
-  if (busy !== null || checkinBusy !== null) return Promise.resolve();
+async function claimSourceCheckins(source, trigger) {
+  if (busy !== null || checkinBusy !== null) return;
   checkinBusy = source;
-  render();
-  return invoke("xd.checkinAll", { source: source }).then(function (payload) {
-    checkinBusy = null;
-    if (payload && payload.state) adopt(payload.state);
+  var feedback = markControlBusy(trigger, t("pool.checkinAllBusy"));
+  lockPageInteraction();
+  var payload;
+  try {
+    payload = await invoke("xd.checkinAll", { source: source });
+    if (payload.state) adopt(payload.state);
     note(null);
-    render();
-    if (payload && payload.running === true) {
-      // The pass outlived the plugin's answer and is still collecting. Say so
-      // on the visible page; the rows follow when it lands. If the pass never
-      // started (another pass owns the accounts), the poll below clears the
-      // banner immediately rather than leaving it up for the session.
-      checkinBusyNote = true;
-      note(t("pool.checkinAllBusy"));
-      pollCheckinLog(0);
-      return;
-    }
-    var counts = payload ? payload[source] : null;
-    var claimed = counts && typeof counts.claimed === "number" ? counts.claimed : 0;
-    var failed = counts && typeof counts.failed === "number" ? counts.failed : 0;
-    // A failed round must not read as "every account is already checked in
-    // today": the counts carry `failed` (and the reason), but a source whose
-    // round threw carries none of its own. The missing number is a failure, not
-    // "nothing to collect". The same answer has to be visible, not only announced.
-    if (failed > 0) note(checkinFailureText(claimed, failed, counts && counts.reason), "warn");
-    else if (claimed === 0) note(t("pool.checkinAllNone"));
-    else announce(t("pool.checkinAllDone", { count: claimed }));
-  }).catch(function (error) {
-    checkinBusy = null;
+  } catch (error) {
     note(String(error && error.message ? error.message : error));
+    return;
+  } finally {
+    checkinBusy = null;
+    clearControlBusy(feedback);
+    unlockPageInteraction();
     render();
-  });
+  }
+  if (payload.running === true) {
+    checkinBusyNote = true;
+    note(t("pool.checkinAllBusy"));
+    pollCheckinLog(0);
+    return;
+  }
+  var counts = source === "workbuddy" ? payload : payload[source];
+  var claimed = num(counts?.claimed, 0);
+  var failed = num(counts?.failed, 0);
+  if (failed > 0) note(t("pool.checkinAllFailed", { count: claimed, failed: failed }) + checkinReason(counts), "warn");
+  else if (claimed === 0) note(t("pool.checkinAllNone"));
+  else announce(t("pool.checkinAllDone", { count: claimed }));
 }
 
 function sourceAccountDialog(source) {
@@ -1841,8 +2290,10 @@ function sourceAccountDialog(source) {
 
 /** How often a started login is polled while the browser has not finished. */
 var LOGIN_POLL_MS = 3000;
+var LOGIN_OPEN_COOLDOWN_MS = 800;
 /** How long the panel keeps polling before it tells the user to start again. */
 var LOGIN_GIVE_UP_MS = 15 * 60 * 1000;
+var loginReopenUntil = 0;
 
 /**
  * Add a WorkBuddy account by signing in through the browser.
@@ -1851,25 +2302,39 @@ var LOGIN_GIVE_UP_MS = 15 * 60 * 1000;
  * added here belongs to the region the user is looking at rather than to
  * whichever one the login page happens to default to.
  */
-function startLogin(source) {
+function startLogin(source, trigger) {
   if (busy !== null || checkinBusy !== null || loginBusy) return;
   source = source === "qoder" ? "qoder" : "workbuddy";
   var realm = activeRegionOf(source) === "global" ? "global" : "cn";
+  notePress(trigger || document.activeElement);
   loginSource = source;
   loginUrl = "";
+  loginReopenUntil = 0;
   loginBusy = true;
-  render();
-  invoke(source === "qoder" ? "xd.startQoderLogin" : "xd.startLogin", { realm: realm, region: realm }).then(function (answer) {
+  var feedback = markControlBusy(trigger || controlUnder(document.activeElement), t("login.starting"));
+  lockPageInteraction();
+  return Promise.resolve().then(function () {
+    return invoke(source === "qoder" ? "xd.startQoderLogin" : "xd.startLogin", { realm: realm, region: realm });
+  }).then(function (answer) {
     loginUrl = answer && typeof answer.authUrl === "string" ? answer.authUrl : "";
     if (loginUrl === "") throw new Error(t("login.noLink"));
     // This page is a real browser tab, so the link opens the way its own footer
     // links do: a new tab, leaving the panel where it is.
     window.open(loginUrl, "_blank", "noopener,noreferrer");
   }).then(function () {
+    // The first open is one of the cooldown's opens too: a click on the offered
+    // link right after must not open a second browser tab.
+    loginReopenUntil = Date.now() + LOGIN_OPEN_COOLDOWN_MS;
+    clearControlBusy(feedback);
+    unlockPageInteraction();
     note(t("login.waiting"));
+    render();
     pollLogin(realm, Date.now() + (source === "qoder" ? 5 * 60 * 1000 : LOGIN_GIVE_UP_MS));
   }).catch(function (error) {
     loginBusy = false;
+    loginReopenUntil = 0;
+    clearControlBusy(feedback);
+    unlockPageInteraction();
     note(String(error && error.message ? error.message : error));
     render();
   });
@@ -1919,25 +2384,21 @@ function pollLogin(realm, giveUpAt) {
  * The browser tab is the easiest thing to lose — closed, or the click never
  * landed — and a login whose URL is gone looks broken rather than unfinished.
  */
-function reopenLogin() {
-  if (loginUrl === "") return;
+function reopenLogin(trigger) {
+  if (loginUrl === "" || Date.now() < loginReopenUntil) return;
+  loginReopenUntil = Date.now() + LOGIN_OPEN_COOLDOWN_MS;
+  var feedback = markControlBusy(trigger || controlUnder(document.activeElement), t("login.starting"));
   window.open(loginUrl, "_blank", "noopener,noreferrer");
+  window.setTimeout(function () { clearControlBusy(feedback); }, LOGIN_OPEN_COOLDOWN_MS);
 }
 
-/**
- * What to say when a check-in round reports failures.
- *
- * The counts alone cannot name the cause, and the upstream's own words are
- * worth more than "failed": the reason is appended when the host has one.
- */
-function checkinFailureText(claimed, failed, reason) {
-  var text = t("pool.checkinAllFailed", { count: claimed, failed: failed });
-  return typeof reason === "string" && reason !== "" ? text + " · " + reason : text;
+function checkinReason(counts) {
+  return counts.failed > 0 && counts.reason ? " · " + counts.reason : "";
 }
 
 /** The busy key of one source account row: source, region and account ID together. */
 function sourceCheckinKey(source, account) {
-  return source + ":" + account.region + ":" + account.id;
+  return source + ":" + (account.region ? account.region + ":" : "") + account.id;
 }
 
 /**
@@ -1946,13 +2407,18 @@ function sourceCheckinKey(source, account) {
  * The row names the account (source, region, ID); the plugin re-reads the
  * account's own status before claiming, so a second click cannot collect twice.
  */
-function claimSourceCheckin(source, account) {
+function claimSourceCheckin(source, account, trigger) {
   if (busy !== null || checkinBusy !== null) return Promise.resolve();
   checkinBusy = sourceCheckinKey(source, account);
-  render();
-  return invoke("xd.sourceCheckin", { source: source, accountId: account.id, region: account.region })
+  var feedback = markControlBusy(trigger, t("checkin.claiming"));
+  lockPageInteraction();
+  return Promise.resolve().then(function () {
+    return invoke("xd.sourceCheckin", { source: source, accountId: account.id, region: account.region });
+  })
     .then(function (payload) {
       checkinBusy = null;
+      clearControlBusy(feedback);
+      unlockPageInteraction();
       if (payload && payload.state) adopt(payload.state);
       note(null);
       var result = payload && payload.result ? payload.result : {};
@@ -1971,6 +2437,8 @@ function claimSourceCheckin(source, account) {
       render();
     }).catch(function (error) {
       checkinBusy = null;
+      clearControlBusy(feedback);
+      unlockPageInteraction();
       note(String(error && error.message ? error.message : error));
       render();
     });
@@ -2006,19 +2474,25 @@ function distributionControl(source, accounts) {
   });
   usage.appendChild(seg);
   block.appendChild(usage);
+  block.appendChild(accountListTools(source, accounts));
+  return block;
+}
 
+function accountListTools(source, accounts) {
   var tools = el("div", "list-tools");
   var sort = el("select", "select account-sort");
   sort.id = "account-sort-" + source;
   var label = el("label", "field-label", t("list.title"));
   label.htmlFor = sort.id;
-  ["default", "token", "credits", "name"].forEach(function (order) {
+  var orders = source === "doubao" ? ["default", "credits", "name"] : ["default", "token", "credits", "name"];
+  orders.forEach(function (order) {
     var option = el("option", null, t("list." + order));
     option.value = order;
     sort.appendChild(option);
   });
-  var descending = accountSort.endsWith("Desc");
-  sort.value = accountSort.replace(/Asc$|Desc$/, "");
+  var current = orders.includes(accountSort.replace(/Asc$|Desc$/, "")) ? accountSort : "default";
+  var descending = current.endsWith("Desc");
+  sort.value = current.replace(/Asc$|Desc$/, "");
   sort.addEventListener("change", function () {
     accountSort = sort.value === "default" ? "default" : sort.value + (descending ? "Desc" : "Asc");
     try { window.localStorage.setItem(ACCOUNT_SORT_KEY, accountSort); } catch { /* Session state still applies. */ }
@@ -2027,8 +2501,8 @@ function distributionControl(source, accounts) {
   var direction = el("button", "small icon-only account-sort-direction");
   direction.type = "button";
   direction.id = "account-sort-direction-" + source;
-  direction.disabled = accountSort === "default";
-  direction.title = t("list." + accountSort);
+  direction.disabled = current === "default";
+  direction.title = t("list." + current);
   direction.setAttribute("aria-label", direction.title);
   var icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   icon.setAttribute("viewBox", "0 0 16 16");
@@ -2056,10 +2530,13 @@ function distributionControl(source, accounts) {
     setFoldLabel(fold, open);
   });
   tools.append(label, sort, direction, fold);
-  block.appendChild(tools);
-  return block;
+  return tools;
 }
 
+
+function traeCheckinHint() {
+  return t(state?.autoCheckin?.perAccountDevice === true ? "source.traeCheckinIndependent" : "source.traeCheckin");
+}
 
 /**
  * The daily automatic check-in: one switch, one list of hours, one status line.
@@ -2076,6 +2553,7 @@ function renderAutoCheckin() {
   $("autoTitle").textContent = t("auto.title");
   var auto = (state && state.autoCheckin) || { enabled: false, hours: [9] };
   var host = $("autoControl");
+  var busyControl = busy === "autoCheckin" && runBusyFeedback ? runBusyFeedback.button : null;
   // Built once; afterwards only the state moves.
   if (host.childElementCount === 0) {
     [[true, "auto.on"], [false, "auto.off"]].forEach(function (pair) {
@@ -2083,37 +2561,35 @@ function renderAutoCheckin() {
       button.type = "button";
       button.setAttribute("data-auto", String(pair[0]));
       button.addEventListener("click", async function () {
-        if (pair[0] && button.getAttribute("aria-pressed") !== "true" && !await confirmGrowth(t("auto.enableConfirm"))) return;
-        var current = (state && state.autoCheckin) || {};
-        setAutoCheckin(pair[0], parseCheckinHours($("autoHours").value), current.perAccountDevice === true);
+        if (button.getAttribute("aria-pressed") === "true") return;
+        if (pair[0] && !await confirmGrowth(t("auto.enableConfirm"))) return;
+        setAutoCheckin({ enabled: pair[0] });
       });
       host.appendChild(button);
     });
-    var deviceMode = el("button", "", t("auto.perAccountDevice"));
-    deviceMode.type = "button";
-    deviceMode.setAttribute("data-auto-device", "true");
-    deviceMode.setAttribute("aria-label", t("auto.perAccountDevice"));
-    deviceMode.addEventListener("click", function () {
-      var current = (state && state.autoCheckin) || {};
-      setAutoCheckin(current.enabled === true, current.hours || [], current.perAccountDevice !== true);
-    });
-    host.appendChild(deviceMode);
   }
   Array.prototype.forEach.call(host.querySelectorAll("button[data-auto]"), function (button) {
     var on = button.getAttribute("data-auto") === "true";
     // The wording is repainted here rather than only at creation: these nodes
     // survive a language switch, and text set once would stay in the old one.
-    button.textContent = t(on ? "auto.on" : "auto.off");
-    button.className = auto.enabled === on ? "active" : "";
+    if (busyControl !== button) {
+      button.textContent = t(on ? "auto.on" : "auto.off");
+      button.className = auto.enabled === on ? "active" : "";
+    }
     button.setAttribute("aria-pressed", auto.enabled === on ? "true" : "false");
     button.disabled = busy !== null;
   });
-  var deviceMode = host.querySelector("button[data-auto-device]");
-  deviceMode.textContent = t("auto.perAccountDevice");
-  deviceMode.title = t("auto.perAccountDeviceHint");
-  deviceMode.className = auto.perAccountDevice === true ? "active" : "";
-  deviceMode.setAttribute("aria-pressed", auto.perAccountDevice === true ? "true" : "false");
+  var deviceMode = $("traeCheckinMode");
+  var independent = auto.perAccountDevice === true;
+  if (busyControl !== deviceMode) {
+    deviceMode.textContent = t("auto.perAccountDevice");
+    deviceMode.className = independent ? "active" : "";
+  }
+  deviceMode.title = traeCheckinHint();
+  deviceMode.setAttribute("aria-label", t(busyControl === deviceMode ? "models.saving" : "auto.perAccountDevice"));
+  deviceMode.setAttribute("aria-pressed", independent ? "true" : "false");
   deviceMode.disabled = busy !== null || checkinBusy !== null || auto.running === true;
+  $("autoPerAccountDeviceHint").textContent = t("auto.perAccountDeviceHint");
 
   $("autoHoursLabel").textContent = t("auto.hours");
   var input = $("autoHours");
@@ -2122,7 +2598,7 @@ function renderAutoCheckin() {
     input.value = autoHoursDraft !== null ? autoHoursDraft : (auto.hours || []).join(",");
   }
   var save = $("autoHoursSave");
-  iconLabel(save, t("auto.hoursSave"));
+  if (busyControl !== save) iconLabel(save, t("auto.hoursSave"));
   save.disabled = busy !== null;
   // Not bound here: this button is a static node, so a listener added on every
   // render would outlive it and stack up - one click firing one request per
@@ -2132,6 +2608,8 @@ function renderAutoCheckin() {
   var pending = auto.last !== undefined && auto.last !== null && auto.last.pending === true;
   var passRunning = state !== null && state.growth !== undefined && state.growth !== null && state.growth.running === true;
   run.textContent = busy === "checkin" || pending || passRunning ? t("auto.running") : t("auto.runNow");
+  run.classList.toggle("ic-play", busy !== "checkin");
+  run.classList.toggle("is-busy", busy === "checkin");
   run.title = t("auto.runNowHint");
   run.disabled = busy !== null || checkinBusy !== null || pending || passRunning;
 
@@ -2143,6 +2621,8 @@ function renderAutoCheckin() {
   // for one fact is how one of them ends up stale.
   var keepAliveRun = $("tokenKeepAliveRun");
   keepAliveRun.textContent = busy === "keepAlive" ? t("keepAlive.running") : t("keepAlive.runNow");
+  keepAliveRun.classList.toggle("ic-refresh", busy !== "keepAlive");
+  keepAliveRun.classList.toggle("is-busy", busy === "keepAlive");
   keepAliveRun.disabled = busy !== null;
   $("keepAliveTitle").textContent = t("keepAlive.label");
   $("keepAliveHint").textContent = t("keepAlive.hint");
@@ -2190,7 +2670,7 @@ function autoNoteRows(auto) {
   if (!last) return [{ text: t("auto.neverRun"), tone: "" }];
   // Opening stub: sources have not answered yet. A finished "0 accounts" row
   // here is what "run now" painted and then never replaced.
-  if (last.pending === true && last.travel == null && last.trae == null) {
+  if (last.pending === true && last.travel == null && last.trae == null && last.doubao == null) {
     return [{ text: t("auto.running"), tone: "" }];
   }
   var slot = String(last.slot).replace("T", " ");
@@ -2200,7 +2680,8 @@ function autoNoteRows(auto) {
   // The head count is every source's claimed accounts, matching the rows
   // below; `last.claimed` alone is WorkBuddy's share and read as a total.
   var claimedTotal = (Number(last.claimed) || 0)
-    + (last.trae ? Number(last.trae.claimed) || 0 : 0);
+    + (last.trae ? Number(last.trae.claimed) || 0 : 0)
+    + (last.doubao ? Number(last.doubao.claimed) || 0 : 0);
   rows.push({
     text: t(last.manual === true ? "auto.lastManual" : "auto.lastAuto",
       { slot: slot, count: claimedTotal }),
@@ -2217,25 +2698,27 @@ function autoNoteRows(auto) {
         claimed: claimed,
         skipped: skipped,
         failed: failed,
-      }),
+      }) + checkinReason(counts),
       tone: failed > 0 ? "fail" : claimed > 0 ? "ok" : skipped > 0 ? "skip" : "",
     });
   };
   var pushTravel = function (counts) {
     if (!counts) return;
     var claimed = Number(counts.claimed) || 0;
+    var failed = Number(counts.failed) || 0;
     rows.push({
-      text: t("auto.rowTravelCounts", {
+      text: t("auto.rowTravelAutoCounts", {
         label: t("auto.rowTravel"),
         departed: Number(counts.departed) || 0,
         claimed: claimed,
-      }),
-      tone: claimed > 0 ? "ok" : "",
+        failed: failed,
+      }) + checkinReason(counts),
+      tone: failed > 0 ? "fail" : claimed > 0 ? "ok" : "",
     });
   };
   if (last.workbuddy !== false
     && (last.claimed !== undefined || last.skipped !== undefined || last.failed !== undefined)) {
-    push(t("auto.rowWorkbuddy"), { claimed: last.claimed, skipped: last.skipped, failed: last.failed });
+    push(t("auto.rowWorkbuddy"), last);
   }
   pushTravel(last.travel);
   if (last.growth) {
@@ -2254,6 +2737,7 @@ function autoNoteRows(auto) {
     });
   }
   push(t("auto.rowTrae"), last.trae);
+  push(t("auto.rowDoubao"), last.doubao);
   return rows;
 }
 
@@ -2335,10 +2819,14 @@ function renderGrowth() {
   $("growthState").textContent = running ? t("growth.running") : "";
   var read = $("growthRead");
   iconLabel(read, growthReading ? t("growth.reading") : t("growth.read"));
+  read.classList.toggle("ic-refresh", !growthReading);
+  read.classList.toggle("is-busy", growthReading);
   read.title = t("growth.readHint");
   read.disabled = busy !== null || running || growthReading;
   var run = $("growthRun");
   run.textContent = busy === "growth" ? t("growth.running") : t("growth.run");
+  run.classList.toggle("ic-play", busy !== "growth");
+  run.classList.toggle("is-busy", busy === "growth");
   run.title = t("growth.runHint");
   run.disabled = busy !== null || running || growthReading;
   if (running) pollGrowthRun();
@@ -2597,19 +3085,22 @@ function paintGrowthNote(host) {
   if (host.childElementCount !== rowCount || atBottom) host.scrollTop = host.scrollHeight;
 }
 
-/** Ask the host what the growth centre holds, claiming nothing. */
+function growthActionsDisabled() {
+  return busy !== null || growthReading || state?.growth?.running === true || growthRanSinceRead();
+}
+
 function growthButton(row, label, action, value, confirmText) {
   var icon = { streak: "check", travelClaim: "gift", lottery: "dice" }[action];
   var button = el("button", (["streak", "travelClaim"].includes(action) ? "small primary" : "small") + (icon ? " ic-" + icon : ""), label);
   button.type = "button";
-  button.disabled = busy !== null || growthReading || !!(state && state.growth && state.growth.running);
+  button.disabled = growthActionsDisabled();
   button.setAttribute("aria-label", label + " · " + row.label);
   button.addEventListener("click", function () { runGrowthAction(row, action, value, confirmText); });
   return button;
 }
 
 async function runGrowthAction(row, action, value, confirmText) {
-  if (busy !== null || growthReading) return;
+  if (growthActionsDisabled()) return;
   if (confirmText && !await confirmGrowth(confirmText)) return;
   var message;
   var refreshError;
@@ -2633,6 +3124,7 @@ async function runGrowthAction(row, action, value, confirmText) {
 }
 
 function confirmGrowth(message) {
+  var opener = runBusyControl;
   return new Promise(function (resolve) {
     var dialog = el("dialog", "growth-confirm");
     dialog.setAttribute("aria-label", t("growth.confirmTitle"));
@@ -2650,6 +3142,7 @@ function confirmGrowth(message) {
     dialog.addEventListener("close", function () {
       var accepted = dialog.returnValue === "accept";
       dialog.remove();
+      if (accepted) runBusyControl = opener;
       resolve(accepted);
     }, { once: true });
     document.body.appendChild(dialog);
@@ -2733,7 +3226,7 @@ function paintGrowthExtras(body, row) {
       select.addEventListener("change", function () { growthDestinations.set(row.id, select.value); });
       var depart = el("button", "ic-send growth-depart", t("growth.depart"));
       depart.type = "button";
-      depart.disabled = busy !== null || growthReading || !!(state && state.growth && state.growth.running);
+      depart.disabled = growthActionsDisabled();
       depart.addEventListener("click", function () {
         runGrowthAction(row, "travelDepart", Number(select.value),
           t("growth.departConfirm", { place: select.selectedOptions[0].textContent }));
@@ -2753,7 +3246,7 @@ function paintGrowthExtras(body, row) {
 }
 
 function paintGrowthCalendar(host, row, heatmap) {
-  var today = heatmap.today && heatmap.today.date || new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
+  var today = heatmap.today?.date?.slice(0, 10) || shanghaiDay.format(Date.now());
   var month = today.slice(0, 7);
   var cells = new Map((heatmap.cells || []).map(function (cell) { return [cell.date.slice(0, 10), cell]; }));
   var days = new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate();
@@ -2775,13 +3268,15 @@ function paintGrowthCalendar(host, row, heatmap) {
 }
 
 
-function readGrowth(afterAction) {
+function readGrowth(afterAction, trigger) {
   // `growthReading` alone, not the panel-wide `busy`: a finished run re-reads
   // its own rows from inside `runBusy`, while `busy` still says "growth".
   if (growthReading) return Promise.resolve();
   growthReading = true;
-  render();
-  return invoke("xd.growthState").then(async function (answer) {
+  var locksPage = !afterAction && trigger !== undefined && busy === null;
+  var feedback = locksPage ? markControlBusy(trigger || $("growthRead"), t("growth.reading")) : null;
+  if (locksPage) lockPageInteraction();
+  return Promise.resolve().then(function () { return invoke("xd.growthState"); }).then(async function (answer) {
     // Replace the rows and their open details together, without collapsing the page between responses.
     if (answer.readEpoch >= growthReadEpoch && answer.growth && growthState) {
       var expanded = answer.growth.rows.filter(function (row) { return openGrowth["growth:" + row.id]; });
@@ -2792,9 +3287,13 @@ function readGrowth(afterAction) {
       growthState = answer.growth;
     }
     growthReading = false;
+    clearControlBusy(feedback);
+    if (locksPage) unlockPageInteraction();
     render();
   }).catch(function (error) {
     growthReading = false;
+    clearControlBusy(feedback);
+    if (locksPage) unlockPageInteraction();
     var reason = String(error && error.message ? error.message : error);
     if (afterAction) {
       growthState = null;
@@ -2858,40 +3357,8 @@ function paintAccounts(host) {
     host.appendChild(sourceFoot("workbuddy"));
     return;
   }
-  var preferred = (state && state.preferredAccountIds && state.preferredAccountIds[activeRegion]) || "";
-  var choice = el("div", "card");
-  var label = el("label", "field-label", t("acct.choose"));
-  label.htmlFor = "accountChoice";
-  var picker = el("select", "text-input");
-  picker.id = "accountChoice";
-  picker.setAttribute("aria-label", t("acct.choose"));
-  var automatic = el("option", null, t("acct.automatic"));
-  automatic.value = "";
-  picker.appendChild(automatic);
-  // A switched-off account cannot be the preferred one: the pool would keep
-  // asking for an id it is not allowed to hand out.
-  var selectable = accounts.filter(function (account) { return account.disabled !== true; });
-  selectable.forEach(function (account) {
-    var title = account.label;
-    if (account.credits && Number.isFinite(account.credits.total)) {
-      title = t("acct.choiceCredits", { label: title, credits: account.credits.total.toLocaleString() });
-    }
-    var option = el("option", null, title);
-    option.value = account.id;
-    picker.appendChild(option);
-  });
-  if (preferred && !selectable.some(function (account) { return account.id === preferred; })) {
-    var missing = el("option", null, t("acct.unavailable"));
-    missing.value = preferred;
-    picker.appendChild(missing);
-  }
-  picker.value = preferred;
-  picker.disabled = busy !== null || (selectable.length === 0 && preferred === "");
-  picker.addEventListener("change", function () { setPreferredAccount(picker.value); });
-  choice.appendChild(label);
-  choice.appendChild(picker);
-  choice.appendChild(distributionControl("workbuddy", accounts));
-  host.appendChild(choice);
+  var preferred = state?.preferredAccountIds?.[activeRegion] || "";
+  host.appendChild(accountPicker("workbuddy", accounts, "accountChoice", preferred, setPreferredAccount));
   if (accounts.length === 0) {
     var empty = el("div", "empty");
     if (!sourceOn("workbuddy")) {
@@ -3009,27 +3476,17 @@ function accountCard(account) {
   return card;
 }
 
-/**
- * One account's credits: a head that keeps the total, a body that lists every
- * pool with its own expiry, collapsed until asked for.
- *
- * A pool usually holds several accounts and each one carries a handful of
- * packages, so an always-open list pushes the second account off the screen for
- * numbers nobody reads twice. The header keeps what the eye wants — the total —
- * and the rest waits behind it. The open set lives in `openCredits`, keyed by
- * whatever identifies the account: a pool's id, or a source row's own key.
- *
- * A pool account and a source account read the same, so both come through here.
- * Two differences are passed in rather than branched on: the floor input is a
- * pool setting a source account does not have, and a pool hides a pack that has
- * nothing left in it while a source account shows every pool the route named —
- * Qoder's plan on a free account is 0/0, and that row is the one that says it
- * never expires.
- */
+function setCreditsOpen(wrap, key, shown) {
+  openCredits[key] = shown;
+  wrap.classList.toggle("open", shown);
+  var head = wrap.querySelector(".credits-head");
+  head.setAttribute("aria-expanded", shown ? "true" : "false");
+  head.title = shown ? t("credits.collapse") : t("credits.expand");
+  wrap.querySelector(".credits-body").hidden = !shown;
+}
+
 function creditsBlock(credits, key, options) {
   var settings = options || {};
-  var open = openCredits[key] === true;
-  var wrap = el("div", "credits" + (open ? " open" : ""));
 
   // Same rule as the upstream parser: a pack with nothing left in it is not
   // shown and not counted. `remain`, not `size` — a drained 50-credit month has
@@ -3038,20 +3495,23 @@ function creditsBlock(credits, key, options) {
     return settings.keepEmpty === true || !(typeof pack.remain === "number" && pack.remain <= 0);
   });
 
-  var head = el("button", "credits-head");
-  head.type = "button";
-  head.id = "credits-" + key;
-  head.setAttribute("aria-expanded", open ? "true" : "false");
-  head.title = open ? t("credits.collapse") : t("credits.expand");
+  var expandable = packages.length > 0 || settings.floor || credits.expiringSoon > 0;
+  var open = expandable && openCredits[key] === true;
+  var wrap = el("div", "credits" + (open ? " open" : ""));
+  if (settings.controls) wrap.classList.add("credits-inline");
+  var head = expandable ? el("button", "credits-head") : el("div", "credits-head static");
   head.appendChild(el("span", "card-title", t("credits.title")));
   if (typeof credits.total === "number") {
     head.appendChild(el("span", "credit-total", formatCredits(credits.total)));
+  } else if (!expandable || settings.controls) {
+    head.appendChild(el("span", "muted", t("source.quotaUnknown")));
   }
   var nearestExpiry = typeof credits.nearestExpiryMs === "number" && credits.nearestExpiryMs > Date.now()
     ? credits.nearestExpiryMs
     : null;
   for (var packageIndex = 0; packageIndex < packages.length; packageIndex += 1) {
     var pack = packages[packageIndex];
+    if (pack.limit || pack.remain === 0) continue;
     var packExpiry = typeof pack.expiresAtMs === "number" && pack.expiresAtMs > Date.now() ? pack.expiresAtMs : null;
     if (packExpiry && (nearestExpiry === null || packExpiry < nearestExpiry)) nearestExpiry = packExpiry;
   }
@@ -3060,8 +3520,9 @@ function creditsBlock(credits, key, options) {
     head.appendChild(el("span", "credit-expiry ic-calendar" + (expirySoon ? " soon" : ""),
       t("credits.expiresAt", { date: formatDayStamp(nearestExpiry) })));
   }
-  if (packages.length > 0) {
-    head.appendChild(el("span", "count-chip ic-coins", String(packages.length)));
+  var points = packages.filter(function (pack) { return !pack.limit; });
+  if (points.length > 0) {
+    head.appendChild(el("span", "count-chip ic-coins", String(points.length)));
   }
   if (settings.floor) {
     var reserve = num(settings.floor.creditReserve, 0);
@@ -3069,27 +3530,32 @@ function creditsBlock(credits, key, options) {
       head.appendChild(el("span", "badge keep", t("credits.keepBadge", { credits: reserve.toLocaleString() })));
     }
   }
-  head.appendChild(el("span", "caret", "›"));
   wrap.appendChild(head);
+  if (settings.controls) wrap.appendChild(settings.controls);
+  if (!expandable) return wrap;
+  head.type = "button";
+  head.id = "credits-" + key;
+  head.setAttribute("aria-expanded", open ? "true" : "false");
+  head.title = open ? t("credits.collapse") : t("credits.expand");
+  head.appendChild(el("span", "caret", "›"));
 
   head.addEventListener("click", function () {
     // Toggled in place, not repainted: a rebuild removes the very button the
     // click used, and the page then forgets where it was scrolled to — the
     // accounts column has no scroller of its own. The state is read back on
     // every click, because this handler outlives the render that built it.
-    var shown = openCredits[key] !== true;
-    openCredits[key] = shown;
-    wrap.className = "credits" + (shown ? " open" : "");
-    head.setAttribute("aria-expanded", shown ? "true" : "false");
-    head.title = shown ? t("credits.collapse") : t("credits.expand");
-    body.hidden = !shown;
+    setCreditsOpen(wrap, key, body.hidden);
   });
   var body = el("div", "credits-body");
   body.hidden = !open;
-  packages.forEach(function (pack) { body.appendChild(packRow(pack)); });
+  points.forEach(function (pack) { body.appendChild(packRow(pack, !!settings.controls)); });
   if (typeof credits.expiringSoon === "number" && credits.expiringSoon > 0) {
     body.appendChild(el("div", "hint warn",
-      t("credits.expiringSoon", { amount: credits.expiringSoon.toLocaleString() })));
+      t("credits.expiringSoon", { amount: formatCredits(credits.expiringSoon) })));
+  }
+  if (points.length < packages.length) {
+    body.appendChild(el("div", "limit-title", t("credits.limits")));
+    packages.forEach(function (pack) { if (pack.limit) body.appendChild(packRow(pack, true)); });
   }
   // The floor is an account setting, not a package detail, so it stays available
   // even when the billing read came back empty.
@@ -3125,19 +3591,22 @@ function reserveRow(account) {
   button.type = "button";
   button.id = "reserve-save-" + account.id;
 
-  var parsed = Number(input.value);
-  var next = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
-  var dirty = next !== saved;
-  button.disabled = busy !== null || !dirty;
+  var next;
+  function updateSave() {
+    next = /^\d+$/.test(input.value) ? Number(input.value) : NaN;
+    button.disabled = busy !== null || !Number.isSafeInteger(next) || next === saved;
+  }
+  function save() {
+    if (!button.disabled) setCreditReserve(account.id, next);
+  }
+  updateSave();
   input.addEventListener("input", function () {
     reserveDrafts[account.id] = input.value;
-    var value = Number(input.value);
-    next = Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
-    button.disabled = busy !== null || next === saved;
+    updateSave();
   });
-  button.addEventListener("click", function () { setCreditReserve(account.id, next); });
+  button.addEventListener("click", save);
   input.addEventListener("keydown", function (event) {
-    if (event.key === "Enter" && !button.disabled) setCreditReserve(account.id, next);
+    if (event.key === "Enter") save();
   });
 
   wrap.appendChild(label);
@@ -3149,15 +3618,17 @@ function reserveRow(account) {
 }
 
 /** One package line: name, remaining/size, and when it refreshes or expires. */
-function packRow(pack) {
+function packRow(pack, detailed) {
   var row = el("div", "pack");
-  // A pool the upstream does not name arrives as a locale key instead of a
-  // name, so the row still reads in the reader's language.
-  row.appendChild(el("span", "pack-name", pack.nameKey === undefined ? (pack.packageName || "—") : t(pack.nameKey)));
-  var remain = pack.remain === undefined ? "?" : String(pack.remain);
-  var size = pack.size === undefined ? "?" : String(pack.size);
-  row.appendChild(el("span", "pack-num", t("credits.package", { remain: remain, size: size })));
-  row.appendChild(packWhen(pack));
+  var name = doubaoPanelLabel(pack.nameKey === undefined ? pack.packageName : t(pack.nameKey));
+  var category = doubaoPanelLabel(pack.category);
+  var title = el("span", "pack-name");
+  if (category && category !== name) title.appendChild(el("span", "pack-category", category));
+  title.append(name || "—");
+  var amount = formatCredits(pack.remain);
+  if (pack.unit === "%") amount += "%";
+  else if (pack.size !== undefined) amount = t("credits.package", { remain: amount, size: formatCredits(pack.size) });
+  row.append(title, el("span", "pack-num", amount), packWhen(pack, detailed));
   return row;
 }
 
@@ -3168,7 +3639,11 @@ function packRow(pack) {
 var PACK_SOON_MS = 3 * 24 * 60 * 60 * 1000;
 
 /** The package expiry or renewal date reported by the upstream. */
-function packWhen(pack) {
+function packWhen(pack, detailed) {
+  if (!pack.monthly && pack.refreshAtMs > 0) {
+    var time = formatDayStamp(pack.refreshAtMs) + " " + formatStamp(pack.refreshAtMs);
+    return el("span", "pack-when", t(detailed ? "credits.resetsAt" : "credits.refreshAt", { time: time }));
+  }
   if (pack.monthly === true) {
     if (typeof pack.refreshAtMs !== "number" || pack.refreshAtMs <= 0) {
       return el("span", "pack-when", t("credits.monthly"));
@@ -3176,12 +3651,12 @@ function packWhen(pack) {
     return el("span", "pack-when", t("credits.refreshAt", { time: formatDayStamp(pack.refreshAtMs) }));
   }
   if (pack.neverExpires === true) return el("span", "pack-when", t("credits.noExpiry"));
-  if (typeof pack.expiresAtMs !== "number" || pack.expiresAtMs <= 0) return el("span", "pack-when", "");
+  if (typeof pack.expiresAtMs !== "number" || pack.expiresAtMs <= 0) return el("span", "pack-when", detailed ? "—" : "");
   // Same lower bound as the round above: an expiry already in the past is not
   // "soon", it is spent, and without this a stale row kept its warning badge.
   var soon = pack.expiresAtMs > Date.now() && pack.expiresAtMs - Date.now() < PACK_SOON_MS;
   return el("span", soon ? "pack-when pack-soon" : "pack-when", t("credits.expiresAt", {
-    date: formatDayStamp(pack.expiresAtMs),
+    date: formatDayStamp(pack.expiresAtMs) + (detailed ? " " + formatStamp(pack.expiresAtMs) : ""),
   }));
 }
 
@@ -3215,7 +3690,7 @@ function checkinBlock(account) {
   var busyHere = checkinBusy === account.id;
   // Upstream ships the button's own label when the campaign renames it.
   var idleLabel = checkin.todayCheckedIn ? t("btn.checkinDone") : t("btn.checkin");
-  var button = el("button", "small " + (checkin.todayCheckedIn ? "ic-check" : "primary ic-calendar") + (busyHere ? " is-busy" : ""), busyHere ? t("checkin.claiming") : idleLabel);
+  var button = el("button", "small " + (busyHere ? "primary is-busy" : checkin.todayCheckedIn ? "ic-check" : "primary ic-calendar"), busyHere ? t("checkin.claiming") : idleLabel);
   if (checkin.todayCheckedIn) iconLabel(button, idleLabel);
   button.type = "button";
   button.id = "checkin-" + sourceCheckinKey("workbuddy", account);
@@ -3223,7 +3698,7 @@ function checkinBlock(account) {
   // A whole-pool claim is in flight: this account is covered by it, so the
   // per-account button must not fire a second claim.
   button.disabled = checkin.todayCheckedIn || busyHere || busy !== null || checkinBusy !== null;
-  button.addEventListener("click", function () { claimCheckin(account.id); });
+  button.addEventListener("click", function () { claimCheckin(account.id, button); });
   wrap.appendChild(button);
 
   if (checkin.todayCheckedIn && checkin.todayCredit > 0) {
@@ -3365,52 +3840,25 @@ function pageScrollTo(top) {
   if (root) root.scrollTop = top;
 }
 
-/**
- * The roster view: one checkbox per model, the host's own layout.
- *
- * The heading carries a select-all box (indeterminate while only some rows are
- * ticked), the fetch button - the pool only, because a scan is what re-reads
- * its catalog - and a search restricted to id / name / alias.
- */
-function renderModels() {
-  var page = modelPage();
+function renderModels(page = modelPage()) {
   var list = page.list;
-  // The draft is keyed on the gateway and the exact set of ids it was built
-  // from: the first render runs before any state has arrived, and a catalog
-  // that gains or loses a model has to rebuild it, while a plain refresh of
-  // the same list leaves the user's unsaved edits alone. Each page keeps its
-  // own slot, so looking at another region and coming back returns to the ticks
-  // that were left there rather than to the saved selection.
-  var key = page.source + "\u0000" + page.key + "\u0000"
-    + list.map(function (model) { return model.id; }).sort().join("\u0000");
-  var slot = page.source + "\u0000" + page.key;
-  if (drafts[slot] === undefined) {
-    drafts[slot] = { key: key, draft: draftFor(list, page.selection) };
-  } else if (drafts[slot].key !== key) {
-    // The roster changed under an open draft (a catalog refresh, a fetch): keep
-    // the user's unsaved ticks and overrides for every id that survived, and
-    // start newly listed ids from the saved selection. Replacing the whole
-    // draft silently discarded edits the savebar was still offering to save.
-    var fresh = draftFor(list, page.selection);
-    Object.keys(fresh).forEach(function (id) {
-      if (Object.prototype.hasOwnProperty.call(drafts[slot].draft, id)) fresh[id] = drafts[slot].draft[id];
-    });
-    drafts[slot] = { key: key, draft: fresh };
+  var previousSlot = draftSlot;
+  draftSlot = page.source + "\u0000" + page.key;
+  var previous = drafts[draftSlot];
+  if (!previous || previous.revision !== stateRevision) {
+    drafts[draftSlot] = { revision: stateRevision, draft: draftFor(list, page.selection, previous?.draft) };
   }
-  draft = drafts[slot].draft;
-  draftSlot = slot;
-  // Every render, not only a key change: the ceilings can shrink while the model
-  // ids stay the same - one directory function failing is enough - and a draft is
-  // allowed to outlive that. Idempotent, and it keeps what the field shows equal to
-  // what the host would accept.
-  list.forEach(function (model) {
-    if (draft[model.id] !== undefined) reclampEntry(draft[model.id], model);
-  });
+  draft = drafts[draftSlot].draft;
 
   $("modelListTitle").textContent = page.label;
-  show($("modelFetchBtn"), page.source === "workbuddy");
-  iconLabel($("modelFetchBtn"), busy === "fetch" ? t("models.modelsLoading") : t("models.fetchModelList"));
-  $("modelFetchBtn").disabled = busy !== null;
+  var doubao = page.source === "doubao";
+  var fetching = doubao ? busy === "fetch-doubao" : busy === "fetch";
+  var fetchButton = $("modelFetchBtn");
+  show(fetchButton, page.source === "workbuddy" || doubao);
+  iconLabel(fetchButton, t(fetching ? "models.modelsLoading" : doubao ? "doubao.refreshModels" : "models.fetchModelList"));
+  fetchButton.classList.toggle("ic-download", !fetching);
+  fetchButton.classList.toggle("is-busy", fetching);
+  fetchButton.disabled = busy !== null || fetching || (doubao && (!sourceOn("doubao") || !state?.doubao?.activeAccountId));
   $("modelSearch").placeholder = t("models.searchModel");
   // A placeholder is not an accessible name: it disappears as soon as the box
   // has text in it, so the field announced itself as an unlabelled search.
@@ -3422,6 +3870,7 @@ function renderModels() {
   var published = publishedModels(list, page.cap);
   paintPageHint(page, published);
 
+  var shown = list.filter(function (model) { return matchesModelSearch(model, filter); });
   if (list.length === 0) {
     // A <ul> whose only child is a <div> is an empty list to a screen reader,
     // and the empty state sits 40px in because the list indentation applies to
@@ -3429,27 +3878,15 @@ function renderModels() {
     host.appendChild(regionParked(page.source, page.region)
       ? parkedRegionBlock(page.source, page.region, "li")
       : el("li", "empty", state === null ? t("state.loading") : emptyRosterText(page)));
-    $("modelSelectAll").checked = false;
-    $("modelSelectAll").indeterminate = false;
-    $("modelSelectAll").disabled = true;
-    restorePlace(host, keep);
-    renderChosen();
-    return;
+  } else if (shown.length === 0) {
+    host.appendChild(el("li", "empty", t("models.noMatch")));
   }
-
-  var shown = list.filter(function (model) {
-    if (!filter) return true;
-    return String(model.id).toLowerCase().indexOf(filter) >= 0
-      || String(model.name).toLowerCase().indexOf(filter) >= 0
-      || String(model.alias || "").toLowerCase().indexOf(filter) >= 0;
-  });
-  if (shown.length === 0) host.appendChild(el("li", "empty", t("models.noMatch")));
 
   // The header box reflects the visible rows, matching the host: clearing the
   // search and ticking the box selects everything, filtering narrows it.
   var shownEnabled = shown.filter(function (model) { return draft[model.id] && draft[model.id].enabled; }).length;
   var selectAll = $("modelSelectAll");
-  selectAll.disabled = busy !== null;
+  selectAll.disabled = busy !== null || shown.length === 0;
   selectAll.checked = shown.length > 0 && shownEnabled === shown.length;
   selectAll.indeterminate = shownEnabled > 0 && shownEnabled < shown.length;
   selectAll.title = selectAll.checked ? t("models.deselectAll") : t("models.selectAll");
@@ -3457,13 +3894,20 @@ function renderModels() {
 
   shown.forEach(function (model) { host.appendChild(modelListRow(model, published)); });
   restorePlace(host, keep);
-  renderChosen();
+  renderChosen(list, previousSlot === draftSlot);
 }
 
-/** What an empty roster says, which is not the same for all three sources. */
 function emptyRosterText(page) {
+  if (page.source === "doubao") {
+    var info = state.doubao || {};
+    if (!sourceOn("doubao")) return t("doubao.off");
+    if (busy === "fetch-doubao") return t("models.modelsLoading");
+    if (!info.accounts?.length) return t("doubao.needsLogin");
+    if (!info.activeAccountId) return t("doubao.chooseAccountStatus");
+    return page.error ? t("models.noDirectory") : t("doubao.modelsEmpty");
+  }
   if (!sourceOn(page.source)) {
-  return t(page.source === "workbuddy" ? "pool.sourceOff" : SOURCE_SECTIONS[page.source].off);
+    return t(page.source === "workbuddy" ? "pool.sourceOff" : SOURCE_SECTIONS[page.source].off);
   }
   if (page.source === "workbuddy") return t("models.empty");
   // An empty roster that carries a directory error is a failed read, not a
@@ -3481,7 +3925,7 @@ function paintPageHint(page, published) {
   if (page.error !== "") {
     hint.className = "hint warn";
     hint.textContent = page.error;
-  } else if (page.cap > 0 && Object.keys(published).length >= page.cap) {
+  } else if (page.cap > 0 && published.size >= page.cap) {
     hint.className = "hint";
     hint.textContent = t("models.cappedHint", { count: page.cap });
   } else {
@@ -3492,14 +3936,10 @@ function paintPageHint(page, published) {
 
 /** The ids the desktop will really list: the ticked ones, in roster order, capped. */
 function publishedModels(list, cap) {
-  var out = Object.create(null);
-  var count = 0;
-  for (var i = 0; i < list.length && (cap <= 0 || count < cap); i += 1) {
-    var entry = draft[list[i].id];
-    if (entry && entry.enabled) {
-      out[list[i].id] = true;
-      count += 1;
-    }
+  var out = new Set();
+  for (var model of list) {
+    if (draft[model.id]?.enabled) out.add(model.id);
+    if (cap > 0 && out.size >= cap) break;
   }
   return out;
 }
@@ -3516,7 +3956,8 @@ function modelListRow(model, published) {
   // from the right column, which needs the id on the element.
   row.setAttribute("data-model-id", model.id);
   if (entry && entry.open === true) row.classList.add("is-editing");
-  var label = el("label", "row-label");
+  var display = modelDisplay(model) || model.id;
+  var label = el(entry.enabled ? "button" : "label", "row-label");
 
   var box = document.createElement("input");
   box.type = "checkbox";
@@ -3532,26 +3973,33 @@ function modelListRow(model, published) {
     if (!entry.enabled) closeSheetOf(model.id);
     renderModels();
   });
-  label.appendChild(box);
+  if (entry.enabled) {
+    box.setAttribute("aria-label", display);
+    row.appendChild(box);
+    label.type = "button";
+    label.disabled = box.disabled;
+    label.appendChild(el("span", "sr-only", t("models.modelConfigurations") + ": "));
+    label.addEventListener("click", function () { openModelSheet(model); });
+  } else {
+    label.appendChild(box);
+  }
 
   var copy = el("span", "row-copy");
   // The name only. Qoder's ids are internal codes (`qmodel_38max`) and the
   // others repeat the name, so a second column of text never told the user
   // anything the row did not already say.
-  var lead = el("span", "row-id", modelDisplay(model) || model.id);
-  lead.title = modelDisplay(model) || model.id;
+  var lead = el("span", "row-id", display);
+  lead.title = display;
   copy.appendChild(lead);
   label.appendChild(copy);
 
-  var limits = el("span", "row-limits",
-    formatTokens(effectiveWindow(model, entry)) + " · " + formatTokens(effectiveOutput(model, entry)));
-  label.appendChild(limits);
+  label.appendChild(el("span", "row-limits", modelLimits(model, entry)));
 
   var chips = tagOf(model);
   // A tick the desktop will never show is still a tick, so the row names the
   // reason instead of letting it look like a model that was dropped. An
   // unticked row is unpublished because it is unticked, not because of the cap.
-  if (entry.enabled && published[model.id] !== true) chips.push({ text: t("models.capped"), tone: "" });
+  if (entry.enabled && !published.has(model.id)) chips.push({ text: t("models.capped"), tone: "" });
   if (chips.length > 0) {
     var chipHost = el("span", "row-tags");
     chips.forEach(function (chip) {
@@ -3565,35 +4013,18 @@ function modelListRow(model, published) {
     label.appendChild(chipHost);
   }
 
-  // Only an enabled model has a sheet to open, which is what the second view is.
   if (entry.enabled) {
-    label.appendChild(el("span", "row-open-hint", "›"));
-    label.addEventListener("click", function (event) {
-      if (event.target instanceof HTMLInputElement) return;
-      // The row is a <label>, whose default activation would also flip the
-      // checkbox: opening the sheet must not simultaneously disable the model.
-      event.preventDefault();
-      openModelSheet(model.id);
-    });
+    var hint = el("span", "row-open-hint", "›");
+    hint.setAttribute("aria-hidden", "true");
+    label.appendChild(hint);
   }
 
   row.appendChild(label);
   return row;
 }
 
-/**
- * Take one model out of the open state, leaving any other sheet alone.
- *
- * The roster's mark is read from `entry.open` and the record a rebuilt draft
- * restores from is `selectedSheet`, so the two are always written together: a
- * gesture that cleared one and not the other left a row marked as being edited
- * while its sheet was already gone.
- */
 function closeSheetOf(id) {
-  var entry = draft[id];
-  if (!entry) return;
-  entry.open = false;
-  if (sheetIsOpen(id)) selectedSheet = null;
+  draft[id].open = false;
 }
 
 /**
@@ -3607,7 +4038,6 @@ function openSheetOf(id) {
   if (!entry) return;
   Object.keys(draft).forEach(closeSheetOf);
   entry.open = true;
-  selectedSheet = { key: currentModelKey(), id: id };
 }
 
 /**
@@ -3643,15 +4073,18 @@ function paintEditingRow() {
   }
 }
 
-/**
- * Open one model's sheet.
- *
- * Both columns stay on screen, so this only marks which model is expanded and
- * scrolls its row into view; nothing is hidden.
- */
-function openModelSheet(id) {
+function matchesModelSearch(model, filter) {
+  return !filter || [model.id, model.nativeName, model.name, model.alias].some(function (text) {
+    return text?.toLowerCase().includes(filter);
+  });
+}
+
+function openModelSheet(model) {
+  var id = model.id;
   var entry = draft[id];
   if (!entry || !entry.enabled) return;
+  var search = $("chosenSearch");
+  if (!matchesModelSearch(model, search.value.trim().toLowerCase())) search.value = "";
   openSheetOf(id);
   // Both columns: the left one is what draws the editing marker.
   renderModels();
@@ -3669,43 +4102,45 @@ function openModelSheet(id) {
 }
 
 /** The sheet view: every enabled model's editor, the selected one expanded. */
-function renderChosen() {
+function renderChosen(list = modelPage().list, samePage = true) {
   $("modelEditTitle").textContent = t("models.modelConfigurations");
   $("chosenSearch").placeholder = t("models.searchChosen");
   $("chosenSearch").setAttribute("aria-label", t("models.searchChosen"));
 
-  var page = modelPage();
-  var list = page.list;
-  renderSaveBar(isDirty(list, page.selection));
+  var updateSaveBar = paintSaveBar.bind(null, list);
+  updateSaveBar();
   var chosen = list.filter(function (model) { return draft[model.id] && draft[model.id].enabled; });
   $("modelEditCount").textContent = String(chosen.length);
 
   var host = $("chosen");
   var keep = placeOf(host);
-  clear(host);
-  if (chosen.length === 0) {
-    host.appendChild(el("div", "empty", t("models.noModelsChosen")));
-    restorePlace(host, keep);
-    return;
+  var active = document.activeElement;
+  var removeAt = -1;
+  if (keep.place && active.classList.contains("chosen-remove")) {
+    if (samePage) removeAt = Array.prototype.indexOf.call(host.querySelectorAll(".chosen-remove"), active);
+    else keep.place = null;
   }
+  clear(host);
 
   var filter = $("chosenSearch").value.trim().toLowerCase();
-  var shown = chosen.filter(function (model) {
-    if (!filter) return true;
-    return String(model.id).toLowerCase().indexOf(filter) >= 0
-      || String(modelDisplay(model)).toLowerCase().indexOf(filter) >= 0;
-  });
+  var shown = chosen.filter(function (model) { return matchesModelSearch(model, filter); });
   if (shown.length === 0) {
-    host.appendChild(el("div", "empty", t("models.noChosenMatch")));
+    var empty = chosen.length === 0;
+    host.appendChild(el("div", "empty", t(empty ? "models.noModelsChosen" : "models.noChosenMatch")));
     restorePlace(host, keep);
+    if (keep.place) $(empty ? "modelSearch" : "chosenSearch").focus({ preventScroll: true });
     return;
   }
 
   var host_ul = el("ul", "chosen-list");
-  shown.forEach(function (model) { host_ul.appendChild(modelSheetRow(model)); });
+  shown.forEach(function (model) { host_ul.appendChild(modelSheetRow(model, active, updateSaveBar)); });
   host.appendChild(host_ul);
   if (busy !== null) {
     host.querySelectorAll("input, select, button").forEach(function (control) { control.disabled = true; });
+  }
+  if (removeAt >= 0 && !locateControl(host, keep.place)) {
+    var buttons = host.querySelectorAll(".chosen-remove:enabled");
+    if (buttons.length) keep.place.id = buttons[Math.min(removeAt, buttons.length - 1)].id;
   }
   restorePlace(host, keep);
 }
@@ -3717,7 +4152,7 @@ function modelDisplay(model) {
 }
 
 /** One model's sheet row: summary line plus the collapsible field body. */
-function modelSheetRow(model) {
+function modelSheetRow(model, active, updateSaveBar) {
   var entry = draft[model.id];
   var expanded = entry.open === true;
   var row = el("li", "chosen-row");
@@ -3730,11 +4165,12 @@ function modelSheetRow(model) {
   var headId = el("span", "chosen-id", display);
   headId.title = display;
   head.appendChild(headId);
-  head.appendChild(el("span", "chosen-limits",
-    formatTokens(effectiveWindow(model, entry)) + " · " + formatTokens(effectiveOutput(model, entry))));
+  head.appendChild(el("span", "chosen-limits", modelLimits(model, entry)));
 
   var advanced = el("button", expanded ? "chosen-advanced on" : "chosen-advanced", t("models.advanced"));
   advanced.type = "button";
+  advanced.id = "model-advanced-" + model.id;
+  advanced.setAttribute("aria-label", advanced.textContent + ": " + display);
   advanced.setAttribute("aria-expanded", expanded ? "true" : "false");
   advanced.addEventListener("click", function () {
     toggleModelSheet(model.id);
@@ -3743,8 +4179,9 @@ function modelSheetRow(model) {
 
   var remove = el("button", "chosen-remove", "×");
   remove.type = "button";
+  remove.id = "model-remove-" + model.id;
   remove.title = t("models.removeModel");
-  remove.setAttribute("aria-label", t("models.removeModel"));
+  remove.setAttribute("aria-label", remove.title + ": " + display);
   remove.addEventListener("click", function () {
     entry.enabled = false;
     // Removing the model being edited returns to the roster.
@@ -3755,27 +4192,8 @@ function modelSheetRow(model) {
   row.appendChild(head);
 
   if (!expanded) return row;
-  row.appendChild(modelSheetBody(model, entry));
+  row.appendChild(modelSheetBody(model, entry, active, updateSaveBar));
   return row;
-}
-
-/**
- * The open model sheet: the gateway key it belongs to and the model id.
- *
- * Both, because model ids repeat across providers - `deepseek-v4.1-flash` is in
- * all three rosters - so an id alone carried the open sheet from WorkBuddy into
- * Trae's roster of the same name, pre-expanding a model the user never opened.
- */
-var selectedSheet = null;
-
-/** Whether the sheet for this gateway key and model id is the open one. */
-function sheetIsOpen(modelId) {
-  return selectedSheet !== null && selectedSheet.key === currentModelKey() && selectedSheet.id === modelId;
-}
-
-/** The gateway a model edit applies to: the source and the region it is showing. */
-function currentModelKey() {
-  return activeSource + ":" + activeRegionOf(activeSource);
 }
 
 /**
@@ -3783,114 +4201,79 @@ function currentModelKey() {
  * on the same ladder. Kept in this order: the chips render left to right.
  */
 var CONTEXT_WINDOW_PRESETS = [
-  { label: "128k", tokens: 128000 },
-  { label: "256k", tokens: 256000 },
-  { label: "312k", tokens: 312000 },
-  { label: "500k", tokens: 500000 },
-  { label: "1M", tokens: 1000000 },
+  { tokens: 128000 },
+  { tokens: 256000 },
+  { tokens: 312000 },
+  { tokens: 500000 },
+  { tokens: 1000000 },
 ];
 var MAX_OUTPUT_PRESETS = [
-  { label: "4k", tokens: 4000 },
-  { label: "8k", tokens: 8000 },
-  { label: "16k", tokens: 16000 },
-  { label: "32k", tokens: 32000 },
-  { label: "128k", tokens: 128000 },
+  { tokens: 4000 },
+  { tokens: 8000 },
+  { tokens: 16000 },
+  { tokens: 32000 },
+  { tokens: 128000 },
 ];
 /** Every level the host's reasoning menu can carry, in its own order. */
 var THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-/** A fresh editable draft built from the server's document for one region. */
-/**
- * A saved limit, kept inside the ceiling the row shows.
- *
- * The host sizes its budget from what the declaration says, and `src/host.ts`
- * clamps an override to the catalog's figure before publishing — so an override
- * stored above it (the catalog shrank after it was saved) is not what the model
- * runs at. Showing it verbatim puts a number in the field that the field's own
- * `max` then refuses to accept, and the panel reads as if the model has more
- * room than it has.
- */
 function withinCeiling(saved, ceiling) {
   if (typeof saved !== "number") return null;
   if (typeof ceiling !== "number" || ceiling <= 0) return saved;
   return Math.min(saved, ceiling);
 }
 
-/** A fresh editable draft built from the server's document for one region. */
-function draftFor(list, selection) {
-  var enabled = selection.enabledModelIds;
+var MODEL_OVERRIDE_FIELDS = Object.entries({
+  alias: "alias", window: "contextWindow", output: "maxOutputTokens",
+  images: "supportsImages", levels: "thinkingLevels", defaultLevel: "defaultThinkingLevel",
+});
+var MODEL_DRAFT_FIELDS = ["enabled", ...MODEL_OVERRIDE_FIELDS.map(function ([field]) { return field; })];
+
+function fieldEdited(entry, field, baseline = entry.saved) {
+  var value = entry[field];
+  var saved = baseline[field];
+  if (field === "alias") return value.trim() !== saved;
+  if (field === "levels") return value?.join(",") !== saved?.join(",");
+  return value !== saved;
+}
+
+function draftFor(list, selection, previous) {
+  var enabled = selection.enabledModelIds && new Set(selection.enabledModelIds);
   var overrides = selection.overrides || {};
-  var out = Object.create(null);
+  // A loading or partial roster can temporarily omit a model with pending edits.
+  var out = previous || Object.create(null);
   list.forEach(function (model) {
-    var saved = overrides[model.id] || {};
-    out[model.id] = {
-      enabled: enabled === undefined || enabled.indexOf(model.id) >= 0,
-      // An absent field means "follow the catalog", which the editor shows as
-      // the untouched state rather than a value of its own.
-      alias: typeof saved.alias === "string" ? saved.alias : "",
-      window: withinCeiling(saved.contextWindow, windowCeiling(model)),
-      output: withinCeiling(saved.maxOutputTokens, outputCeilingFor(model, withinCeiling(saved.contextWindow, windowCeiling(model)))),
-      // Nothing is on hold in a draft built from what is stored: the stored figure
-      // is already the ceiling the host kept, so there is no wider number to
-      // replay.
-      windowHeld: null,
-      outputHeld: null,
-      images: typeof saved.supportsImages === "boolean" ? saved.supportsImages : null,
-      levels: Array.isArray(saved.thinkingLevels) ? saved.thinkingLevels.slice() : null,
-      defaultLevel: typeof saved.defaultThinkingLevel === "string" ? saved.defaultThinkingLevel : null,
-      open: false,
+    var override = overrides[model.id] || {};
+    var saved = {
+      enabled: !enabled || enabled.has(model.id),
+      alias: typeof override.alias === "string" ? override.alias : "",
+      window: typeof override.contextWindow === "number" ? override.contextWindow : null,
+      output: typeof override.maxOutputTokens === "number" ? override.maxOutputTokens : null,
+      images: typeof override.supportsImages === "boolean" ? override.supportsImages : null,
+      levels: Array.isArray(override.thinkingLevels) ? override.thinkingLevels : null,
+      defaultLevel: typeof override.defaultThinkingLevel === "string" ? override.defaultThinkingLevel : null,
     };
+    var entry = { ...saved, saved: saved, open: false };
+    var prior = out[model.id];
+    if (prior) {
+      MODEL_DRAFT_FIELDS.forEach(function (field) {
+        var typing = prior[field + "Edit"];
+        if (!typing && !fieldEdited(prior, field)) return;
+        var changed = fieldEdited(entry, field, prior.saved);
+        entry[field] = prior[field];
+        // Polling must not move the starting value of an edit past a conflicting save.
+        if (changed && (typing || fieldEdited(entry, field))) {
+          saved[field] = prior.saved[field];
+          entry.conflict = true;
+        }
+      });
+      entry.windowEdit = prior.windowEdit;
+      entry.outputEdit = prior.outputEdit;
+      entry.open = prior.open && entry.enabled;
+    }
+    out[model.id] = entry;
   });
-  // The sheet reopens on whatever it was showing, when that model still exists
-  // and still belongs to this gateway.
-  if (selectedSheet !== null && selectedSheet.key === currentModelKey() && out[selectedSheet.id]) {
-    out[selectedSheet.id].open = true;
-  }
   return out;
-}
-
-/**
- * Bring one draft entry back inside the ceilings its model states now.
- *
- * A draft outlives a roster refresh, and a refresh is allowed to lose a Max tier:
- * a window that was legal when the user typed it is then above the field's own
- * `max`, which reads as an edit nobody made and lights the save bar.
- */
-function reclampEntry(entry, model) {
-  var ceiling = windowCeiling(model);
-  // A window the ceiling no longer reaches is set aside rather than dropped, for
-  // the same reason `clampOutput` holds the output: a directory read that loses a
-  // Max tier is ordinary, and the window coming back must not need the user to
-  // retype it. The held figure is only replayed while the ceiling still allows it.
-  var windowBefore = entry.window;
-  entry.window = withinCeiling(entry.window, ceiling);
-  if (entry.window !== windowBefore) {
-    if (typeof entry.windowHeld !== "number") entry.windowHeld = windowBefore;
-  } else if (typeof entry.windowHeld === "number" && entry.windowHeld <= ceiling) {
-    entry.window = entry.windowHeld;
-    entry.windowHeld = null;
-  }
-  // `null` means "follow the catalog", which is the model's DEFAULT window - not
-  // the ceiling. Handing the ceiling over would clamp the output to the Max tier's
-  // smaller budget while the field is still showing the default window.
-  //
-  // Through `clampOutput` rather than a bare `withinCeiling`, so the output is
-  // held the same way: a refresh that lowers the ceiling must not cut the draft's
-  // budget with no user action, which would read as an unsaved edit against the
-  // stored figure and let one unrelated save write the smaller number down.
-  clampOutput(model, entry);
-  // Half-typed text does not survive a ceiling that no longer admits it. Left in
-  // place it became the field's value beside a `max` that now refuses it - the one
-  // state the clamp above exists to prevent.
-  var outputLimit = outputCeilingFor(model, entry.window);
-  if (entry.windowText != null && !(Number(entry.windowText) > 0 && Number(entry.windowText) <= ceiling)) entry.windowText = null;
-  if (entry.outputText != null && !(Number(entry.outputText) > 0 && Number(entry.outputText) <= outputLimit)) entry.outputText = null;
-  return entry;
-}
-
-/** Say why a token figure was refused, naming the ceiling that applied. */
-function overCeilingNotice(limit) {
-  note(t("models.overCeiling", { limit: String(limit) }));
 }
 
 /**
@@ -3907,129 +4290,61 @@ function windowCeiling(model) {
 }
 
 /** The highest output budget the model grants at the window the draft is using. */
-function outputCeilingFor(model, window) {
-  // A model that states a smaller budget through the function serving its Max
-  // tier only grants it there, so a draft reaching above the default window has
-  // to measure against that one instead of the default tier's figure.
-  var at = model.maxOutputAtCeiling;
-  var dev = model.nativeContextWindow;
-  var ceiling = windowCeiling(model);
-  var wanted = typeof window === "number" ? window : dev;
-  if (typeof at === "number" && at > 0 && typeof dev === "number" && typeof ceiling === "number" && wanted > dev) {
-    return Math.min(at, model.nativeMaxOutputTokens);
-  }
-  return model.nativeMaxOutputTokens;
-}
-
 function outputCeiling(model, entry) {
-  return outputCeilingFor(model, effectiveWindow(model, entry));
+  if (model.outputBudgetCeiling) return model.outputBudgetCeiling;
+  if (!model.outputTiers) return model.nativeMaxOutputTokens;
+  var size = effectiveWindow(model, entry);
+  return model.outputTiers.find(function (tier) { return size <= tier.contextWindow; }).maxTokens;
 }
 
-/**
- * Keep the draft's output inside the ceiling its window allows.
- *
- * A window change can lower that ceiling (the Max-tier function states a smaller
- * budget), and a field left holding a bigger number would show a value its own
- * `max` refuses - the declaration would then be clamped silently instead of the
- * editor saying so.
- *
- * The figure the clamp replaced is held rather than dropped. Reaching for the Max
- * tier and coming back is one gesture each way, and without the hold the return
- * leg kept the narrower figure: saving then wrote it down, permanently cutting the
- * model's default budget in half over a trip the user had undone. `outputHeld` is
- * cleared the moment the user states an output of their own, which is what makes
- * the restore safe - it only ever replays a number the user chose at a window that
- * still grants it.
- */
-function clampOutput(model, entry) {
-  var ceiling = outputCeilingFor(model, entry.window === null ? model.nativeContextWindow : entry.window);
-  if (typeof entry.output === "number") {
-    if (entry.output > ceiling) {
-      if (typeof entry.outputHeld !== "number") entry.outputHeld = entry.output;
-      entry.output = ceiling;
-    } else if (typeof entry.outputHeld === "number" && entry.outputHeld <= ceiling) {
-      entry.output = entry.outputHeld;
-      entry.outputHeld = null;
-    }
-  }
-  return ceiling;
-}
-
-/** The window a model currently advertises, override first. */
+// Keep the requested budget in the draft and derive the active limits from the menu.
 function effectiveWindow(model, entry) {
-  return entry.window === null ? model.nativeContextWindow : entry.window;
+  return withinCeiling(entry.window, windowCeiling(model)) ?? model.nativeContextWindow;
+}
+// Only the editable prompt budget has a default below its ceiling.
+function defaultOutput(model, ceiling) {
+  return model.outputBudgetCeiling ? Math.min(model.nativeMaxOutputTokens, ceiling) : ceiling;
 }
 function effectiveOutput(model, entry) {
-  // Never above the ceiling the chosen window allows: a model whose Max-tier
-  // function states a smaller budget must not show the default tier's figure in
-  // a field whose own `max` is already that smaller one.
-  var value = entry.output === null ? model.nativeMaxOutputTokens : entry.output;
-  return Math.min(value, outputCeilingFor(model, effectiveWindow(model, entry)));
+  var ceiling = outputCeiling(model, entry);
+  return Math.min(entry.output ?? defaultOutput(model, ceiling), ceiling);
+}
+function modelLimits(model, entry) {
+  return formatTokens(effectiveWindow(model, entry)) + " · " + formatTokens(effectiveOutput(model, entry));
 }
 function effectiveImages(model, entry) {
   return entry.images === null ? model.nativeSupportsImages === true : entry.images;
 }
-/** The levels a model offers: the user's set, else the catalog's. */
-function effectiveLevels(model, entry) {
-  if (entry.levels !== null) return entry.levels;
-  return Array.isArray(model.nativeThinkingLevels) ? model.nativeThinkingLevels : [];
-}
 
-/** True when the draft differs from what the main process last reported. */
-function isDirty(list, selection) {
-  var enabled = selection.enabledModelIds;
-  var overrides = selection.overrides || {};
-  for (var i = 0; i < list.length; i += 1) {
-    var model = list[i];
-    var entry = draft[model.id];
-    if (!entry) continue;
-    if (entry.enabled !== (enabled === undefined || enabled.indexOf(model.id) >= 0)) return true;
-    var saved = overrides[model.id] || {};
-    if (entry.alias.trim() !== (typeof saved.alias === "string" ? saved.alias : "")) return true;
-    // Compared through the same clamp the draft was built with: a stored figure
-    // above the catalog's is not something the editor can show, so it must not
-    // read as an edit waiting to be saved either.
-    if (entry.window !== withinCeiling(saved.contextWindow, windowCeiling(model))) return true;
-    if (entry.output !== withinCeiling(saved.maxOutputTokens, outputCeilingFor(model, entry.window === null ? model.nativeContextWindow : entry.window))) return true;
-    if (entry.images !== (typeof saved.supportsImages === "boolean" ? saved.supportsImages : null)) return true;
-    if ((entry.levels === null ? null : entry.levels.join(","))
-      !== (Array.isArray(saved.thinkingLevels) ? saved.thinkingLevels.join(",") : null)) return true;
-    if (entry.defaultLevel !== (typeof saved.defaultThinkingLevel === "string" ? saved.defaultThinkingLevel : null)) return true;
-  }
-  return false;
-}
-
-/**
- * A preset chip row: the chip matching the current value is highlighted.
- *
- * `ceiling` drops the presets the model cannot take, so a chip can never offer a
- * figure the input beside it would reject. `defaultWindow` is the model's own
- * default tier, added alongside the ceiling: the fixed ladder has no rung at 200k
- * or 116k, so without these a model whose window sits between two rungs showed a
- * single chip well under what it accepts, which read as the pool holding the
- * model back. Both of a Max-capable model's windows end up offered.
- */
-function presetRow(presets, value, onPick, ceiling, defaultWindow) {
-  var wrap = el("div", "preset-row");
+// Include the model's default and ceiling when they fall between standard presets.
+function paintPresets(wrap, presets, value, onPick, ceiling, defaultWindow) {
   var limit = typeof ceiling === "number" && ceiling > 0 ? ceiling : Infinity;
   var chips = presets.filter(function (preset) { return preset.tokens <= limit; });
   var has = function (tokens) { return chips.some(function (chip) { return chip.tokens === tokens; }); };
-  // Lowercase the K to sit with the ladder's own labels; the M stays as is.
-  var label = function (tokens) { return formatTokens(tokens).replace(/K$/, "k"); };
-  // The model's own windows come first: its default tier, then its Max tier.
   [defaultWindow, limit].forEach(function (tokens) {
     if (!Number.isFinite(tokens) || tokens <= 0 || has(tokens)) return;
-    chips.push({ label: label(tokens), tokens: tokens });
+    chips.push({ tokens: tokens });
   });
   chips.sort(function (a, b) { return a.tokens - b.tokens; });
-  chips.forEach(function (preset) {
-    var chip = el("button", preset.tokens === value ? "preset active" : "preset", preset.label);
-    chip.type = "button";
-    chip.setAttribute("aria-pressed", preset.tokens === value ? "true" : "false");
-    chip.addEventListener("click", function () { onPick(preset.tokens); });
-    wrap.appendChild(chip);
+  // A field commits between pointerdown and click. Keep the pressed chip alive.
+  wrap.querySelectorAll("button").forEach(function (chip) {
+    if (!has(Number(chip.value))) chip.remove();
   });
-  return wrap;
+  var next = wrap.firstChild;
+  chips.forEach(function (preset) {
+    var chip = next;
+    if (chip && Number(chip.value) === preset.tokens) {
+      next = chip.nextSibling;
+    } else {
+      chip = el("button", "preset", formatTokens(preset.tokens));
+      chip.type = "button";
+      chip.value = String(preset.tokens);
+      chip.addEventListener("click", function () { onPick(preset.tokens); });
+      wrap.insertBefore(chip, next);
+    }
+    chip.classList.toggle("active", preset.tokens === value);
+    chip.setAttribute("aria-pressed", preset.tokens === value ? "true" : "false");
+  });
 }
 
 /** A labelled field with optional help available by pointer or keyboard. */
@@ -4061,105 +4376,99 @@ function checkRow(labelKey, checked, onChange) {
   return label;
 }
 
-/**
- * The editable fields of one model, as the host's sheet lays them out.
- *
- * Nothing here writes through: every control mutates the draft, and Save sends
- * the whole set. That is what makes the save bar meaningful and lets a field be
- * put back to "follow the catalog" by clearing it.
- */
-function modelSheetBody(model, entry) {
+// The sheet edits a draft. Saving sends the whole selection.
+function modelSheetBody(model, entry, active, updateSaveBar) {
   var body = el("div", "sheet-body");
 
+  // Number inputs expose no selection range. Reuse the focused node and bind it to the new draft.
+  function sheetInput(name) {
+    var id = "model-" + name + "-" + model.id;
+    var input = active?.id === id ? active : document.createElement("input");
+    input.id = id;
+    return input;
+  }
+
   // Alias
-  var aliasInput = document.createElement("input");
+  var aliasInput = sheetInput("alias");
   aliasInput.type = "text";
   aliasInput.className = "text-input";
   aliasInput.value = entry.alias;
   aliasInput.placeholder = t("models.aliasPlaceholder");
-  // `main.js` parseOverride() rejects a longer alias outright, and one bad
-  // alias voids the WHOLE selection — so cap the field here, where the user can
-  // see it, instead of letting them lose every model's edits at Save.
+  // An overlong alias makes the host reject the entire selection.
   aliasInput.maxLength = 120;
-  // The save bar tracks the draft, so typing an alias has to refresh it: an
-  // edit that never reveals Save would look like it was not recorded.
-  aliasInput.addEventListener("input", function () {
+  aliasInput.oninput = function () {
     entry.alias = aliasInput.value;
-    paintSaveBar();
-  });
+    updateSaveBar();
+  };
   body.appendChild(field("models.alias", "models.aliasHelp", aliasInput));
 
-  // Context window and max output, side by side on a wide enough panel.
-  // The ceiling is the model's own figure: the host sizes its context budget
-  // from whatever is declared, so a larger window claimed room the upstream does
-  // not have and the reply was compacted early.
-  var windowInput = numberInput(entry.windowText == null ? effectiveWindow(model, entry) : entry.windowText, function (next) {
-    // A value equal to the catalog's is stored as "no override", so the row
-    // keeps following the catalog instead of pinning today's number.
-    entry.window = next === model.nativeContextWindow ? null : next;
-    entry.windowText = null;
-    // The hold is what a clamp set aside; a number the user typed is the choice to
-    // keep, so replaying the hold on the next catalog refresh would replace it.
-    entry.windowHeld = null;
-    // Reaching for a wider window can lower the output ceiling, so a half-typed
-    // output is dropped rather than left showing a figure the new window refuses.
-    entry.outputText = null;
-    clampOutput(model, entry);
-    renderChosen();
-  }, windowCeiling(model), overCeilingNotice, function (text) { entry.windowText = text; }, effectiveWindow(model, entry));
+  function setWindow(tokens) {
+    entry.window = tokens === model.nativeContextWindow ? null : tokens;
+    entry.windowEdit = null;
+    paintLimits();
+  }
+  var windowSize = effectiveWindow(model, entry);
+  var windowCap = windowCeiling(model);
+  var windowInput = numberInput(sheetInput("window"), entry, "windowEdit", windowSize, windowCap, setWindow, updateSaveBar);
   var windowCol = field("models.window", "models.windowFollows", windowInput);
-  windowCol.insertBefore(presetRow(
-    CONTEXT_WINDOW_PRESETS,
-    effectiveWindow(model, entry),
-    function (tokens) {
-      entry.window = tokens === model.nativeContextWindow ? null : tokens;
-      entry.windowText = null;
-      entry.outputText = null;
-      // A number the user picked is the one to keep: replaying a hold from an
-      // earlier clamp would replace it on the next catalog refresh.
-      entry.windowHeld = null;
-      clampOutput(model, entry);
-      renderChosen();
-    },
-    windowCeiling(model),
-    model.nativeContextWindow,
-  ), windowInput);
+  var contextPresets = model.contextWindowOptions?.length ? model.contextWindowOptions : CONTEXT_WINDOW_PRESETS;
+  var windowPresets = el("div", "preset-row");
+  windowCol.insertBefore(windowPresets, windowInput);
 
-  // The output field's ceiling follows the window this draft asks for: a model
-  // whose Max function states a smaller budget only grants it above the default.
   var outputCap = outputCeiling(model, entry);
-  var outputInput = numberInput(entry.outputText == null ? effectiveOutput(model, entry) : entry.outputText, function (next) {
-    // Matching the ceiling at this window is stored as "no override", the same
-    // rule the window field follows, so the row keeps tracking the catalog. A
-    // number of the user's own also ends any hold from an earlier clamp: this is
-    // the choice to replay, not the one the clamp set aside.
-    entry.outputHeld = null;
-    entry.output = next === outputCap ? null : next;
-    renderChosen();
-  }, outputCap, overCeilingNotice, function (text) { entry.outputText = text; }, effectiveOutput(model, entry));
-  var outputCol = field("models.maxOutput", "models.outputHelp", outputInput);
-  outputCol.insertBefore(presetRow(
-    MAX_OUTPUT_PRESETS,
-    effectiveOutput(model, entry),
-    function (tokens) {
-      entry.outputHeld = null;
-      entry.outputText = null;
-      entry.output = tokens === outputCap ? null : tokens;
-      renderChosen();
-    },
-    outputCap,
-  ), outputInput);
+  var output = effectiveOutput(model, entry);
+  var outputDefault;
+  function setOutput(tokens) {
+    entry.outputEdit = null;
+    entry.output = tokens === outputDefault ? null : tokens;
+    paintLimits();
+  }
+  var outputInput = numberInput(sheetInput("output"), entry, "outputEdit", output, outputCap, setOutput, updateSaveBar);
+  var promptBudget = activeSource === "doubao";
+  var outputLabel = promptBudget ? "doubao.outputBudget" : "models.maxOutput";
+  var outputHelp = promptBudget ? "doubao.outputBudgetHelp" : "models.outputHelp";
+  var outputCol = field(outputLabel, outputHelp, outputInput);
+  var outputPresets = el("div", "preset-row");
+  outputCol.insertBefore(outputPresets, outputInput);
+
+  function paintLimits() {
+    // Removing the old sheet during a refresh can fire change on its input.
+    if (draft[model.id] !== entry) return;
+    windowSize = effectiveWindow(model, entry);
+    outputCap = outputCeiling(model, entry);
+    output = effectiveOutput(model, entry);
+    if (!entry.windowEdit) windowInput.defaultValue = windowInput.value = String(windowSize);
+    if (!entry.outputEdit) outputInput.defaultValue = outputInput.value = String(output);
+    outputInput.max = String(tokenLimit(outputCap));
+    paintChips();
+    var limits = modelLimits(model, entry);
+    document.querySelectorAll(".row-limits, .chosen-limits").forEach(function (node) {
+      if (node.closest("[data-model-id]").getAttribute("data-model-id") === model.id) node.textContent = limits;
+    });
+    updateSaveBar();
+  }
+
+  function paintChips() {
+    outputDefault = defaultOutput(model, outputCap);
+    paintPresets(windowPresets, contextPresets, windowSize, setWindow, windowCap, model.nativeContextWindow);
+    var presets = promptBudget ? MAX_OUTPUT_PRESETS.filter(function (chip) {
+      return chip.tokens !== Math.round(outputDefault / 1000) * 1000;
+    }) : MAX_OUTPUT_PRESETS;
+    paintPresets(outputPresets, presets, output, setOutput, promptBudget ? undefined : outputCap, outputDefault);
+  }
+  paintChips();
 
   var pair = el("div", "field-pair");
   pair.appendChild(windowCol);
   pair.appendChild(outputCol);
   body.appendChild(pair);
 
-  // Thinking levels: only a model whose catalog offers a reason menu gets the
-  // control. WorkBuddy reports its own table, and Trae and Qoder advertise
-  // theirs through the gateway, so the menu appears wherever the upstream
-  // actually offers levels and the save reaches the declaration.
-  var levels = effectiveLevels(model, entry);
+  // A partial menu limits the visible choices, but the draft can outlive it.
+  var nativeLevels = model.nativeThinkingLevels || [];
+  var available = activeSource === "workbuddy" ? THINKING_LEVELS : nativeLevels;
+  var selectedLevels = entry.levels ?? nativeLevels;
+  var levels = available.filter(function (level) { return selectedLevels.includes(level); });
+  if (levels.length === 0) levels = nativeLevels;
   if (levels.length > 0) {
     var levelsWrap = el("div", "field");
     var levelsHead = el("div", "field-head");
@@ -4170,25 +4479,24 @@ function modelSheetBody(model, entry) {
     var defaultSelect = document.createElement("select");
     defaultSelect.className = "select";
     defaultSelect.setAttribute("aria-label", t("models.defaultLevel"));
-    THINKING_LEVELS.forEach(function (level) {
-      if (levels.indexOf(level) < 0) return;
+    levels.forEach(function (level) {
       var option = document.createElement("option");
       option.value = level;
       option.textContent = level;
       defaultSelect.appendChild(option);
     });
-    var chosenDefault = entry.defaultLevel ?? model.defaultThinkingLevel;
+    var chosenDefault = levels.includes(entry.defaultLevel) ? entry.defaultLevel : model.defaultThinkingLevel;
     defaultSelect.value = levels.includes(chosenDefault) ? chosenDefault : levels[0];
     defaultSelect.addEventListener("change", function () {
       entry.defaultLevel = defaultSelect.value;
-      paintSaveBar();
+      updateSaveBar();
     });
     defaultWrap.appendChild(defaultSelect);
     levelsHead.appendChild(defaultWrap);
     levelsWrap.appendChild(levelsHead);
 
     var levelRow = el("div", "level-row");
-    THINKING_LEVELS.forEach(function (level) {
+    available.forEach(function (level) {
       var on = levels.indexOf(level) >= 0;
       var chip = el("button", on ? "level active" : "level", level);
       chip.type = "button";
@@ -4198,7 +4506,7 @@ function modelSheetBody(model, entry) {
         var at = next.indexOf(level);
         if (at >= 0) next.splice(at, 1);
         else next.push(level);
-        next = THINKING_LEVELS.filter(function (candidate) { return next.indexOf(candidate) >= 0; });
+        next = available.filter(function (candidate) { return next.indexOf(candidate) >= 0; });
         // An empty set would mean "no reason menu", which the host cannot
         // express, so clearing every chip restores the catalog's own set.
         entry.levels = next.length === 0 ? null : next;
@@ -4213,94 +4521,68 @@ function modelSheetBody(model, entry) {
     body.appendChild(levelsWrap);
   }
 
-  // Attachments
-  var attach = el("div", "field");
-  attach.appendChild(el("div", "field-head", t("models.capabilities")));
-  var attachRow = el("div", "check-row");
-  attachRow.appendChild(checkRow("models.imageInput", effectiveImages(model, entry), function (next) {
-    entry.images = next === model.nativeSupportsImages ? null : next;
-    renderChosen();
-  }));
-  // Three host-only capabilities are deliberately absent rather than shown as
-  // disabled ticks the host never reads (crates/host-core/src/plugins/providers.rs)
-  // — a control that cannot act is worse than no control.
-  attach.appendChild(attachRow);
-  body.appendChild(attach);
+  if (activeSource !== "doubao" || model.id !== "image-gen") {
+    var attach = el("div", "field");
+    attach.appendChild(el("div", "field-head", t("models.capabilities")));
+    var attachRow = el("div", "check-row");
+    attachRow.appendChild(checkRow("models.imageInput", effectiveImages(model, entry), function (next) {
+      entry.images = next === model.nativeSupportsImages ? null : next;
+      renderChosen();
+    }));
+    attach.appendChild(attachRow);
+    body.appendChild(attach);
+  }
 
   return body;
 }
 
 
-/**
- * The ceiling the host enforces on a token budget (`MAX_TOKEN_BUDGET`).
- *
- * A number past it invalidates the whole selection payload there, so the save
- * drops every edit in this pass rather than clamping one field. Keeping the
- * bound in the browser means the field itself refuses the value.
- */
+// The host rejects the entire selection if a single budget exceeds this limit.
 var MAX_TOKEN_BUDGET = 0xffffffff;
-/**
- * A token-budget field, capped at `ceiling` when the caller has one.
- *
- * `MAX_TOKEN_BUDGET` is the host's own limit on any token figure: a number past
- * it makes the whole selection payload invalid there, so the save would drop
- * every edit in this pass rather than clamp one field. `ceiling` is narrower:
- * it is what the model really accepts, and the host sizes its context budget and
- * compaction threshold from whatever is declared, so a larger figure made it
- * believe there was room the upstream does not have.
- *
- * A refused value goes back to `committed` - the number the draft actually holds -
- * rather than to `value`, which may be a half-typed string. Restoring the string
- * left the field showing neither the stored figure nor what the user meant: type
- * `500000` past a `200000` ceiling and the box was refilled with the `50000` that
- * happened to be there when the last repaint rebuilt it, so pressing enter again
- * saved a number nobody had ever typed. `onRefused` says why, and the field itself
- * stays free of the banner: the same control is driven without one in the tests,
- * and a silent snap-back read as the field ignoring the edit.
- */
-function numberInput(value, onChange, ceiling, onRefused, onText, committed) {
-  var limit = typeof ceiling === "number" && ceiling > 0
+
+function tokenLimit(ceiling) {
+  return typeof ceiling === "number" && ceiling > 0
     ? Math.min(Math.round(ceiling), MAX_TOKEN_BUDGET)
     : MAX_TOKEN_BUDGET;
-  var stored = typeof committed === "number" ? committed : value;
-  var input = document.createElement("input");
+}
+
+function numberInput(input, entry, editKey, committed, ceiling, onChange, updateSaveBar) {
   input.type = "number";
   input.className = "num-input";
-  input.max = String(limit);
+  input.max = String(tokenLimit(ceiling));
   input.min = "1";
-  input.step = "1000";
-  input.value = String(value);
-  // The whole sheet is rebuilt on every repaint, and a repaint really does land
-  // between two keystrokes: the panel polls every 1.2 s while a refresh runs and
-  // every 2 s for the check-in log. Holding the committed value replaces a
-  // half-typed number mid-entry and loses the edit; holding the raw text lets the
-  // rebuilt field show what the user is typing.
-  input.addEventListener("input", function () {
-    if (typeof onText === "function") onText(input.value);
-  });
-  input.addEventListener("change", function () {
-    if (typeof onText === "function") onText(null);
-    // Cleared means "follow the catalog": both call sites read an absent value as
-    // the row tracking the directory again, and the sheet's own comment promises
-    // exactly that. Reading the empty string as a number turned it into 0, which
-    // the guard below then refused, so the field snapped back and the only way
-    // back to the catalog was to type the directory's number by hand.
-    if (input.value.trim() === "") {
+  input.step = "1";
+  input.defaultValue = String(committed);
+  input.value = entry[editKey]?.text ?? input.defaultValue;
+  input.oninput = function () {
+    // A poll can temporarily lower the model limit before this edit loses focus.
+    entry[editKey] = input.value === input.defaultValue ? null : { text: input.value, limit: Number(input.max) };
+    updateSaveBar();
+  };
+  function commit() {
+    var edit = entry[editKey];
+    if (!edit) return;
+    if (edit.text === "") {
       onChange(null);
       return;
     }
-    var next = Number(input.value);
-    if (!Number.isFinite(next) || next <= 0) {
-      input.value = String(stored);
+    var next = Number(edit.text);
+    var limit = Math.max(edit.limit, Number(input.max));
+    if (!Number.isSafeInteger(next) || next <= 0 || next > limit) {
+      input.value = input.defaultValue;
+      entry[editKey] = null;
+      updateSaveBar();
+      if (next > limit) note(t("models.overCeiling", { limit: String(limit) }));
       return;
     }
-    if (next > limit) {
-      input.value = String(stored);
-      if (typeof onRefused === "function") onRefused(limit);
-      return;
-    }
-    onChange(Math.round(next));
-  });
+    onChange(next);
+  }
+  input.onchange = commit;
+  // Restored text is assigned by script, so Enter and blur can arrive without change.
+  input.onblur = commit;
+  input.onkeydown = function (event) {
+    if (event.key === "Enter") commit();
+  };
   return input;
 }
 
@@ -4328,17 +4610,8 @@ function formatTokens(tokens) {
   return trimFraction((n / 1000000).toFixed(2)) + "M";
 }
 
-/**
- * A credit balance as one figure, for the source cards' quota row.
- *
- * Whole balances read as the pool's own credit total does; a balance with a
- * fractional part (Trae reports tenths) keeps two decimals rather than being
- * rounded away in front of the user.
- */
 function formatCredits(value) {
-  var n = Number(value);
-  if (!Number.isFinite(n)) return "—";
-  return Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return Number.isFinite(value) ? value.toLocaleString(undefined, { maximumSignificantDigits: 15 }) : "—";
 }
 
 /**
@@ -4349,19 +4622,21 @@ function formatCredits(value) {
  * the save, so an early return here would leave the button reading "saving"
  * and disabled forever - the data lands, but the panel never says so.
  */
-function renderSaveBar(dirty) {
+function paintSaveBar(list) {
+  var dirty = list.some(function (model) {
+    var entry = draft[model.id];
+    if (entry.windowEdit || entry.outputEdit) return true;
+    return MODEL_DRAFT_FIELDS.some(function (field) { return fieldEdited(entry, field); });
+  });
   var saving = busy === "save";
-  show($("savebar"), dirty === true);
+  show($("savebar"), dirty);
   $("saveBtn").textContent = saving ? t("models.saving") : t("btn.save");
+  $("saveBtn").classList.toggle("ic-check", !saving);
+  $("saveBtn").classList.toggle("is-busy", saving);
   $("discardBtn").textContent = t("btn.discard");
   $("saveBtn").disabled = busy !== null;
   $("discardBtn").disabled = busy !== null;
-  if (dirty === true) $("saveNote").textContent = t("models.dirty");
-}
-/** Repaint the save bar from the page's own stored selection, not the pool's. */
-function paintSaveBar() {
-  var page = modelPage();
-  renderSaveBar(isDirty(page.list, page.selection));
+  if (dirty) $("saveNote").textContent = t("models.dirty");
 }
 
 /**
@@ -4382,15 +4657,19 @@ function renderDoctor() {
   $("checkTitle").textContent = t("check.title");
   $("reportDetails").textContent = t("check.details");
   $("reportDetails").parentElement.hidden = doctorResult === null;
-  $("doctorBtn").textContent = t("btn.doctor");
+  var checking = busy === "doctor";
+  var run = $("doctorBtn");
+  run.textContent = t(checking ? "check.running" : "btn.doctor");
+  run.classList.toggle("ic-activity", !checking);
+  run.classList.toggle("is-busy", checking);
+  run.disabled = busy !== null;
   iconLabel($("copyBtn"), t("btn.copy"));
-  $("doctorBtn").disabled = busy !== null;
-  $("copyBtn").disabled = doctorResult === null;
+  $("copyBtn").disabled = checking || doctorResult === null;
 
   var host = $("findings");
+  host.setAttribute("aria-busy", String(checking));
   clear(host);
   if (doctorResult === null) {
-    host.appendChild(el("div", "hint", t("check.empty")));
     $("report").textContent = "";
     return;
   }
@@ -4413,6 +4692,9 @@ function renderDoctor() {
  * the model list above it, which is what the page is about.
  */
 function footerEndpoint() {
+  if (activeSource === "doubao") {
+    return sourceOn("doubao") ? { on: true, url: t("doubao.adapter") } : { on: false, text: t("doubao.off") };
+  }
   if (activeSource === "workbuddy") {
     var shim = state.shims ? state.shims[activeRegion] : null;
     return shim && shim.running
@@ -4472,6 +4754,8 @@ function render() {
   renderPoolStrip();
   renderSourceStrip("trae");
   renderSourceStrip("qoder");
+  renderDoubaoStrip();
+  scheduleDoubaoLoginPoll();
   renderAccounts();
   renderModels();
   renderDoctor();
@@ -4509,15 +4793,104 @@ var stateRevision = 0;
 
 function adopt(next) {
   if (next && typeof next === "object") {
+    var wasRunning = state?.growth?.running === true;
     state = next;
     stateRevision += 1;
+    if (!loginBusy || loginSource === "doubao") {
+      loginBusy = doubaoLoginActive(next.doubao?.login);
+      if (loginBusy) loginSource = "doubao";
+    }
     var growth = next.growth;
     if (growth && growth.readEpoch >= growthReadEpoch) {
       // A same-epoch poll may have started before the explicit read finished.
       if (growth.readEpoch > growthReadEpoch || growthState === null) growthState = growth.read;
       growthReadEpoch = growth.readEpoch;
     }
+    // Any of the status polls can be the first to see the pass finish.
+    if (wasRunning && !growth?.running && activeTab === "growth" && growthStale()) readGrowth();
   }
+}
+
+var busyControlSnapshots = new WeakMap();
+var pageInteractionLocks = 0;
+
+function lockPageInteraction() {
+  if (pageInteractionLocks++ > 0) return;
+  var page = document.querySelector(".page");
+  if (page) {
+    page.inert = true;
+    page.setAttribute("aria-busy", "true");
+  }
+  ["rescanBtn", "resetBtn", "refreshBtn"].forEach(function (buttonId) {
+    var control = $(buttonId);
+    if (control) control.disabled = true;
+  });
+}
+
+function unlockPageInteraction() {
+  if (pageInteractionLocks <= 0) return;
+  pageInteractionLocks -= 1;
+  if (pageInteractionLocks > 0) return;
+  var page = document.querySelector(".page");
+  if (page) {
+    page.inert = false;
+    page.removeAttribute("aria-busy");
+  }
+}
+
+function markControlBusy(button, label) {
+  if (!button || button.tagName !== "BUTTON") return null;
+  var previous = busyControlSnapshots.get(button);
+  if (previous) return previous;
+  var feedback = {
+    button: button,
+    className: button.className,
+    disabled: button.disabled,
+    title: button.title,
+    ariaBusy: button.getAttribute("aria-busy"),
+    children: label ? Array.prototype.slice.call(button.childNodes) : null,
+  };
+  var icon = /(?:^|\s)(ic-[\w-]+)(?=\s|$)/.exec(feedback.className);
+  if (icon) button.classList.remove(icon[1]);
+  button.classList.add("is-busy");
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  if (label) {
+    if (button.classList.contains("icon-only")) iconLabel(button, label);
+    else button.textContent = label;
+  }
+  busyControlSnapshots.set(button, feedback);
+  return feedback;
+}
+
+function clearControlBusy(feedback) {
+  if (!feedback || busyControlSnapshots.get(feedback.button) !== feedback) return;
+  feedback.button.className = feedback.className;
+  feedback.button.disabled = feedback.disabled;
+  feedback.button.title = feedback.title;
+  if (feedback.children) {
+    while (feedback.button.firstChild) feedback.button.removeChild(feedback.button.firstChild);
+    feedback.children.forEach(function (child) { feedback.button.appendChild(child); });
+  }
+  if (feedback.ariaBusy === null) feedback.button.removeAttribute("aria-busy");
+  else feedback.button.setAttribute("aria-busy", feedback.ariaBusy);
+  busyControlSnapshots.delete(feedback.button);
+}
+
+var runBusyControl = null;
+var runBusyFeedback = null;
+
+function immediateBusyLabel(id) {
+  if (id === "refresh") return t("btn.refreshing");
+  if (id === "doctor") return t("check.running");
+  if (id === "fetch" || id === "fetch-doubao") return t("models.modelsLoading");
+  if (id === "growth") return t("growth.running");
+  if (id === "autoCheckin") return t("models.saving");
+  if (id === "checkin") return t("auto.running");
+  if (id === "keepAlive") return t("keepAlive.running");
+  if (id.indexOf("checkin-") === 0) return t("checkin.claiming");
+  if (id.indexOf("quota-") === 0) return t("btn.refreshing");
+  return "";
 }
 
 function runBusy(id, work) {
@@ -4525,31 +4898,51 @@ function runBusy(id, work) {
   // answers with its own `.catch(function () {})`, so rejecting only here would
   // make the click do nothing and say nothing. The banner is raised here so a
   // busy panel answers every control the same way.
-  if (busy !== null) {
+  if (busy !== null || pageInteractionLocks > 0) {
     note(t("err.busy"), "warn");
     return Promise.reject(new Error("panel is busy"));
   }
-  notePress(document.activeElement);
+  var pressedControl = runBusyControl;
+  runBusyControl = null;
+  if (!pressedControl) {
+    var activeControl = controlUnder(document.activeElement);
+    pressedControl = activeControl && activeControl.getAttribute("role") !== "tab"
+      && !activeControl.hasAttribute("data-source")
+      ? activeControl : id === "doctor" ? $("doctorBtn") : null;
+  }
+  notePress(pressedControl || document.activeElement);
   busy = id;
-  render();
+  runBusyFeedback = markControlBusy(pressedControl, immediateBusyLabel(id));
+  lockPageInteraction();
+  renderHeader();
+  var revision = stateRevision;
   return work().then(function (result) {
     busy = null;
+    clearControlBusy(runBusyFeedback);
+    runBusyFeedback = null;
+    unlockPageInteraction();
+    if (revision !== stateRevision) keepNewerDoubaoReadings(result?.doubao?.accounts);
     // A host answer may still be detecting behind the click. Adopt it through
     // the same polling path the initial open uses, but only when it actually
     // reports that state: most settings/reset answers omit `refreshing`, and
     // adopting those here must not cancel a poll already running.
+    var rendered = false;
     if (result && result.accounts && typeof result.refreshing === "boolean") {
       adoptAndMaybePoll(result, 0);
+      rendered = true;
     } else if (result && result.accounts) {
       adopt(result);
     }
     if (result && result.stale === true) note(t("err.stale"), "warn");
     else note(null);
-    render();
+    if (!rendered) render();
     pollCheckinLog(0);
     return result;
   }).catch(function (error) {
     busy = null;
+    clearControlBusy(runBusyFeedback);
+    runBusyFeedback = null;
+    unlockPageInteraction();
     note(String(error && error.message ? error.message : error));
     render();
     pollCheckinLog(0);
@@ -4582,7 +4975,7 @@ function stopPolling() {
 function adoptAndMaybePoll(next, attempts) {
   adopt(next);
   render();
-  if (!next || next.refreshing !== true) { stopPolling(); return; }
+  if (!next || next.refreshing !== true || !pageIsVisible()) { stopPolling(); return; }
   if (attempts >= 15) {
     // Giving up on the pass, not on the document. Leaving `refreshing` set here
     // left the header saying "detecting…" for good: nothing else comes back for
@@ -4594,25 +4987,24 @@ function adoptAndMaybePoll(next, attempts) {
   }
   stopPolling();
   refreshPoll = window.setTimeout(function () {
-    refreshPoll = null;
     // Hidden pages keep no watch: the pass behind this poll belongs to the
     // plugin, and a page nobody is looking at does not need the document.
     if (!pageIsVisible()) { stopPolling(); return; }
+    // Keep the timer id until the reply. Other updates can change stateRevision within one pass.
+    var poll = refreshPoll;
     var revision = stateRevision;
     invoke("xd.state").then(function (again) {
+      if (refreshPoll !== poll) return;
+      refreshPoll = null;
       if (revision !== stateRevision) {
         if (state && state.refreshing === true) adoptAndMaybePoll(state, attempts + 1);
         return;
       }
       adoptAndMaybePoll(again, attempts + 1);
     }).catch(function () {
-      if (revision !== stateRevision) return;
-      // The document's own flag is what these two loops watch, and a failing
-      // channel leaves it set: stopping the timer here alone left the header
-      // saying "detecting…" for good, with nothing left to clear it. The same
-      // repair the check-in watch does, one line up.
-      stopPolling();
-      if (!state) return;
+      if (refreshPoll !== poll) return;
+      refreshPoll = null;
+      if (!state || state.refreshing !== true) return;
       adopt(Object.assign({}, state, { refreshing: false }));
       render();
     });
@@ -4683,14 +5075,9 @@ function pollGrowthRun() {
     invoke("xd.state").then(function (again) {
       if (revision !== stateRevision) { pollGrowthRun(); return; }
       if (busy !== null) { stopGrowthPoll(); return; }
-      var wasRunning = state && state.growth && state.growth.running === true;
       adopt(again);
       growthPollFailures = 0;
       render();
-      if (wasRunning && !(again && again.growth && again.growth.running === true)
-        && activeTab === "growth" && growthStale()) {
-        readGrowth();
-      }
     }).catch(function () {
       if (revision !== stateRevision) return;
       growthPollFailures += 1;
@@ -4778,7 +5165,7 @@ function refresh() {
   return runBusy("refresh", function () {
     // The Refresh button asks for a completed detection pass, not the cache.
     return invoke("xd.state", { wait: true });
-  }).catch(function () {});
+  }).then(function () { refreshDoubaoAccounts(true); }).catch(function () {});
 }
 
 function rescan() {
@@ -4852,9 +5239,10 @@ function setComposerPoints(enabled) {
 
 /** Switch one source (workbuddy / trae / qoder) on or off; the answer is the refreshed document. */
 function setSource(source, enabled) {
+  if (state?.enabled === false) return Promise.resolve();
   return runBusy("source", function () {
     return invoke("xd.setSource", { source: source, enabled: enabled });
-  }).catch(function () {});
+  }).then(function () { if (enabled) refreshDoubaoAccounts(); }).catch(function () {});
 }
 
 
@@ -4876,33 +5264,13 @@ function parseCheckinHours(text) {
   return hours;
 }
 
-/** Switch the daily automatic check-in, or move its hours, in one request. */
-function setAutoCheckin(enabled, hours, perAccountDevice) {
-  if (hours === null) {
-    // Only switching ON needs a readable hour list. Switching OFF must not: the
-    // box can hold stale invalid text from an earlier edit, and bailing out there
-    // leaves the timer running while the panel reports the schedule as off.
-    if (enabled === true) {
-      note(t("auto.badHours"));
-      return Promise.resolve();
-    }
-    var current = state && state.autoCheckin && state.autoCheckin.hours;
-    hours = Array.isArray(current) ? current : [];
-  }
-  if (perAccountDevice === undefined) {
-    perAccountDevice = state && state.autoCheckin && state.autoCheckin.perAccountDevice === true;
-  }
+/** Send only the edited field; another panel may have changed the rest. */
+function setAutoCheckin(patch) {
   return runBusy("autoCheckin", function () {
-    return invoke("xd.setAutoCheckin", {
-      enabled: enabled === true,
-      hours: hours,
-      perAccountDevice: perAccountDevice === true,
+    return invoke("xd.setAutoCheckin", patch).then(function (result) {
+      if (patch.hours) autoHoursDraft = null;
+      return result;
     });
-  }).then(function (result) {
-    // Saved: the field now follows the host's value again.
-    autoHoursDraft = null;
-    render();
-    return result;
   }).catch(function () {});
 }
 
@@ -4913,14 +5281,17 @@ function runKeepAliveNow() {
   }).catch(function () {});
 }
 
-function claimCheckin(accountId) {
+function claimCheckin(accountId, trigger) {
   // The same guard the other three claim paths carry: a claim started on top of
   // a rescan or a refresh is two passes writing the same document.
   if (busy !== null || checkinBusy !== null) return Promise.resolve();
   checkinBusy = accountId;
-  render();
-  return invoke("xd.checkin", { accountId: accountId }).then(function (payload) {
+  var feedback = markControlBusy(trigger, t("checkin.claiming"));
+  lockPageInteraction();
+  return Promise.resolve().then(function () { return invoke("xd.checkin", { accountId: accountId }); }).then(function (payload) {
     checkinBusy = null;
+    clearControlBusy(feedback);
+    unlockPageInteraction();
     if (payload && payload.state) adopt(payload.state);
     note(null);
     render();
@@ -4929,34 +5300,8 @@ function claimCheckin(accountId) {
     }
   }).catch(function (error) {
     checkinBusy = null;
-    note(String(error && error.message ? error.message : error));
-    render();
-  });
-}
-
-/** Collect every account's daily reward in one request. */
-function claimAllCheckins() {
-  if (busy !== null || checkinBusy !== null) return Promise.resolve();
-  checkinBusy = "all";
-  render();
-  return invoke("xd.checkinAll", { source: "workbuddy" }).then(function (payload) {
-    checkinBusy = null;
-    if (payload && payload.state) adopt(payload.state);
-    note(null);
-    render();
-    if (payload && payload.running === true) {
-      checkinBusyNote = true;
-      note(t("pool.checkinAllBusy"));
-      pollCheckinLog(0);
-      return;
-    }
-    var claimed = payload && typeof payload.claimed === "number" ? payload.claimed : 0;
-    var failed = payload && typeof payload.failed === "number" ? payload.failed : 0;
-    if (failed > 0) note(checkinFailureText(claimed, failed, payload && payload.reason), "warn");
-    else if (claimed === 0) note(t("pool.checkinAllNone"));
-    else announce(t("pool.checkinAllDone", { count: claimed }));
-  }).catch(function (error) {
-    checkinBusy = null;
+    clearControlBusy(feedback);
+    unlockPageInteraction();
     note(String(error && error.message ? error.message : error));
     render();
   });
@@ -4972,13 +5317,9 @@ function claimAllCheckins() {
 function toggleAllVisible() {
   var wanted = $("modelSelectAll").checked;
   var filter = $("modelSearch").value.trim().toLowerCase();
-  modelPage().list.forEach(function (model) {
-    if (filter) {
-      var hit = String(model.id).toLowerCase().indexOf(filter) >= 0
-        || String(model.name).toLowerCase().indexOf(filter) >= 0
-        || String(model.alias || "").toLowerCase().indexOf(filter) >= 0;
-      if (!hit) return;
-    }
+  var page = modelPage();
+  page.list.forEach(function (model) {
+    if (!matchesModelSearch(model, filter)) return;
     var entry = draft[model.id];
     if (!entry) return;
     entry.enabled = wanted;
@@ -4986,7 +5327,7 @@ function toggleAllVisible() {
     // does, or the roster keeps marking a model the header just took out.
     if (!wanted) closeSheetOf(model.id);
   });
-  renderModels();
+  renderModels(page);
 }
 
 /**
@@ -5001,6 +5342,9 @@ function toggleAllVisible() {
  */
 
 function fetchModelList() {
+  if (activeSource === "doubao") {
+    return runBusy("fetch-doubao", function () { return invoke("xd.doubao.refreshModels"); }).catch(function () {});
+  }
   return runBusy("fetch", function () { return invoke("xd.rescan"); }).catch(function () {});
 }
 
@@ -5015,7 +5359,13 @@ function fetchModelList() {
  */
 var modelRosterRequested = false;
 function requestModelRoster() {
-  if (modelRosterRequested || bridge === null) return;
+  if (bridge === null) return;
+  if (activeSource === "doubao") {
+    var info = state?.doubao;
+    if (busy === null && sourceOn("doubao") && info?.activeAccountId && !info.models.length) fetchModelList();
+    return;
+  }
+  if (modelRosterRequested) return;
   modelRosterRequested = true;
   var revision = stateRevision;
   invoke("xd.fetchModels").then(function (next) {
@@ -5025,38 +5375,71 @@ function requestModelRoster() {
     }
     adoptAndMaybePoll(next, 0);
   }).catch(function (error) {
-    // A failed read must not latch the panel onto the static fallback for the
-    // rest of its life: release the guard so the next visit tries again.
     modelRosterRequested = false;
-    if (revision !== stateRevision) return;
-    note(String(error && error.message ? error.message : error), "warn");
+    if (revision === stateRevision) note(error.message, "warn");
   });
 }
+
 function discardDraft() {
   // Only the page in view: another page's unsaved edits are not this button's to
   // throw away.
   if (draftSlot !== null) delete drafts[draftSlot];
   draft = null;
   draftSlot = null;
-  // The session this page's sheet belonged to is over, so it does not reopen on
-  // the rebuild below and the roster stops marking the row. Another page's record
-  // is not this button's to throw away either.
-  if (selectedSheet !== null && selectedSheet.key === currentModelKey()) selectedSheet = null;
   renderModels();
   note(null);
 }
 
-function saveModels() {
-  if (busy !== null) return;
+async function submitModels(opened, submittedDraft) {
+  adopt(await invoke("xd.state"));
   var page = modelPage();
-  var submittedSlot = draftSlot;
-  var submittedKey = currentModelKey();
+  var shown = new Set(opened.list.map(function (model) { return model.id; }));
+  page.list = page.list.filter(function (model) { return shown.has(model.id); });
+  if (page.source !== opened.source || page.key !== opened.key || page.list.length !== shown.size) {
+    throw new Error(t("models.listChanged"));
+  }
+  var entries = draftFor(page.list, page.selection, submittedDraft);
+  var doubao = page.source === "doubao";
   var enabledModelIds = [];
+  var enabledEdits = Object.create(null);
+  var enabledBaselines = Object.create(null);
   var overrides = Object.create(null);
+  var overrideEdits = Object.create(null);
+  var overrideBaselines = Object.create(null);
   page.list.forEach(function (model) {
-    var entry = draft[model.id];
-    if (!entry) return;
+    var entry = entries[model.id];
+    if (entry.conflict) throw new Error(t("models.conflict", { model: model.id }));
     if (entry.enabled) enabledModelIds.push(model.id);
+    // Only the ticks and fields this page changed are submitted for the shared
+    // sources, so another window's save of the same roster is not undone by
+    // this page's snapshot. Doubao checks the saved revision instead.
+    if (!doubao) {
+      if (entry.enabled !== entry.saved.enabled) {
+        enabledEdits[model.id] = entry.enabled;
+        enabledBaselines[model.id] = entry.saved.enabled;
+      }
+      var partial = {};
+      var edits = [];
+      var baseline = {};
+      MODEL_OVERRIDE_FIELDS.forEach(function ([field, name]) {
+        if (!fieldEdited(entry, field)) return;
+        var value = entry[field];
+        if (value !== null) {
+          if (field === "window") value = effectiveWindow(model, entry);
+          if (field === "output" && !model.outputTiers) value = effectiveOutput(model, entry);
+        }
+        if (field === "alias") value = value.trim();
+        if (value !== null && value !== "") partial[name] = value;
+        edits.push(name);
+        baseline[name] = Array.isArray(entry.saved[field]) ? entry.saved[field].slice() : entry.saved[field];
+      });
+      if (edits.length) {
+        overrideEdits[model.id] = edits;
+        overrideBaselines[model.id] = baseline;
+      }
+      if (Object.keys(partial).length > 0) overrides[model.id] = partial;
+      return;
+    }
     // Only a field that differs from the catalog is stored: an untouched row
     // must not freeze today's catalog numbers into the settings file.
     var override = {};
@@ -5065,50 +5448,75 @@ function saveModels() {
     if (entry.window !== null) override.contextWindow = entry.window;
     if (entry.output !== null) override.maxOutputTokens = entry.output;
     if (entry.images !== null) override.supportsImages = entry.images;
-    if (entry.levels !== null) override.thinkingLevels = entry.levels;
-    if (entry.defaultLevel !== null) override.defaultThinkingLevel = entry.defaultLevel;
+    var nativeLevels = Array.isArray(model.nativeThinkingLevels) ? model.nativeThinkingLevels : [];
+    if (entry.levels !== null) {
+      var chosenLevels = entry.levels.filter(function (level) { return nativeLevels.indexOf(level) >= 0; });
+      if (chosenLevels.length > 0) override.thinkingLevels = chosenLevels;
+    }
+    var availableLevels = override.thinkingLevels ?? nativeLevels;
+    if (entry.defaultLevel !== null && availableLevels.indexOf(entry.defaultLevel) >= 0) {
+      override.defaultThinkingLevel = entry.defaultLevel;
+    }
     if (Object.keys(override).length > 0) overrides[model.id] = override;
   });
 
-  if (enabledModelIds.length === 0) {
-    note(t("models.zeroEnabled"));
-    return;
-  }
+  if (enabledModelIds.length === 0) throw new Error(t("models.zeroEnabled"));
+  var selection = { enabledModelIds: enabledModelIds, overrides: overrides };
+  var request = doubao
+    ? { ...selection, accountId: state.doubao.activeAccountId, modelRevision: state.doubao.modelRevision }
+    : {
+        gateway: page.key,
+        selection: selection,
+        overrideEdits: overrideEdits,
+        enabledEdits: enabledEdits,
+        overrideBaselines: overrideBaselines,
+        enabledBaselines: enabledBaselines,
+      };
+  // The host keeps stored settings for models missing from this page's catalog.
+  request.knownModelIds = page.list.map(function (model) { return model.id; });
+  return invoke(doubao ? "xd.doubao.saveModels" : "xd.saveModels", request);
+}
 
+function saveModels() {
+  if (busy !== null) return;
+  var page = modelPage();
+  var doubao = page.source === "doubao";
+  var submittedDraft = draft;
   busy = "save";
-  render();
-  invoke("xd.saveModels", {
-    gateway: page.key,
-    selection: { enabledModelIds: enabledModelIds, overrides: overrides },
-    // The models this page actually showed. A roster read can be partial (the
-    // static fallback while the live list is still unread, or a directory that
-    // answered with fewer rows), and the host keeps the stored entries for the
-    // ids this page could not display instead of reading their absence as a
-    // deliberate removal.
-    knownModelIds: page.list.map(function (model) { return model.id; }),
-  }).then(function (next) {
+  var feedback = markControlBusy($("saveBtn"), t("models.saving"));
+  lockPageInteraction();
+  renderHeader();
+  return submitModels(page, submittedDraft).then(function (next) {
     busy = null;
+    clearControlBusy(feedback);
+    unlockPageInteraction();
     adopt(next);
-    // Saved, so this page's slot goes: coming back rebuilds from what was just
-    // stored rather than from a draft that is no longer pending.
-    if (submittedSlot !== null) delete drafts[submittedSlot];
+    // Only the submitted rows were saved. Refresh them from the host's reply.
+    page.list.forEach(function (model) { delete submittedDraft[model.id]; });
     draft = null;
     draftSlot = null;
-    // The edit is done: the sheet collapses with the draft it belonged to
-    // instead of reopening on the rebuild and leaving the row marked as edited.
-    if (selectedSheet !== null && selectedSheet.key === submittedKey) selectedSheet = null;
     render();
-    announce(t("models.saved"));
+    if (!doubao && next.declaration?.ok === false) {
+      var reason = next.declaration.error;
+      note(t("models.declarationFailed") + (reason ? " " + reason : ""));
+      return;
+    }
+    if (doubao) note(t("doubao.modelsSaved"), "success");
+    else announce(t("models.saved"));
   }).catch(function (error) {
     busy = null;
-    note(t("models.saveError", { message: String(error && error.message ? error.message : error) }));
+    clearControlBusy(feedback);
+    unlockPageInteraction();
     render();
+    note(t("models.saveError", { message: String(error && error.message ? error.message : error) }));
   });
 }
 
 function runDoctor() {
   return runBusy("doctor", function () { return invoke("xd.doctor"); }).then(function (result) {
     doctorResult = result;
+    $("copyHint").textContent = "";
+    if (result.status?.doubao) adopt(Object.assign({}, state, { doubao: result.status.doubao }));
     render();
   }).catch(function () {});
 }
@@ -5123,14 +5531,18 @@ function runDoctor() {
  */
 function copyReport() {
   if (doctorResult === null) return;
-  var text = doctorResult.report || "";
+  var report = doctorResult;
+  var text = report.report || "";
   // Takes the key to show, not a boolean: the two failure cases need different
   // words, and translating here keeps every message in the dictionary.
-  var done = function (key) { $("copyHint").textContent = t(key); };
+  var done = function (key) {
+    if (doctorResult === report) $("copyHint").textContent = t(key);
+  };
   // The report is a <pre>, which has neither select() nor setSelectionRange():
   // both are input-only. A Range over its contents is what actually selects
   // rendered text, and that is the only way to make the hint's promise true.
   var selectReport = function () {
+    if (doctorResult !== report) return false;
     var box = $("report");
     if (!box || typeof window.getSelection !== "function" || typeof document.createRange !== "function") return false;
     try {
@@ -5182,14 +5594,17 @@ function selectTab(name) {
   // The model page shows a roster, so entering it is the moment to make sure
   // that roster is the vendor's and not this plugin's own fallback.
   if (name === "models") requestModelRoster();
+  if (name === "pool" && changed) refreshDoubaoAccounts();
   // Entering the growth page is a refresh, not a prompt to go press a button: the
   // figures the card shows are read on entry, and the cached ones are shown while
   // that read is in flight. A read costs one request per account and claims
   // nothing, so the throttle is what keeps tab-hopping from becoming a burst.
   // A pass already walking those accounts is waited out: a check-in pass runs the
   // growth half itself, and a read beside it would double the requests.
-  if (name === "growth" && busy === null && !growthReading && growthStale()
-    && !(state && state.growth && state.growth.running === true)) readGrowth();
+  if (name === "growth" && busy === null && !growthReading && !state?.growth?.running && growthStale()) {
+    readGrowth();
+    renderGrowth();
+  }
 }
 
 /** Move focus inside a tablist without changing the selected view. */
@@ -5213,6 +5628,7 @@ function moveTabFocus(list, current, key) {
 
 function labelTabs() {
   $("sourceTabs").setAttribute("aria-label", t("tabs.sources"));
+  $("sourceTabs").querySelector('[data-source="doubao"]').textContent = t("doubao.title");
   $("viewTabs").setAttribute("aria-label", t("tabs.views"));
   var tabs = document.querySelectorAll("#viewTabs .subtab");
   for (var i = 0; i < tabs.length; i += 1) {
@@ -5245,7 +5661,16 @@ function bind() {
   // A hidden page stops polling; showing it again re-arms whatever the current
   // document says is still running.
   document.addEventListener("visibilitychange", function () {
-    if (!pageIsVisible()) { stopPolling(); stopCheckinPoll(); stopGrowthPoll(); return; }
+    if (!pageIsVisible()) {
+      window.clearTimeout(doubaoLoginTimer);
+      doubaoLoginTimer = 0;
+      stopPolling();
+      stopCheckinPoll();
+      stopGrowthPoll();
+      return;
+    }
+    refreshDoubaoAccounts();
+    scheduleDoubaoLoginPoll();
     if (state && state.refreshing === true) adoptAndMaybePoll(state, 0);
     else if (state && state.autoCheckin && state.autoCheckin.last && state.autoCheckin.last.pending === true) {
       checkinPollFailures = 0;
@@ -5263,8 +5688,8 @@ function bind() {
   $("copyBtn").addEventListener("click", copyReport);
   $("saveBtn").addEventListener("click", saveModels);
   $("discardBtn").addEventListener("click", discardDraft);
-  $("modelSearch").addEventListener("input", renderModels);
-  $("chosenSearch").addEventListener("input", renderChosen);
+  $("modelSearch").addEventListener("input", function () { renderModels(); });
+  $("chosenSearch").addEventListener("input", function () { renderChosen(); });
   $("modelSelectAll").addEventListener("change", toggleAllVisible);
   $("modelFetchBtn").addEventListener("click", fetchModelList);
   // The composer readout switch: bound once here because the button is a static
@@ -5281,22 +5706,20 @@ function bind() {
     autoHoursDraft = $("autoHours").value;
   });
   $("autoHoursSave").addEventListener("click", function () {
-    var auto = (state && state.autoCheckin) || { enabled: false };
-    // Saving the box is explicit, so unreadable text is reported even while the
-    // switch is off. Turning the switch off still ignores a bad box: that path
-    // has to stop the timer.
     var hours = parseCheckinHours($("autoHours").value);
     if (hours === null) {
       note(t("auto.badHours"));
       return;
     }
-    setAutoCheckin(auto.enabled === true, hours, auto.perAccountDevice === true);
+    setAutoCheckin({ hours: hours });
+  });
+  $("traeCheckinMode").addEventListener("click", function () {
+    setAutoCheckin({ perAccountDevice: !state?.autoCheckin?.perAccountDevice });
   });
   // The manual pass runs the same work the scheduled hour runs, so it is busy for
   // as long as that takes — the button reports it rather than sitting idle.
   $("autoRunNow").addEventListener("click", async function () {
-    if (sourceOn("workbuddy") && SOURCE_REGIONS.workbuddy.some(function (region) { return !regionParked("workbuddy", region); })
-      && !await confirmGrowth(t("auto.runConfirm"))) return;
+    if (!await confirmGrowth(t("auto.runConfirm"))) return;
     runBusy("checkin", function () { return invoke("xd.runCheckinNow"); })
       .then(function () { pollCheckinLog(0); })
       .catch(function () {});
@@ -5308,7 +5731,7 @@ function bind() {
   });
   // Bound once, like the check-in button above: the render pass rebuilds most of
   // the panel, and a listener added per pass would fire one request per render.
-  $("growthRead").addEventListener("click", function () { readGrowth(); });
+  $("growthRead").addEventListener("click", function () { readGrowth(false, $("growthRead")); });
   $("growthRun").addEventListener("click", async function () { if (await confirmGrowth(t("growth.runConfirm"))) runGrowth(); });
 
   // One listener for every control in the panel, rather than one per button: the
@@ -5324,6 +5747,18 @@ function bind() {
     if (event.key !== "Enter" && event.key !== " ") return;
     notePress(controlUnder(event.target));
   }, true);
+  // Remember which control launched an action until its click/change handler
+  // consumes it, so runBusy can paint that control before the full render.
+  var rememberBusyControl = function (event) {
+    var control = controlUnder(event.target);
+    if (!control || control.getAttribute("role") === "tab") return;
+    runBusyControl = control;
+    window.setTimeout(function () {
+      if (runBusyControl === control) runBusyControl = null;
+    }, 0);
+  };
+  document.addEventListener("click", rememberBusyControl, true);
+  document.addEventListener("change", rememberBusyControl, true);
 
   var viewTabs = document.querySelectorAll("#viewTabs .subtab");
   for (var i = 0; i < viewTabs.length; i += 1) {
@@ -5350,7 +5785,10 @@ function bind() {
     (function (button) {
       button.addEventListener("click", function () {
         activeSource = button.getAttribute("data-source");
+        var wasPool = activeTab === "pool";
         renderSourceTabs();
+        if (wasPool) refreshDoubaoAccounts();
+        if (activeSource === "doubao" && activeTab === "models") requestModelRoster();
       });
     })(sourceTabs[j]);
   }
@@ -5363,21 +5801,6 @@ function boot() {
     note(t("err.bridge"));
     return;
   }
-  // The frame bridge reports the host's selected theme and locale.
-  function applyAppearance(appearance) {
-    var base = appearance && appearance.base;
-    if (base === "light" || base === "dark") {
-      document.documentElement.dataset.base = base;
-    }
-    if (!appearance || typeof appearance.locale !== "string") return;
-    locale = appearance.locale;
-    TABLE = locale.toLowerCase().indexOf("zh") === 0 ? ZH : EN;
-    document.documentElement.lang = locale;
-    labelTabs();
-    render();
-  }
-  if (typeof bridge.on === "function") bridge.on("appearance:changed", applyAppearance);
-  invoke("app.getAppearance").then(applyAppearance).catch(function () {});
   // First paint comes from cache; the poll below picks up the refresh the main
   // process runs behind it, which is what keeps opening the panel fast.
   // A first read can also fail while the plugin is still activating: the panel

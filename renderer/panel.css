@@ -449,6 +449,8 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
 }
 
 .tabs-row .tabs {
+  display: flex;
+  flex-wrap: wrap;
   margin-bottom: 0;
   border-bottom: 0;
 }
@@ -628,9 +630,11 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
 @media (max-width: 560px) {
   .account-summary { gap: 5px; }
   .account:not([open]) .acct-token { display: none; }
-  .account-summary .badge.next + .badge.ok { display: none; }
+  .account-summary .badge.next + .badge.ok,
+  .account-summary .badge.next + .checkin-status:not(.cool) { display: none; }
   .account[open] .account-summary { flex-wrap: wrap; }
-  .account[open] .acct-label { flex-basis: 45%; }
+  .account[open] .acct-label { flex-basis: 5em; }
+  .account[open] .acct-balance { margin-inline-start: auto; }
 }
 
 /* One account's own controls, pushed to the right end of the head row. */
@@ -726,6 +730,15 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
    demand. Several accounts at once is the normal case, so a list that is always
    open costs the reader every account below it. */
 .credits { margin-top: 8px; }
+.account[open]:has(> .credits-inline) .acct-balance { display: none; }
+.credits-inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+}
+.credits-inline .acct-controls { align-self: start; margin-top: 3px; }
+.credits-inline .acct-controls button { height: 32px; }
+.credits-inline .acct-delete:not(.confirming) { width: 32px; }
 .credits-head {
   display: flex;
   align-items: center;
@@ -754,6 +767,40 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
   transition: transform .15s ease;
 }
 .credits:not(.open) .credits-head .caret { transform: rotate(0deg); }
+.credits-inline .credits-head {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 38px;
+  justify-content: flex-start;
+  margin-inline-start: -6px;
+  row-gap: 4px;
+}
+.credits-inline .caret { margin-left: 0; font-size: 17px; }
+.credits-inline .credits-body { grid-column: 1 / -1; padding-inline: 0; }
+.credits-inline .pack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(12em, auto);
+  gap: 2px 16px;
+  align-items: center;
+  padding: 5px 0;
+}
+.credits-inline .pack-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.pack-category {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--xd-soft);
+  color: var(--xd-muted);
+  font-size: 12px;
+}
+.credits-inline .pack-num { color: var(--xd-fg); font-weight: 500; }
+.credits-inline .pack-when { text-align: end; font-size: 12px; }
+.limit-title { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--xd-line); font-weight: 600; }
+@media (max-width: 600px) {
+  .credits-inline .pack { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; }
+  .credits-inline .pack-when { grid-column: 1 / -1; justify-self: end; }
+}
 
 .credit-total {
   font-size: 20px;
@@ -931,6 +978,8 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
   gap: 10px 16px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--xd-border);
 }
 .dist-inline .seg { margin-top: 6px; }
+.source-group > [role="status"] { margin: 0 0 10px; overflow-wrap: anywhere; }
+.checkin .hint, .checkin .muted { overflow-wrap: anywhere; }
 .list-tools { display: grid; grid-template-columns: auto auto auto; align-items: center; gap: 6px; }
 .list-tools label { grid-column: 1; justify-self: center; white-space: nowrap; }
 .list-tools select, .list-tools button { grid-row: 2; }
@@ -1068,12 +1117,24 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
    a fill, because the checked rows already own the fill. */
 .row.is-editing { box-shadow: inset 2px 0 0 var(--xd-accent); }
 
+.row:has(> .row-check) {
+  display: flex;
+  align-items: baseline;
+  padding-left: 10px;
+}
 .row-label {
   display: flex;
   align-items: baseline;
   gap: 8px;
   padding: 7px 10px;
   cursor: pointer;
+}
+button.row-label {
+  flex: 1;
+  min-width: 0;
+  padding-left: 8px;
+  border: 0;
+  outline-offset: -2px;
 }
 
 .row-copy {
@@ -1117,10 +1178,9 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
 .chosen-row:has(.chosen-advanced.on) { border-color: color-mix(in srgb, var(--xd-accent) 40%, var(--xd-border)); }
 .chosen-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   padding: 11px 12px;
-  flex-wrap: wrap;
 }
 .chosen-id {
   min-width: 0;
@@ -1130,6 +1190,7 @@ button.icon-only, .icon-only { min-width: 32px; min-height: 32px; padding: 6px; 
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.chosen-head > :not(.chosen-id) { flex: none; }
 .chosen-limits { margin-left: auto; color: var(--xd-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .chosen-advanced {
@@ -1405,7 +1466,7 @@ input[inputmode="numeric"] { text-align: center; }
 /* ------------------------------------------------------------ reductions */
 
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *, *::before, *::after {
     transition-duration: .01ms !important;
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
@@ -1414,8 +1475,8 @@ input[inputmode="numeric"] { text-align: center; }
 
 .growth-section-head, .growth-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .growth-section-head { justify-content: space-between; margin: 18px 0 10px; }
-.growth-section-head h3, .growth-section h3, .growth-section-title { margin: 0; font-size: 13px; font-weight: 600; }
-.growth-section, .growth-section-title { margin-top: 18px; margin-bottom: 10px; }
+.growth-section-head h3, .growth-section h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.growth-section { margin-top: 18px; margin-bottom: 10px; }
 .growth-actions { margin: 10px 0; }
 .growth-status {
   display: inline-flex;
@@ -1556,13 +1617,35 @@ button.growth-day { cursor: pointer; }
 .banner.success { border-color: var(--xd-ok); color: var(--xd-ok); background: color-mix(in srgb, var(--xd-ok) 8%, transparent); }
 
 @media (max-width: 480px) {
+  .credits-inline .acct-controls .small { width: 32px; padding: 0; gap: 0; font-size: 0; }
+  .credits-inline .credits-head { gap: 4px 6px; }
+  .credits-inline .count-chip { display: none; }
+  .credits-inline .credit-expiry { order: 1; }
   .tabs-row { gap: 4px; }
-  .tabs-meta { width: 100%; max-width: none; justify-content: flex-start; }
-  .tab { padding: 8px 10px; }
+  .tabs-meta { max-width: 100%; }
+  .tab { padding: 8px clamp(4px, 1.6vw, 8px); font-size: 13px; }
+  .account-summary .checkin-status { max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+  .account[open] .checkin-status { max-width: none; }
+  .chosen-head { gap: 6px; }
+  .chosen-advanced { padding-inline: 8px; }
+  .pack { flex-wrap: wrap; row-gap: 0; }
+  .pack-name { min-width: 5em; }
+  .pack-when { margin-inline-start: auto; }
   .subtab { flex: 1; min-width: 44px; min-height: 36px; padding: 8px 10px; gap: 0; font-size: 0; }
   .subtab::before { width: 18px; height: 18px; }
   .source-head > button { min-width: 32px; min-height: 32px; padding: 6px; gap: 0; justify-content: center; font-size: 0; }
   .growth-travel-controls { grid-template-columns: 1fr; }
   .growth-depart { width: 100%; }
+  .savebar { flex-wrap: wrap; }
+  .savebar #saveNote { flex-basis: 100%; }
+  .savebar button { padding-inline: 8px; }
   .growth-status { white-space: normal; }
+}
+
+@media (max-width: 360px) {
+  .page { padding-inline: 10px; }
+  .tab { padding-inline: 3px; font-size: 12px; }
+  .chosen-head { display: grid; grid-template-columns: 1fr auto auto; row-gap: 4px; }
+  .chosen-id { grid-column: 1 / -1; }
+  .chosen-limits { margin-left: 0; }
 }

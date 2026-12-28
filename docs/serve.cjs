@@ -14,10 +14,9 @@ const path = require('node:path')
 const ROOT = path.resolve(__dirname, '..')
 const PORT = Number(process.argv[2] || 8124)
 const PUBLIC_FILES = new Set([
-  'docs/index.html', 'docs/preview-panel.html', 'docs/preview-data.js',
+  'index.html', 'docs/index.html', 'docs/preview-panel.html', 'docs/preview-data.js',
   'docs/logo.png', 'docs/logo-dark.png', 'docs/preview-pool.png',
-  'docs/preview-dark.png', 'docs/preview-models.png', 'docs/preview-growth.png',
-  'docs/preview-page.png', 'renderer/index.html', 'renderer/panel.js', 'renderer/panel.css',
+  'docs/preview-growth.png', 'renderer/index.html', 'renderer/panel.js', 'renderer/panel.css',
 ])
 
 const TYPES = {
@@ -47,7 +46,7 @@ http.createServer((req, res) => {
   // relative links (./preview-panel.html, ../renderer/panel.js) resolve against
   // the URL, and a rewritten body under the wrong path would 404 every one.
   if (url.pathname === '/') {
-    res.writeHead(302, { location: '/docs/index.html' }).end()
+    res.writeHead(302, { location: '/docs/index.html' + url.search }).end()
     return
   }
   // A malformed percent-escape (`/%zz`) makes decodeURIComponent throw, and a

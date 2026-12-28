@@ -34,14 +34,12 @@
   <main class="page">
     <div id="banner" class="banner" role="alert" hidden></div>
 
-    <!-- Source is the top level: WorkBuddy / Trae / Qoder each own one page of
-         every view below, so the three sources never mix on one screen. The risk
-         note shares their line: it applies to whichever of the three is chosen. -->
     <div class="tabs-row">
       <div class="tabs" id="sourceTabs" role="group" aria-label="Account source">
         <button type="button" class="tab active" data-source="workbuddy" aria-pressed="true">WorkBuddy</button>
         <button type="button" class="tab" data-source="trae" aria-pressed="false">Trae</button>
         <button type="button" class="tab" data-source="qoder" aria-pressed="false">Qoder</button>
+        <button type="button" class="tab" data-source="doubao" aria-pressed="false">Doubao Work</button>
       </div>
       <div class="tabs-meta">
         <p class="host-alert ic-info" id="hostHint" hidden></p>
@@ -70,17 +68,20 @@
       </div>
       <div class="source-group" id="traeStrip" data-source="trae" hidden></div>
       <div class="source-group" id="qoderStrip" data-source="qoder" hidden></div>
-      <div class="card">
+      <div class="source-group" id="doubaoStrip" data-source="doubao" hidden></div>
+      <div class="card" id="composerCard">
         <div class="card-head">
           <span class="card-title" id="composerTitle"></span>
           <button type="button" class="small ic-eye" id="showComposerPoints"></button>
           <details class="help-note"><summary class="ic-info" data-help-label="composer.title"></summary><p class="help-content" id="composerPointsHint"></p></details>
         </div>
       </div>
-      <div class="card">
+      <div class="card" id="autoCheckinCard">
         <div class="card-head">
           <span class="card-title" id="autoTitle"></span>
           <div class="seg" id="autoControl" role="group"></div>
+          <div class="seg"><button type="button" id="traeCheckinMode"></button></div>
+          <details class="help-note"><summary class="ic-info" data-help-label="auto.perAccountDevice"></summary><p class="help-content" id="autoPerAccountDeviceHint"></p></details>
           <details class="help-note"><summary class="ic-info" data-help-label="auto.title"></summary><p class="help-content" id="autoHint"></p></details>
         </div>
         <div class="auto-hours">
@@ -108,7 +109,7 @@
     </section>
 
     <section id="modelsView" class="view" role="tabpanel" aria-labelledby="view-models" hidden>
-      <!-- One model page for all three sources: the region row and the two
+      <!-- One model page for all sources: the region row and the two
            columns below are shared. What differs - which roster, which stored
            selection, which gateway the save writes - is answered in panel.js,
            so Trae and Qoder get the pool's own editor instead of a copy. -->

@@ -163,7 +163,9 @@ export type TraeStreamEvent =
 
 /** Normalise one decoded SSE event. Never throws on malformed payloads. */
 export function decodeTraeEvent(event: SseEvent): TraeStreamEvent {
-  if (event.data === '[DONE]') return { type: 'done', finishReason: 'stop' }
+  if (event.data === '[DONE]' || (event.event === 'done' && event.data.trim() === '')) {
+    return { type: 'done', finishReason: 'stop' }
+  }
   let payload: unknown
   try { payload = JSON.parse(event.data) as unknown } catch {
     return { type: 'unknown', ...event.event === undefined ? {} : { event: event.event }, data: event.data }
@@ -186,12 +188,13 @@ export function decodeTraeEvent(event: SseEvent): TraeStreamEvent {
       ...typeof record['cache_creation_input_tokens'] === 'number' ? { cacheWriteTokens: record['cache_creation_input_tokens'] } : {},
     }
   }
+  const finish = record['finish_reason']
   const delta = {
     type: 'delta' as const,
     text: typeof record['response'] === 'string' ? record['response'] : '',
     ...typeof record['reasoning_content'] === 'string' ? { reasoning: record['reasoning_content'] } : {},
     ...record['tool_calls'] === undefined || record['tool_calls'] === null ? {} : { toolCalls: record['tool_calls'] },
-    ...typeof record['finish_reason'] === 'string' ? { finishReason: record['finish_reason'] }
+    ...typeof finish === 'string' && finish !== '' && finish !== 'null' ? { finishReason: finish }
       : event.event === 'done' ? { finishReason: 'stop' } : {},
     // The frame as it arrived, kept so a refusal riding on an `output` or
     // `done` event name can still be recognised: the shape decoder files those
@@ -201,11 +204,11 @@ export function decodeTraeEvent(event: SseEvent): TraeStreamEvent {
     ...event.event === undefined ? {} : { event: event.event },
   }
   if (delta.text !== '' || (delta.reasoning !== undefined && delta.reasoning !== '')
-    || (Array.isArray(delta.toolCalls) && delta.toolCalls.length > 0)) return delta
+    || delta.toolCalls !== undefined) return delta
   if (event.event === 'done' || delta.finishReason !== undefined) {
     return { type: 'done', finishReason: delta.finishReason ?? 'stop', raw: record, ...event.event === undefined ? {} : { event: event.event } }
   }
-  if (event.event === 'output' || record['response'] !== undefined || record['reasoning_content'] !== undefined || delta.toolCalls !== undefined) {
+  if (event.event === 'output' || record['response'] !== undefined || record['reasoning_content'] !== undefined) {
     return delta
   }
   return { type: 'unknown', ...event.event === undefined ? {} : { event: event.event }, data: payload }

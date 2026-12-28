@@ -26,6 +26,7 @@ dist/
 # files one `git add .` away from being committed.
 signins/
 source-signins/
+/doubao-work/
 *.info
 credentials-archive.json
 checkin-slots.json

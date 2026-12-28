@@ -30,6 +30,9 @@ import { registerPanelRoutes, type WebServerSeam } from './web-panel.ts'
 import { ROW_ID } from './ids.ts'
 import { safeMessage } from './loopback'
 import { onLoad, onUnload, onPanelInvoke, CONSERVATIVE_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS } from './host.ts'
+import { DOUBAO_PROVIDER_ID, DOUBAO_PROVIDER_NAME, doubaoWork } from './doubao-work.ts'
+import { createDoubaoWorkAdapter } from './doubao-adapter.ts'
+import { FileConversationStore } from './doubao-dock/conversations.js'
 
 export { onLoad, onUnload, onPanelInvoke }
 
@@ -112,6 +115,7 @@ export interface Config {
   sourceWorkbuddy?: boolean
   sourceTrae?: boolean
   sourceQoder?: boolean
+  sourceDoubao?: boolean
   /** Explicit WorkBuddy desktop auth-file path override. */
   authFile?: string
   /** Daily check-in: whether it runs, and at which local hours. */
@@ -130,15 +134,15 @@ export interface Config {
   modelSelection?: Record<string, unknown>
   /** Picked WorkBuddy account per region. */
   preferredAccountIds?: Record<string, string>
-  /** Picked Trae/Qoder account per region. */
+  /** Picked account per source region. */
   preferredSourceAccounts?: Record<string, string | { id: string }>
   /** Accounts removed from the pool, with their label and region kept so the panel can restore them. */
   removedAccounts?: unknown[]
-  /** Trae and Qoder account states keyed by source, region and account id. */
+  /** Per-source account states keyed by source, region and account id. */
   sourceAccountStates?: Record<string, unknown>
   /** Whether the credits readout is shown beside the composer. */
   showComposerPoints?: boolean
-  /** How each Trae/Qoder region spreads requests. */
+  /** How each source region spreads requests. */
   sourceDistributions?: Record<string, string>
 }
 
@@ -157,6 +161,7 @@ export const Config: z<Config> = z.object({
   sourceWorkbuddy: z.boolean().default(true).description('Include WorkBuddy desktop sign-ins').volatile(),
   sourceTrae: z.boolean().default(true).description('Include Trae desktop sign-ins').volatile(),
   sourceQoder: z.boolean().default(true).description('Include Qoder desktop sign-ins').volatile(),
+  sourceDoubao: z.boolean().default(true).description('Include Doubao Work sign-ins').volatile(),
   authFile: z.string().description('WorkBuddy sign-in file path; defaults to auto-discovery').volatile(),
   autoCheckin: z.object({
     enabled: z.boolean().default(false),
@@ -173,11 +178,11 @@ export const Config: z<Config> = z.object({
   ]).default('priority').description('WorkBuddy account distribution').volatile(),
   modelSelection: z.any().description('Published models by gateway').volatile(),
   preferredAccountIds: z.any().description('Preferred WorkBuddy account by region').volatile(),
-  preferredSourceAccounts: z.any().description('Preferred Trae or Qoder account by region').volatile(),
+  preferredSourceAccounts: z.any().description('Preferred account by source region').volatile(),
   removedAccounts: z.any().description('Removed accounts and their display information').volatile(),
-  sourceAccountStates: z.any().description('Trae and Qoder account states').volatile(),
-  showComposerPoints: z.boolean().default(false).description('Show the active account credits beside the composer').volatile(),
-  sourceDistributions: z.any().description('Trae and Qoder account distribution by region').volatile(),
+  sourceAccountStates: z.any().description('Account states by source').volatile(),
+  showComposerPoints: z.boolean().default(true).description('Show the active account credits beside the composer').volatile(),
+  sourceDistributions: z.any().description('Account distribution by source region').volatile(),
 }) as unknown as z<Config>
 
 /** Peel one volatile reference, if the running line wrapped it. */
@@ -286,18 +291,16 @@ function toPiModel(
   providerId: string,
 ): Model<Api> {
   const declared = row.thinkingLevels ?? []
-  const advertised = declared.filter((level): level is string =>
-    (THINKING_LEVELS as readonly string[]).includes(level))
-  const map: Record<string, string | null> | undefined = advertised.length === 0
-    ? undefined
-    : (() => {
-        const out: Record<string, string | null> = {}
-        for (const level of THINKING_LEVELS) out[level] = advertised.includes(level) ? level : null
-        if (!declared.includes('off')) out['off'] = null
-        // WorkBuddy and Qoder need an explicit switch to disable reasoning.
-        else if (!providerId.startsWith('wtqpool-trae-')) out['off'] = 'off'
-        return out
-      })()
+  // A lone off without a default also describes models with no effort menu.
+  const hasOff = declared.includes('off')
+  const wireOff = hasOff && !providerId.startsWith('wtqpool-trae-')
+  let map: Record<string, string | null> | undefined
+  if (THINKING_LEVELS.some(level => declared.includes(level)) || (wireOff && row.defaultThinkingLevel === 'off')) {
+    map = {}
+    for (const level of THINKING_LEVELS) map[level] = declared.includes(level) ? level : null
+    if (!hasOff) map.off = null
+    else if (wireOff) map.off = 'off'
+  }
   return {
     id: row.id,
     name: typeof row.name === 'string' && row.name.trim() !== '' ? row.name.trim() : row.id,
@@ -492,8 +495,59 @@ export function apply(ctx: ClientContext, config: Config = {}): void {
   let disposeRegistration: (() => void) | undefined
   let disposeDiscovery: (() => void) | undefined
   let stopped = false
+  const requestLifetime = new AbortController()
+
+  doubaoWork.setChangeHandler(() => {
+    if (stopped || token !== activationToken) return
+    void ctx.parallel('llm/adapters-updated').catch((error: unknown) => {
+      ctx.logger.warn('dsh-wtq-pool: Doubao provider update listener failed', safeMessage(error))
+    })
+  })
+  doubaoWork.setModelsChangeHandler(() => {
+    if (stopped || token !== activationToken) return
+    void ctx.parallel('llm/models-updated', DOUBAO_PROVIDER_ID).catch((error: unknown) => {
+      ctx.logger.warn('dsh-wtq-pool: Doubao model update listener failed', safeMessage(error))
+    })
+  })
 
   const settingsService = ctx.settings as SettingsService
+
+  ctx.effect(() => {
+    let releaseAdapter: (() => void) | undefined
+    let releaseProvider: (() => void) | undefined
+    let conversations: FileConversationStore | undefined
+    try {
+      conversations = new FileConversationStore(path.join(dshHome(), 'dsh-wtq-pool', 'doubao-work', 'conversations'))
+      const doubaoAdapter = createDoubaoWorkAdapter(() => ctx.get('attachments'), conversations, requestLifetime.signal, ref => {
+        const store = ctx.get('attachments') as AttachmentStore | undefined
+        if (!store) return undefined
+        return resolveImageAttachmentAccess(store, hostPath => {
+          const fsService = ctx.get('fs') as { processPathFromHostPath?(p: string): string } | undefined
+          return fsService?.processPathFromHostPath?.(hostPath)
+        }, ref as Parameters<typeof resolveImageAttachmentAccess>[2])
+      })
+      releaseAdapter = ctx.llm.registerAdapter([DOUBAO_PROVIDER_ID], doubaoAdapter)
+      releaseProvider = ctx.llm.registerConfigurableProviders([{
+        provider: DOUBAO_PROVIDER_ID,
+        displayName: DOUBAO_PROVIDER_NAME,
+        settingsNs: settingsNamespace,
+        settingsPath: [],
+        declared: false,
+      }])
+      doubaoWork.setAdapterState(conversations)
+    } catch (error: unknown) {
+      releaseProvider?.()
+      releaseAdapter?.()
+      const message = safeMessage(error)
+      doubaoWork.setAdapterState(undefined, conversations ? '豆包工作注册失败，请重新加载插件。' : message)
+      ctx.logger.error('dsh-wtq-pool: Doubao Work adapter unavailable', message)
+      return
+    }
+    return () => {
+      releaseProvider?.()
+      releaseAdapter?.()
+    }
+  }, 'dsh-wtq-pool: Doubao Work adapter')
 
   // The core serializes settings writes. A host form can still change several fields
   // before mutate settles, including the very field this write was about to set.
@@ -650,6 +704,15 @@ export function apply(ctx: ClientContext, config: Config = {}): void {
     disposeDiscovery = undefined
     try {
       disposeDiscovery = ctx.llm.registerModelDiscovery(settingsNamespace, async (request) => {
+        if (request.provider === DOUBAO_PROVIDER_ID) {
+          return doubaoWork.getModels().filter(model => model.enabled).map(model => ({
+            id: model.id,
+            name: model.alias || model.name,
+            contextWindow: model.contextWindow,
+            maxTokens: model.maxTokens,
+            inputModalities: model.images ? ['text', 'image'] : ['text'],
+          }))
+        }
         const endpoint = request.baseURL?.trim().replace(/\/+$/, '')
         const row = lastRows.find(row => row.id === request.provider)
           ?? lastRows.find(row => row.baseUrl === endpoint)
@@ -693,6 +756,7 @@ export function apply(ctx: ClientContext, config: Config = {}): void {
 
   ctx.effect(() => async () => {
     stopped = true
+    requestLifetime.abort()
     lastRows = []
     // This activation's own state is its to release, whichever activation is
     // newest: its rows, its listeners and its registrations.

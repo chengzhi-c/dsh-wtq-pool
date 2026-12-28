@@ -10,6 +10,8 @@ import { randomUUID } from 'node:crypto'
 import type { TraeCredential, TraeRegion } from './trae-discovery'
 import { traeRegionOfCredential } from './trae-discovery'
 import { headersDeadline, readErrorBody, withIdleWatchdog } from './upstream'
+import { sourceExpiryMs } from './source-login'
+import { classifyUpstreamHttpError } from './upstream-errors'
 
 /** Request identity the real client persists; never fabricated per request. */
 export interface TraeIdentity {
@@ -89,13 +91,8 @@ const TRAE_SOLO_MODELS_PATH = '/api/ide/v1/get_detail_param'
 const TRAE_MAX_CONTEXT_WINDOW = 1_000_000
 
 /** Upstream failure classes the future shim can map onto HTTP answers. */
-export type TraeUpstreamErrorKind =
-  | 'authentication'
-  | 'hard_credit'
-  | 'soft_rate'
-  | 'not_found'
-  | 'server'
-  | 'client'
+import type { UpstreamHttpErrorKind } from './upstream-errors'
+export type TraeUpstreamErrorKind = UpstreamHttpErrorKind
   | 'aborted'
   // A 200 that ended before a single frame: the sign-in answered nothing, which
   // says nothing about the accounts behind it. Separate from `server` because
@@ -241,7 +238,7 @@ function collectTraeRemoteModels(groups: readonly unknown[]): TraeSoloModel[] {
     for (const raw of models) {
       if (typeof raw !== 'object' || raw === null) continue
       const record = raw as Record<string, unknown>
-      const id = typeof record['name'] === 'string' ? record['name'] : ''
+      const id = typeof record['name'] === 'string' ? record['name'].trim() : ''
       if (id === '' || record['config_source'] !== 1 || byId.has(id)) continue
       const context = typeof record['context_window_tokens'] === 'object' && record['context_window_tokens'] !== null
         ? record['context_window_tokens'] as Record<string, unknown> : {}
@@ -413,12 +410,7 @@ export function prepareSoloBody(
 
 /** Map an HTTP status onto the failure class the future shim answers with. */
 export function classifyTraeUpstreamError(status: number): TraeUpstreamErrorKind {
-  if (status === 401 || status === 403) return 'authentication'
-  if (status === 402) return 'hard_credit'
-  if (status === 429) return 'soft_rate'
-  if (status === 404) return 'not_found'
-  if (status >= 500) return 'server'
-  return 'client'
+  return classifyUpstreamHttpError(status)
 }
 
 function finitePositive(value: unknown): number | undefined {
@@ -474,9 +466,22 @@ export interface TraeSoloVariant {
   maxTokens?: number
 }
 
+type TraeVariantDetail = TraeSoloVariant & { promptMaxTokens?: number }
+
 /** The widest window one answer can serve, Max tier included. */
-function variantReach(variant: TraeSoloVariant): number {
-  return Math.max(variant.contextWindow ?? 0, variant.maxContextWindow ?? 0)
+function variantReach(variant: TraeVariantDetail): number {
+  return Math.max(variant.contextWindow ?? variant.promptMaxTokens ?? 0, variant.maxContextWindow ?? 0)
+}
+
+/** Prefer a wider ordinary tier before comparing its Max tier and output budget. */
+function prefersVariant(candidate: TraeVariantDetail, current: TraeVariantDetail): boolean {
+  const candidateWindow = candidate.contextWindow ?? candidate.promptMaxTokens ?? 0
+  const currentWindow = current.contextWindow ?? current.promptMaxTokens ?? 0
+  if (candidateWindow !== currentWindow) return candidateWindow > currentWindow
+  const candidateMax = candidate.maxContextWindow ?? 0
+  const currentMax = current.maxContextWindow ?? 0
+  if (candidateMax !== currentMax) return candidateMax > currentMax
+  return (candidate.maxTokens ?? 0) > (current.maxTokens ?? 0)
 }
 
 /**
@@ -569,82 +574,34 @@ function figuresFrom(variants: readonly TraeSoloVariant[]): Pick<TraeSoloModel, 
   }
 }
 
-/**
- * Merge one directory answer into the roster.
- *
- * Exported because the merge rule is the whole point: the answers disagree, and
- * which one is kept used to depend on the order the gateway happened to answer in.
- * Every answer is kept as a variant, so nothing one function states is lost.
- */
-export function collectTraeSoloModels(
+/** The main directory owns membership and metadata. Details only supply route capacities. */
+function collectTraeVariants(
   list: readonly unknown[],
   directoryFunction: string,
-  byId: Map<string, TraeSoloModel>,
+  byId: Map<string, Map<string, TraeVariantDetail>>,
 ): void {
   for (const raw of list) {
     if (typeof raw !== 'object' || raw === null) continue
     const config = raw as Record<string, unknown>
-    // The wire `config_name` is what `llm_utils_chat` accepts — NOT
-    // `model_name` (a `__dev`/`__max` variant naming the checkpoint).
-    const id = typeof config['config_name'] === 'string' ? config['config_name'] : ''
-    if (id === '') continue
-    const display = typeof config['display_config'] === 'object' && config['display_config'] !== null
-      ? config['display_config'] as Record<string, unknown>
-      : {}
+    const id = config['config_name']
+    const variants = typeof id === 'string' ? byId.get(id.trim()) : undefined
+    if (!variants) continue
     const details = Array.isArray(config['model_detail_list']) ? config['model_detail_list'] : []
     const detail = typeof details[0] === 'object' && details[0] !== null ? details[0] as Record<string, unknown> : {}
-    // Verified against the live directory (208 rows): `context_window_tokens.dev`
-    // is the model's window, and `prompt_max_tokens` is that window MINUS the
-    // output budget — `prompt_max_tokens + max_tokens` equalled it on every row
-    // (Doubao-Seed-Evolving: 224000 + 32000 = 256000). Publishing the prompt
-    // figure as the window understated every model by its own output budget, so
-    // the window is read first and the prompt figure is only the fallback for a
-    // row that carries no window. A `.max` beside `.dev` is the same window for
-    // the `__max` checkpoint, which the unsuffixed `config_name` does not select.
     const contextTokens = typeof config['context_window_tokens'] === 'object' && config['context_window_tokens'] !== null
       ? config['context_window_tokens'] as Record<string, unknown>
       : {}
-    const contextWindow = finitePositive(contextTokens['dev']) ?? finitePositive(detail['prompt_max_tokens'])
-    // Max is a second, larger window the model accepts with Max mode on. It is
-    // not a different checkpoint - the same `config_name` serves both - so a row
-    // that states one is the same model with more room.
-    const maxContextWindow = finitePositive(contextTokens['max'])
-    const maxTokens = finitePositive(detail['max_tokens'])
-    const reasoning = parseTraeReasoningCapability({ ...config, ...detail })
-    const features = wireModelFeatures(config['display_contact_config'])
-    // `display_config.multimodal` is the directory's own vision flag, and it
-    // varies per model (true for Doubao-Seed-*, kimi-k3, deepseek-v4.1-flash,
-    // qwen3.8-max). Sending an OpenAI image block through this gateway to a
-    // model it marks true was verified against the live account, so the flag is
-    // published rather than guessed from a name.
-    const multimodal = display['multimodal']
-    const variant: TraeSoloVariant = {
+    const variant: TraeVariantDetail = {
       function: directoryFunction,
-      ...contextWindow === undefined ? {} : { contextWindow },
-      ...maxContextWindow === undefined ? {} : { maxContextWindow },
-      ...maxTokens === undefined ? {} : { maxTokens },
+      contextWindow: finitePositive(contextTokens['dev']),
+      maxContextWindow: finitePositive(contextTokens['max']),
+      promptMaxTokens: finitePositive(detail['prompt_max_tokens']),
+      maxTokens: finitePositive(detail['max_tokens']),
     }
-    const existing = byId.get(id)
-    const variants = [...existing?.variants ?? []]
-    const known = variants.findIndex((entry) => entry.function === directoryFunction)
-    const previous = known === -1 ? undefined : variants[known]
-    if (previous === undefined) variants.push(variant)
-    else if (variantReach(variant) > variantReach(previous) || (variant.maxTokens ?? 0) > (previous.maxTokens ?? 0)) {
-      variants[known] = variant
+    const previous = variants.get(directoryFunction)
+    if (!previous || prefersVariant(variant, previous)) {
+      variants.set(directoryFunction, variant)
     }
-    if (existing !== undefined) {
-      byId.set(id, { ...existing, ...figuresFrom(variants), variants })
-      continue
-    }
-    byId.set(id, {
-      id,
-      name: typeof display['display_name'] === 'string' && display['display_name'] !== '' ? display['display_name'] : id,
-      ...reasoning === undefined ? {} : { reasoning },
-      ...features,
-      ...typeof multimodal === 'boolean' ? { supportsImages: multimodal } : {},
-      ...figuresFrom(variants),
-      variants,
-    })
   }
 }
 
@@ -682,21 +639,6 @@ export const TRAE_CHECKIN_CLAIM_PATH = '/trae/api/v2/ug/checkin_credits/claim'
  * turn in half.
  */
 const TRAE_HEADERS_TIMEOUT_MS = 60_000
-
-/**
- * Headers the check-in endpoints are proven with. `x-device-id` must be the
- * persisted 16-digit device number: a GUID answers 9074 ("too many
- * participants"), so it comes from `identity`, never from a fresh value.
- */
-function traeCheckinHeaders(credential: TraeCredential, identity: TraeIdentity, region: TraeRegion = 'cn', deviceId = identity.deviceId): Record<string, string> {
-  return {
-    'Authorization': `Cloud-IDE-JWT ${credential.accessToken}`,
-    'X-User-Region': region,
-    'x-device-id': deviceId,
-    'Content-Type': 'application/json',
-    'Accept': 'application/json',
-  }
-}
 
 /**
  * The international pay host's subscription answer.
@@ -810,6 +752,7 @@ function traeCreditPacksOf(payload: unknown): TraeCreditPack[] {
   const list = envelope['user_entitlement_pack_list']
   if (!Array.isArray(list)) return []
   const packs: TraeCreditPack[] = []
+  const now = Date.now()
   for (const entry of list) {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
     const pack = entry as Record<string, unknown>
@@ -823,12 +766,13 @@ function traeCreditPacksOf(payload: unknown): TraeCreditPack[] {
     const remaining = Math.max(0, total - consumed)
     if (remaining <= 0) continue
     const base = pack['entitlement_base_info'] as Record<string, unknown>
-    const expiresAt = traeNumber(pack['expire_time'], 0)
+    const expiresAt = sourceExpiryMs(pack['expire_time'])
+    if (expiresAt > 0 && expiresAt <= now) continue
     packs.push({
       name: traePackNameOf(pack, base),
       remaining,
       total,
-      ...expiresAt > 0 ? { expiresAtMs: expiresAt * 1000 } : {},
+      ...expiresAt > 0 ? { expiresAtMs: expiresAt } : {},
     })
   }
   return packs
@@ -930,7 +874,7 @@ export class TraeSoloUpstreamClient {
     const directory = await this.readRemoteModels(credential, region, signal)
     const base = REGION_GATEWAYS[region].chat
     const headers = { ...buildTraeHeaders(credential, identity), Accept: 'application/json' }
-    const byId = new Map<string, TraeSoloModel>()
+    const byId = new Map(directory.map(({ id }) => [id, new Map<string, TraeVariantDetail>()]))
     /** The functions whose answer this read could not use, by name only. */
     const failedFunctions: string[] = []
     // Read details concurrently, then collect variants in priority order.
@@ -970,18 +914,25 @@ export class TraeSoloUpstreamClient {
         failedFunctions.push(answer.directoryFunction)
         continue
       }
-      collectTraeSoloModels(answer.list, answer.directoryFunction, byId)
+      collectTraeVariants(answer.list, answer.directoryFunction, byId)
+    }
+    for (const model of directory) {
+      const variants = byId.get(model.id)
+      if (!variants || variants.has(TRAE_MODEL_FUNCTION)) continue
+      const base = model.variants?.find(variant => variant.function === TRAE_MODEL_FUNCTION)
+      if (base !== undefined) variants.set(TRAE_MODEL_FUNCTION, { ...base })
     }
     signal?.throwIfAborted()
     const models = directory.map(model => {
       const detail = byId.get(model.id)
-      if (detail === undefined) return model
-      // The remote capacities describe solo_agent; other functions keep their own tiers.
-      const variants = detail.variants!.map(variant => variant.function === TRAE_MODEL_FUNCTION ? {
-        ...variant,
-        contextWindow: variant.contextWindow ?? model.contextWindow,
-        maxContextWindow: variant.maxContextWindow ?? model.maxContextWindow,
-      } : variant)
+      if (!detail?.size) return model
+      const variants = Array.from(detail.values(), ({ promptMaxTokens, ...variant }) => {
+        const remote = variant.function === TRAE_MODEL_FUNCTION ? model : undefined
+        // The prompt budget excludes output, so only use it when both full windows are missing.
+        variant.contextWindow ??= remote?.contextWindow ?? promptMaxTokens
+        variant.maxContextWindow ??= remote?.maxContextWindow
+        return variant
+      })
       return { ...model, ...figuresFrom(variants), variants }
     })
     return { models, partial: failedFunctions.length > 0, failedFunctions }
@@ -1027,71 +978,61 @@ export class TraeSoloUpstreamClient {
     return this.postCheckin(TRAE_CHECKIN_STATUS_PATH, signal, deviceId)
   }
 
-  /** Totals for this account (CN only): what the card shows as remaining. */
   async fetchUsageSummary(signal?: AbortSignal): Promise<TraeUsageSummary> {
-    const [credential, identity] = await Promise.all([this.options.credential(), this.options.identity()])
-    if (traeRegionOfCredential(credential) !== 'cn') throw new Error('Trae usage exists on CN only')
-    const response = await this.fetchImpl(traeEndpoint(REGION_GATEWAYS.cn.pay, TRAE_USAGE_PATH), {
-      redirect: 'error',
-      method: 'POST',
-      headers: traeCheckinHeaders(credential, identity),
-      body: JSON.stringify({ require_usage: true }),
-      signal: signal ?? AbortSignal.timeout(30_000),
+    const payload = await this.postPayJson(TRAE_USAGE_PATH, 'Trae usage', {
+      region: 'cn', body: { require_usage: true }, signal,
     })
-    const text = await response.text()
-    if (!response.ok) throw new Error(`Trae usage failed: HTTP ${response.status} ${text.slice(0, 200)}`)
-    let payload: unknown
-    try { payload = JSON.parse(text) as unknown } catch { throw new Error(`Trae usage: response is not valid JSON — ${text.slice(0, 200) || '(empty)'}`) }
     return traeUsageSummaryOf(payload)
   }
 
-  /**
-   * This account's subscription plan (international only).
-   *
-   * The ai region is subscription-based: it has no Work-credit totals, so the
-   * plan name is the figure its card shows. CN never calls this.
-   */
   async fetchPayStatus(signal?: AbortSignal): Promise<TraePayStatus> {
-    const [credential, identity] = await Promise.all([this.options.credential(), this.options.identity()])
-    const region = traeRegionOfCredential(credential)
-    if (region !== 'ai') throw new Error('Trae pay status exists on the international region only')
-    const response = await this.fetchImpl(traeEndpoint(REGION_GATEWAYS[region].pay, TRAE_PAY_STATUS_PATH), {
-      redirect: 'error',
-      method: 'POST',
-      headers: traeCheckinHeaders(credential, identity, region),
-      body: '{}',
-      signal: signal ?? AbortSignal.timeout(30_000),
-    })
-    const text = await response.text()
-    if (!response.ok) throw new Error(`Trae pay status failed: HTTP ${response.status} ${text.slice(0, 200)}`)
-    let payload: unknown
-    try { payload = JSON.parse(text) as unknown } catch { throw new Error(`Trae pay status: response is not valid JSON — ${text.slice(0, 200) || '(empty)'}`) }
+    const payload = await this.postPayJson(TRAE_PAY_STATUS_PATH, 'Trae pay status', { region: 'ai', signal })
     return traePayStatusOf(payload)
   }
 
-  /**
-   * Claim today's check-in (CN only). The answer carries no gained amount —
-   * read the status again afterwards if the number matters.
-   */
+  /** Read the status again after claiming to get the amount. */
   async claimCheckin(signal?: AbortSignal, deviceId?: string): Promise<TraeCheckinStatus> {
     return this.postCheckin(TRAE_CHECKIN_CLAIM_PATH, signal, deviceId)
   }
 
   private async postCheckin(path: string, signal?: AbortSignal, deviceId?: string): Promise<TraeCheckinStatus> {
-    const [credential, identity] = await Promise.all([this.options.credential(), this.options.identity()])
-    if (traeRegionOfCredential(credential) !== 'cn') throw new Error('Trae check-in exists on CN only')
-    const response = await this.fetchImpl(traeEndpoint(REGION_GATEWAYS.cn.pay, path), {
+    const payload = await this.postPayJson(path, 'Trae check-in', { region: 'cn', signal, deviceId })
+    return traeCheckinStatusOf(payload)
+  }
+
+  private async postPayJson(path: string, label: string, options: {
+    region: TraeRegion
+    body?: object
+    signal?: AbortSignal
+    deviceId?: string
+  }): Promise<unknown> {
+    const { region, body = {}, signal, deviceId } = options
+    const credential = await this.options.credential()
+    if (traeRegionOfCredential(credential) !== region) {
+      throw new Error(`${label} exists on ${region === 'cn' ? 'CN' : 'the international region'} only`)
+    }
+    const response = await this.fetchImpl(traeEndpoint(REGION_GATEWAYS[region].pay, path), {
       redirect: 'error',
       method: 'POST',
-      headers: traeCheckinHeaders(credential, identity, 'cn', deviceId ?? identity.deviceId),
-      body: '{}',
+      headers: {
+        'Authorization': `Cloud-IDE-JWT ${credential.accessToken}`,
+        'X-User-Region': region,
+        'x-device-id': deviceId ?? (await this.options.identity()).deviceId,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+      body: JSON.stringify(body),
       signal: signal ?? AbortSignal.timeout(30_000),
     })
+    const limit = 200
+    if (!response.ok) {
+      const detail = await readErrorBody(response, limit, signal)
+      throw new Error(`${label} failed: HTTP ${response.status} ${detail}`.trimEnd())
+    }
     const text = await response.text()
-    if (!response.ok) throw new Error(`Trae check-in failed: HTTP ${response.status} ${text.slice(0, 200)}`)
-    let payload: unknown
-    try { payload = JSON.parse(text) as unknown } catch { throw new Error(`Trae check-in: response is not valid JSON — ${text.slice(0, 200) || '(empty)'}`) }
-    return traeCheckinStatusOf(payload)
+    try { return JSON.parse(text) as unknown } catch {
+      throw new Error(`${label}: response is not valid JSON — ${text.slice(0, limit) || '(empty)'}`)
+    }
   }
 
   /** Send one chat body through the credential's regional gateway. */

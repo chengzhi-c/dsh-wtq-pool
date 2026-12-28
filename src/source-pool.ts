@@ -20,11 +20,17 @@ export interface SourcePoolHost {
   sourceRegionKey(source: string, region: string): string
 }
 
+/** A timestamped sign-in is unusable once its recorded expiry has passed. */
+export function sourceCredentialExpired(credential: SourceCredential, now: number): boolean {
+  const expiry = credential.expiresAtMs
+  return expiry !== undefined && expiry > 0 && expiry <= now
+}
+
 /** One pool's state, and the decisions made from it. */
 export interface SourcePool {
   /** account key -> the timestamp that account's soonest one-off pack runs out at. */
   sourceCreditExpiry: Map<string, number>
-  /** region key -> how far round-robin has walked that region's live accounts. */
+  /** Region key and candidate set -> how far round-robin has walked that set. */
   sourceRotation: Map<string, number>
   /** Account and token failures expire independently; renewal only clears the token failure. */
   sourceFailureHold: Map<string, { cooldownUntil: number; authenticationUntil: number }>
@@ -144,12 +150,6 @@ export function createSourcePool(host: SourcePoolHost): SourcePool {
   }
 
 
-  /** A sign-in with no expiry is still usable. Only a timestamp that has passed is dead. */
-  function sourceCredentialExpired(credential: SourceCredential, now: number): boolean {
-    const expiry = credential.expiresAtMs
-    return expiry !== undefined && expiry > 0 && expiry <= now
-  }
-
   /**
    * One source region's credentials, in the order its gateway should try them:
    * start at the picked account and wrap through discovery order, with expired
@@ -200,7 +200,11 @@ export function createSourcePool(host: SourcePoolHost): SourcePool {
     if ((rotate !== true && !peek) || preferred || healthy.length < 2 || distribution !== "round-robin") {
       return healthy.concat(held, expired)
     }
-    const key = host.sourceRegionKey(source, region)
+    // Models (and image/reasoning filters) can expose different candidate sets
+    // in the same region. A shared index would then keep landing on the same
+    // first entries and skip the rest, so each set walks its own rotation.
+    // Wrapped so `idOf` never receives the array index as a second argument.
+    const key = host.sourceRegionKey(source, region) + "\n" + JSON.stringify(healthy.map(item => idOf(item)))
     const step = (sourceRotation.get(key) ?? 0) % healthy.length
     // A preview names the account this request would use without consuming the
     // turn: a panel read must not decide which account the next chat lands on.

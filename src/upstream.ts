@@ -683,13 +683,6 @@ function billingHeaders(credential: WorkBuddyCredential): Record<string, string>
   return headers
 }
 
-/** One JSON-envelope response from the upstream, already unwrapped. */
-interface Envelope {
-  code: number
-  msg: string
-  data: unknown
-}
-
 /**
  * Gateway denials that arrive as an HTML page rather than a JSON envelope.
  *
@@ -788,7 +781,7 @@ export async function readErrorBody(
   return text.length > limitBytes ? text.slice(0, limitBytes) : text
 }
 
-async function readEnvelope(response: Response, signal?: AbortSignal): Promise<Envelope> {
+async function readEnvelope(response: Response, signal?: AbortSignal): Promise<Record<string, unknown>> {
   // An error page declares no useful size and used to be read whole before the
   // caller sliced it to 160 characters; a large HTML page could stall the
   // process. An error status is bounded here, while a success document is the
@@ -808,43 +801,41 @@ async function readEnvelope(response: Response, signal?: AbortSignal): Promise<E
       kind: classifyUpstreamError(response.status, text),
     })
   }
+  const invalid = (reason: string, excerpt = ''): Error => {
+    const error = new Error(`workbuddy upstream returned ${reason} (http ${response.status})${excerpt}`)
+    return response.ok ? error : Object.assign(error, { kind: classifyUpstreamError(response.status, text) })
+  }
   let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    throw new Error(`workbuddy upstream returned non-JSON (http ${response.status}): ${redactSecrets(text).slice(0, 160)}`)
+  try { parsed = JSON.parse(text) } catch {
+    throw invalid('non-JSON', ': ' + redactSecrets(text).slice(0, 160))
   }
-  if (typeof parsed !== 'object' || parsed === null) {
-    throw new Error(`workbuddy upstream returned an unexpected document (http ${response.status})`)
-  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw invalid('an unexpected document')
   const document = parsed as Record<string, unknown>
   // The business code arrives as a number on the chat path and as a numeric
-  // string on some JSON endpoints. Reading only the number turned `"12153"`
-  // into success, so the refusal was never classified and the sign-in was
-  // served again on the next request.
+  // string on some JSON endpoints. Unknown codes stay unknown so an explicit
+  // refusal cannot be mistaken for success.
   const rawCode = document['code']
   const code = typeof rawCode === 'number' && Number.isFinite(rawCode)
     ? rawCode
     : typeof rawCode === 'string' && /^-?\d+$/u.test(rawCode.trim())
       ? Number(rawCode.trim())
-      : 0
-  return {
-    code,
-    msg: typeof document['msg'] === 'string' ? document['msg'] : '',
-    data: 'data' in document ? document['data'] : undefined,
-  }
-}
+      : undefined
+  const error = document['error']
+  const nested = asRecord(error)
+  const detail = typeof error === 'string' ? error : nested['message']
+  const errorMessage = typeof detail === 'string' ? detail.trim() : ''
+  const errorCode = nested['code']
+  const refused = errorMessage || (errorCode && errorCode !== '0')
+  if (response.ok && code === 0 && !refused) return asRecord(document['data'])
 
-/** Fail an envelope whose business code is non-zero, classified like HTTP errors. */
-function envelopeError(status: number, envelope: Envelope): Error {
-  // Classified from the envelope rebuilt as a document, not from `msg` alone:
-  // the business codes that decide a class live in the `code` field, so passing
-  // only the message hid 11140/11158 from every JSON answer and left a refused
-  // roster read looking like a plain client error.
-  const document = JSON.stringify({ code: envelope.code, msg: envelope.msg })
-  const kind = classifyUpstreamError(status, document)
-  return Object.assign(
-    new Error(`workbuddy upstream ${kind} (http ${status}): ${redactSecrets(envelope.msg).slice(0, 160)}`),
+  // The host recognizes already-claimed receipts by the upstream message.
+  const msg = (typeof document['msg'] === 'string' && document['msg'].trim()) || errorMessage
+  const failureCode = code || errorCode || rawCode
+  const kind = classifyUpstreamError(response.status, JSON.stringify({ code: failureCode, msg }))
+  const reason = msg || (typeof failureCode === 'string' || typeof failureCode === 'number'
+    ? `code ${failureCode}` : 'missing or invalid business code')
+  throw Object.assign(
+    new Error(`workbuddy upstream ${kind} (http ${response.status}): ${redactSecrets(reason).slice(0, 160)}`),
     { kind },
   )
 }
@@ -1515,11 +1506,7 @@ export class WorkBuddyUpstreamClient {
       headers: refreshHeaders(credential),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response)
-    if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope)
-    const data = typeof envelope.data === 'object' && envelope.data !== null
-      ? envelope.data as Record<string, unknown>
-      : {}
+    const data = await readEnvelope(response)
     const accessToken = typeof data['accessToken'] === 'string' ? data['accessToken'] : ''
     if (accessToken === '') {
       throw new Error('workbuddy token refresh returned no accessToken; sign in again in the WorkBuddy app')
@@ -1586,11 +1573,7 @@ export class WorkBuddyUpstreamClient {
       headers,
       ...signal === undefined ? {} : { signal },
     })
-    const envelope = await readEnvelope(response)
-    if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope)
-    const data = typeof envelope.data === 'object' && envelope.data !== null
-      ? envelope.data as Record<string, unknown>
-      : {}
+    const data = await readEnvelope(response, signal)
     const rawModels = Array.isArray(data['models']) ? data['models'] : []
     const agents = Array.isArray(data['agents']) ? data['agents'] : []
     let cliIds: readonly string[] | undefined
@@ -1598,7 +1581,7 @@ export class WorkBuddyUpstreamClient {
       if (typeof agent === 'object' && agent !== null) {
         const wrapped = agent as Record<string, unknown>
         if (wrapped['name'] === 'cli' && Array.isArray(wrapped['models'])) {
-          cliIds = wrapped['models'].filter((id): id is string => typeof id === 'string')
+          cliIds = [...new Set(wrapped['models'].filter((id): id is string => typeof id === 'string'))]
           break
         }
       }
@@ -1637,36 +1620,29 @@ export class WorkBuddyUpstreamClient {
       }),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response)
-    if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope)
-    const wrapper = typeof envelope.data === 'object' && envelope.data !== null
-      ? envelope.data as Record<string, unknown>
-      : {}
-    const data = typeof wrapper['Response'] === 'object' && wrapper['Response'] !== null
-      ? wrapper['Response'] as Record<string, unknown>
-      : {}
-    const inner = typeof data['Data'] === 'object' && data['Data'] !== null
-      ? data['Data'] as Record<string, unknown>
-      : {}
-    const rawAccounts = Array.isArray(inner['Accounts']) ? inner['Accounts'] : []
+    const data = await readEnvelope(response)
+    const billing = asRecord(data['Response'])
+    const error = billing['Error']
+    if (error) {
+      const { Code, Message } = asRecord(error)
+      const detail = [Code, Message].filter(value => typeof value === 'string' || typeof value === 'number').join(' ')
+      throw new Error(`workbuddy billing failed: ${redactSecrets(detail).slice(0, 160) || 'Response.Error'}`)
+    }
+    const rawAccounts = asRecord(billing['Data'])['Accounts']
+    if (!Array.isArray(rawAccounts)) throw new Error('workbuddy billing response missing Response.Data.Accounts')
 
     let total = 0
     let expiringSoon = 0
     let nearestExpiryMs: number | undefined
     const SOON_MS = 3 * 24 * 60 * 60 * 1000
     const parseDate = (raw: unknown): number | undefined => {
-      // Milliseconds when the number is already one, seconds when it is an epoch
-      // a second long: every other date reader in this plugin normalises the two
-      // this way, and taking only the millisecond shape silently dropped a
-      // pack's expiry, which then left the `expiry` distribution blind to it.
-      if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-        return raw > 1_000_000_000_000 ? raw : raw > 1_000_000_000 ? raw * 1000 : undefined
+      if (typeof raw !== 'number' && typeof raw !== 'string') return undefined
+      const numeric = Number(raw)
+      if (Number.isFinite(numeric)) {
+        return numeric >= 1e12 ? numeric : numeric > 1e9 ? numeric * 1000 : undefined
       }
-      if (typeof raw === 'string' && raw !== '') {
-        const parsed = Date.parse(raw)
-        if (!Number.isNaN(parsed)) return parsed
-      }
-      return undefined
+      const parsed = typeof raw === 'string' ? Date.parse(raw) : NaN
+      return Number.isFinite(parsed) ? parsed : undefined
     }
     const packages: WorkBuddyCreditPackage[] = []
     for (const raw of rawAccounts) {
@@ -1719,11 +1695,7 @@ export class WorkBuddyUpstreamClient {
       body: '{}',
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response)
-    if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope)
-    const data = typeof envelope.data === 'object' && envelope.data !== null
-      ? envelope.data as Record<string, unknown>
-      : {}
+    const data = await readEnvelope(response)
     return {
       active: data['active'] === true,
       todayCheckedIn: data['today_checked_in'] === true,
@@ -1745,11 +1717,7 @@ export class WorkBuddyUpstreamClient {
       body: '{}',
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response)
-    if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope)
-    const data = typeof envelope.data === 'object' && envelope.data !== null
-      ? envelope.data as Record<string, unknown>
-      : {}
+    const data = await readEnvelope(response)
     return {
       credit: numberField(data, 'credit'),
       streakDays: numberField(data, 'streak_days'),
@@ -1763,11 +1731,7 @@ export class WorkBuddyUpstreamClient {
       headers: billingHeaders(credential),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response)
-    if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope)
-    const data = typeof envelope.data === 'object' && envelope.data !== null
-      ? envelope.data as Record<string, unknown>
-      : {}
+    const data = await readEnvelope(response)
     const raw = data['buddy']
     if (raw === null || raw === undefined) return null
     if (typeof raw !== 'object' || Array.isArray(raw)) return null
@@ -1785,11 +1749,7 @@ export class WorkBuddyUpstreamClient {
       headers: billingHeaders(credential),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response)
-    if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope)
-    const data = typeof envelope.data === 'object' && envelope.data !== null
-      ? envelope.data as Record<string, unknown>
-      : {}
+    const data = await readEnvelope(response)
     return {
       state: typeof data['state'] === 'string' ? data['state'] : '',
       dailyLimitReached: data['daily_limit_reached'] === true,
@@ -1810,8 +1770,7 @@ export class WorkBuddyUpstreamClient {
       body: JSON.stringify({ location_id: locationId }),
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response)
-    if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope)
+    await readEnvelope(response)
   }
 
   /**
@@ -1826,76 +1785,8 @@ export class WorkBuddyUpstreamClient {
       body: '{}',
       signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response)
-    if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope)
-    const data = typeof envelope.data === 'object' && envelope.data !== null
-      ? envelope.data as Record<string, unknown>
-      : {}
+    const data = await readEnvelope(response)
     return numberField(data, 'reward_credit')
-  }
-
-  /**
-   * Report one chat activity. The full event shape, not a minimal subset: the
-   * upstream lights growth streak on this,
-   * and a trimmed event risks a future tightening. `userId` is the account
-   * uid — without it the upstream answers 200 yet silently drops the report.
-   *
-   * The uid is not optional and is not substituted: the `uin` is a different
-   * identifier, and sending it produced exactly the silent drop the comment
-   * above warns about, with a 200 to show for it. An account that carries no
-   * uid fails loudly instead.
-   */
-  async reportChatActivity(credential: WorkBuddyCredential, conversationId: string): Promise<void> {
-    const uid = credential.uid ?? ''
-    if (uid === '') throw new Error('workbuddy report needs a uid-bearing credential')
-    const now = Date.now()
-    const event = {
-      eventCode: 'chat_request_send',
-      timestamp: now,
-      reportDelay: 0,
-      mode: 'craft',
-      conversationId,
-      requestId: conversationId,
-      inputLength: 12,
-      requestModelId: 'deepseek-v4-flash',
-      requestModelName: 'DeepSeek V4 Flash',
-      isPlan: false,
-      isAutoExecuteTerminal: false,
-      isAutoModify: false,
-      codebaseEnable: false,
-      maxToken: 0,
-      maxSteps: 0,
-      temperature: 0,
-      maxRetries: 0,
-      mentionContexts: [],
-      knowledgeId: [],
-      knowledgeName: [],
-      codebaseId: '',
-      mentionContextCount: 0,
-      command: '',
-      expertId: '',
-      recommendId: '',
-      skillId: '',
-      skillCount: 0,
-      totalCount: 0,
-      fileUri: '',
-      presentAt: now,
-      traceId: '',
-      rootRequestId: conversationId,
-      parentConversationId: conversationId,
-      agentName: 'default',
-      agentType: 'conversation',
-      userId: uid,
-    }
-    const response = await this.fetchImpl(`${billingBase(credential)}/v2/report`, {
-      redirect: 'error',
-      method: 'POST',
-      headers: billingHeaders(credential),
-      body: JSON.stringify([event]),
-      signal: AbortSignal.timeout(JSON_TIMEOUT_MS),
-    })
-    const envelope = await readEnvelope(response)
-    if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope)
   }
 
   /**
@@ -1920,9 +1811,7 @@ export class WorkBuddyUpstreamClient {
       ...body === undefined ? {} : { body: JSON.stringify(body) },
       signal: AbortSignal.timeout(GROWTH_TIMEOUT_MS),
     })
-    const envelope = await readEnvelope(response)
-    if (!response.ok || envelope.code !== 0) throw envelopeError(response.status, envelope)
-    return asRecord(envelope.data)
+    return readEnvelope(response)
   }
 
   /**
@@ -1998,9 +1887,13 @@ export class WorkBuddyUpstreamClient {
     for (const entry of cells) {
       const cell = asRecord(entry)
       const date = typeof cell['date'] === 'string' ? cell['date'].slice(0, 10) : ''
-      if (date === yesterday) return numberField(cell, 'score') === 0
+      if (date !== yesterday) continue
+      const score = cell['score']
+      if (typeof score === 'number' && Number.isFinite(score)) return score === 0
+      if (typeof score === 'string' && /^[+-]?\d+(?:\.\d+)?$/u.test(score.trim())) return !/[1-9]/u.test(score)
+      throw new Error('workbuddy growth heatmap has no usable yesterday score')
     }
-    return false
+    throw new Error('workbuddy growth heatmap has no yesterday cell')
   }
 
   /** Spend one make-up card on a past day (`YYYY-MM-DD`). */

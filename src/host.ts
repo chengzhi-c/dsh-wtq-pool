@@ -1,32 +1,6 @@
-/*
- * This file is a transcription of the plugin's original untyped JavaScript
- * engine, kept line-for-line so the pool's behaviour is unchanged. It carries no
- * type annotations, so it is exempted from `strict` checking; the typed
- * integration around it (`index.ts`, `pi-compat.ts`, `web-panel.ts`, the client
- * half) is checked normally.
- */
 // @ts-nocheck
-/**
- * dsh-wtq-pool - the plugin's engine.
- *
- * Merges every WorkBuddy, Trae and Qoder desktop sign-in on this machine into
- * one model pool that fails over on its own:
- *
- *   1. discover every sign-in on this machine (read-only),
- *   2. serve each vendor edition from its own loopback OpenAI-compatible
- *      endpoint,
- *   3. publish those endpoints as six providers,
- *   4. rotate to the next account whenever the upstream answers 429.
- *
- * This file is the engine, not the entry: `index.ts` owns the Cordis
- * activation and the provider registrations, and `pi-compat.ts` is the bridge
- * between the two. Everything below is written against that bridge.
- *
- * Upstream traffic uses the platform `fetch` rather than a host network bridge:
- * a bridged response is buffered into text, and a provider contract needs the
- * upstream SSE body relayed as it arrives. Nothing leaves this machine except
- * to the three vendors' own endpoints.
- */
+// This legacy host uses pi-compat.ts for Cordis integration. Source account
+// validation and request routing are checked separately in source-routing.ts.
 
 import * as path from 'node:path'
 import * as fs from 'node:fs'
@@ -41,6 +15,23 @@ import {
   catalogFromUpstream,
   hasOverride,
 } from './catalog'
+import {
+  CONSERVATIVE_CONTEXT_WINDOW,
+  DEFAULT_MAX_TOKENS,
+  HOST_THINKING_LEVELS,
+  mergeSelectionForPartialRoster,
+  modelSelectionBaseline,
+  normalizeSelection,
+  parseKnownModelIds,
+  parseSelectionEdit,
+  positiveInteger,
+  sourcePublishedModels as buildSourcePublishedModels,
+  sourceRosterFor,
+  workBuddySelection,
+  type SourceCatalogModel,
+  type SourceNativeModel,
+  type SourceSelection,
+} from './source-models'
 import { createWorkBuddyShim } from './shim'
 import {
   CHECKIN_POLL_MS,
@@ -61,11 +52,15 @@ import { QoderUpstreamClient } from './qoder-client'
 import { redactSecrets, safeMessage, liftUpstreamMessage } from './loopback'
 import { startDeviceLogin, pollDeviceLogin } from './login'
 import { startQoderLogin, pollQoderLogin } from './source-login'
-import { SourceSignInStore, parseSourceSignIns, sourceSignInRegion } from './source-signins'
-import { createSourcePool, sourceAccountId, uniqueSourceLabels } from './source-pool'
+import { SourceSignInStore, parseSourceSignIns, sourceSignInId, sourceSignInRegion, type ManagedSource } from './source-signins'
+import { createSourcePool, sourceAccountId, uniqueSourceLabels, type SourcePool } from './source-pool'
+import { createSourceRouting, qoderClientCredential, QODER_REGIONS, TRAE_REGIONS } from './source-routing'
 import { atRestKeyFailure } from './at-rest'
 import { pi } from './pi-compat'
 import { accountLogTag } from './log'
+import { DOUBAO_PROVIDER_ID, doubaoWork } from './doubao-work'
+
+export { CONSERVATIVE_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS } from './source-models'
 
 /** The one background service this plugin registers. */
 const SERVICE_ID = "provider-host";
@@ -82,6 +77,7 @@ const SOURCE_SETTING_KEYS = {
   workbuddy: "sourceWorkbuddy",
   trae: "sourceTrae",
   qoder: "sourceQoder",
+  doubao: "sourceDoubao",
 };
 /**
  * The settings key behind one source name, or undefined for anything else.
@@ -149,7 +145,6 @@ const REGION_PORTS = { cn: PORT_BASE, global: PORT_BASE + 10 };
  * pool, so they get their own map, ports and provider ids. The two existing
  * WorkBuddy rows above are untouched: nothing migrates and nothing is renamed.
  */
-const TRAE_REGIONS = ["cn", "ai"];
 const TRAE_PROVIDER_ID_BY_REGION = { cn: "wtqpool-trae-cn", ai: "wtqpool-trae-ai" };
 const TRAE_PROVIDER_NAME_BY_REGION = {
   cn: "Trae CN",
@@ -169,7 +164,6 @@ function activeTraeRegions() {
  * its credentials never enter the WorkBuddy account pool, so they get their
  * own map, ports and provider ids all the same. Nothing above is touched.
  */
-const QODER_REGIONS = ["cn", "global"];
 const QODER_PROVIDER_ID_BY_REGION = { cn: "wtqpool-qoder-cn", global: "wtqpool-qoder-global" };
 const QODER_PROVIDER_NAME_BY_REGION = {
   cn: "Qoder CN",
@@ -180,8 +174,8 @@ const QODER_PORTS = { cn: PORT_BASE + 40, global: PORT_BASE + 50 };
 /** region -> { region, gateway, baseUrl, portFallback, lastError }. */
 const qoderGateways = new Map();
 /** Token snapshots fence delayed authentication failures after a newer discovery. */
-const sourceCredentialTokens = new Map();
-const sourceCredentialReads = new Map();
+const sourceCredentialTokens = new Map<string, string>();
+const sourceCredentialReads = new Map<string, number>();
 let sourceCredentialReadSequence = 0;
 /** Regions whose source is switched on and which are not parked. */
 function activeQoderRegions() {
@@ -197,22 +191,23 @@ async function discoverSourceCredentials(source, regions) {
   for (const region of active) sourceCredentialReads.set(sourceRegionKey(source, region), sequence);
   const found = source === "trae" ? await discoverTraeCredentials(undefined, active) : await discoverQoderCredentials(undefined, active);
   if (!stillLoaded(generation) || signal.aborted) return { credentials: [], failures: [] };
-  const credentials = dataPath === "" ? found.credentials : await sourceSignInStore().discover(source, found.credentials, active, signal);
+  const credentials = dataPath === "" ? found.credentials : await sourceSignInStore().discover(
+    source, found.credentials, active, signal,
+  );
   if (!stillLoaded(generation) || signal.aborted) return { credentials: [], failures: [] };
   const currentRegions = active.filter(region => sourceCredentialReads.get(sourceRegionKey(source, region)) === sequence);
-  const activeCredentials = credentials.filter(credential => active.includes(
-    source === "trae" ? traeRegionOfCredential(credential) : credential.region,
-  ));
-  const currentCredentials = activeCredentials.filter(credential => currentRegions.includes(
-    source === "trae" ? traeRegionOfCredential(credential) : credential.region,
-  ));
-  const live = new Set();
-  for (const credential of currentCredentials) {
-    const region = source === "trae" ? traeRegionOfCredential(credential) : credential.region;
-    const id = source === "trae" ? traeAccountId(credential) : qoderAccountId(credential);
+  const activeCredentials = [];
+  const live = new Set<string>();
+  for (const credential of credentials) {
+    const region = sourceSignInRegion(credential);
+    if (!active.includes(region)) continue;
+    activeCredentials.push(credential);
+    // Only the latest read of a region may replace its token snapshot.
+    if (!currentRegions.includes(region)) continue;
+    const id = sourceSignInId(credential);
     const key = accountStateKey(source, region, id);
     live.add(key);
-    const token = credential.token ?? credential.accessToken;
+    const token = "token" in credential ? credential.token : credential.accessToken;
     if (sourceCredentialTokens.has(key) && sourceCredentialTokens.get(key) !== token) {
       clearSourceAuthenticationFailure(source, region, id);
     }
@@ -224,7 +219,7 @@ async function discoverSourceCredentials(source, regions) {
   return {
     credentials: activeCredentials,
     failures: found.failures.filter(failure => active.includes(
-      source === "trae" ? traeRegionOfCredential(failure) : failure.region,
+      "edition" in failure ? traeRegionOfCredential(failure) : failure.region,
     )),
   };
 }
@@ -240,30 +235,13 @@ async function discoverSourceCredentials(source, regions) {
 const PORT_RESERVE_ATTEMPTS = 6;
 const PORT_RESERVE_INTERVAL_MS = 250;
 
-/** Levels the host's thinking picker accepts, in the order it shows them. */
-const HOST_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
 /** Publication bounds this plugin holds its provider declarations to. */
 const MAX_MODELS = 64;
-/** Ids one gateway's stored selection may name, well past the published cap. */
-const MAX_STORED_MODEL_IDS = 512;
-const MAX_TOKEN_BUDGET = 0xffffffff;
-/** Longest model id the declaration can publish; anything past it is unroutable. */
-const MAX_MODEL_ID_LENGTH = 256;
 /**
  * Highest credit floor the panel may store: the reserve is compared against a
  * real balance, so a floor past any balance parks the account for good.
  */
 const MAX_CREDIT_RESERVE = 1e9;
-/**
- * The figures `index.ts` falls back to when a roster row names none.
- *
- * Exported rather than re-typed there: two copies of the same number drift the
- * moment one of them is retuned, and the drift is invisible until a model
- * without a declared window is published.
- */
-export const CONSERVATIVE_CONTEXT_WINDOW = 128000;
-export const DEFAULT_MAX_TOKENS = 32000;
 const CATALOG_TTL_MS = 30 * 60 * 1000;
 /**
  * How long a failed roster read waits before the next attempt.
@@ -378,7 +356,7 @@ let settingsReadSequence = 0;
  */
 let localSettingsRevision = 0;
 let dataPath = "";
-let sourceSignIns = null;
+let sourceSignIns: SourceSignInStore | null = null;
 function sourceSignInStore() {
   if (dataPath === "") throw panelError("no plugin data directory for saved accounts", "NO_DATA_DIR");
   sourceSignIns ??= new SourceSignInStore(dataPath);
@@ -479,7 +457,7 @@ let serviceStopped = false;
  * a pass that outlived its activation gives up instead of re-opening gateways
  * and timers the teardown has already closed.
  */
-function stillLoaded(generation) {
+function stillLoaded(generation: number) {
   return !serviceStopped && generation === loadGeneration;
 }
 /** The host settings listener, kept so onUnload can detach it. */
@@ -546,7 +524,7 @@ let growthReadEpoch = 0;
 /** Which read started last; only that answer may update the cache. */
 let growthReadSequence = 0
 /** Slots this process has collected, as `YYYY-MM-DDTHH` in the campaign's zone. */
-const autoCheckinSlots = new Set();
+const autoCheckinSlots = new Set<string>();
 /** The last automatic pass, for the panel's status line. */
 let autoCheckinLast = null;
 /** The last keep-alive pass, for the panel's status line. In memory only. */
@@ -563,7 +541,7 @@ let keepAliveLast = null;
  * retired the pass that was running then, not the ones still to come.
  */
 let checkinAbort = new AbortController();
-const checkinScope = new AsyncLocalStorage();
+const checkinScope = new AsyncLocalStorage<AbortSignal>();
 function currentCheckinSignal() {
   return checkinScope.getStore() ?? checkinAbort.signal;
 }
@@ -590,15 +568,6 @@ const TRAE_ACCOUNT_JITTER_MS = 2000;
 const GROWTH_AFTER_CHECKIN_MS = 1500;
 /** Between one domestic account and the next inside the growth pass. */
 const GROWTH_ACCOUNT_DELAY_MS = 400;
-/**
- * Pause after lighting the streak before reading it back.
- *
- * The upstream scores the reported chat against the account's streak in its own
- * time: a read issued in the same tick still answers the previous day's
- * counter, so the tier state read right after the report is stale by one day
- * and the pass reports nothing redeemed on the day the tier actually opened.
- */
-const STREAK_REPORT_READ_GAP_MS = 1200;
 
 function log(level, message) {
   try {
@@ -728,20 +697,15 @@ function enqueueWrite(work) {
   return run;
 }
 
-/**
- * Read, edit and write one settings key as a single serialised step.
- *
- * A dictionary-shaped setting is written back whole, so the read has to happen
- * inside the queue rather than before it: two channels that both read the old
- * document and then both wrote had the second overwrite the first, and the
- * panel answered success for a change that was already gone. Re-reading before
- * the edit also picks up whatever the host's own settings UI stored while this
- * one was waiting.
- *
- * `mutate` receives the value in force and answers the next one; answering
- * `undefined` means "no change", which skips the write entirely.
- */
-async function mutateSettings(key, mutate) {
+function mutateSettings(key, mutate) {
+  return mutateSettingsPatch(() => {
+    const next = mutate(settings[key]);
+    return next === undefined ? undefined : { [key]: next };
+  });
+}
+
+/** Read the latest settings and commit related keys together inside the write queue. */
+function mutateSettingsPatch(mutate) {
   const generation = loadGeneration;
   return enqueueWrite(async () => {
     if (generation !== loadGeneration) return false;
@@ -754,14 +718,12 @@ async function mutateSettings(key, mutate) {
       if (generation !== loadGeneration) return false;
     }
     if (!adopted) return false;
-    const current = settings[key];
-    const next = await mutate(current);
-    if (generation !== loadGeneration) return false;
-    if (next === undefined) return true;
+    const patch = mutate();
+    if (patch === undefined) return true;
     try {
-      await pi.plugin.setSettings({ [key]: next });
+      await pi.plugin.setSettings(patch);
       if (generation !== loadGeneration) return false;
-      replaceSettings({ ...settings, [key]: next });
+      replaceSettings({ ...settings, ...patch });
       settingsRevision += 1;
       localSettingsRevision += 1;
       return true;
@@ -1059,12 +1021,17 @@ function preferredAccountId(region) {
 }
 
 /** Storage key for one source region's picked account. */
-function sourceRegionKey(source, region) {
+function sourceRegionKey(source: string, region: string) {
   return source + ":" + region;
 }
 
 /** The account the user picked for one source region; "" means automatic. */
 function preferredSourceAccount(source, region) {
+  if (source === "doubao") {
+    // In automatic mode activeAccountId only anchors the model editor; it is
+    // not a picked account and must not pin priority distribution to it.
+    return sourceDistribution(source) === "priority" && !doubaoWork.isAutomatic() ? doubaoWork.getAccount()?.id ?? "" : "";
+  }
   const value = settings.preferredSourceAccounts?.[sourceRegionKey(source, region)];
   if (typeof value === "string") {
     const rows = source === "trae" ? traeAccountRows : qoderAccountRows;
@@ -1093,8 +1060,35 @@ function sourceAccountMayBePreferred(source, region, id) {
   const rows = source === "trae" ? traeAccountRows : qoderAccountRows;
   const now = Date.now();
   return rows.some((row) => row.region === region && row.id === id
-    && sourceAccountEnabled(source, region, id)
-    && !sourceCredentialExpired({ expiresAtMs: row.expiresAt }, now));
+    && sourceAccountProbeable(source, region, id, { expiresAtMs: row.expiresAt }, now));
+}
+
+function preferredAccountPatch(current, region, accountId) {
+  const next = {};
+  for (const key of REGIONS) {
+    const value = current && typeof current === "object" && !Array.isArray(current) ? current[key] : undefined;
+    if (typeof value === "string" && value !== "") next[key] = value;
+  }
+  if (accountId === "") delete next[region];
+  else next[region] = accountId;
+  return next;
+}
+
+function savePreferredAccount(region, accountId) {
+  return mutateSettings("preferredAccountIds", current => preferredAccountPatch(current, region, accountId));
+}
+
+function savePreferredSourceAccount(source, region, accountId) {
+  return mutateSettings("preferredSourceAccounts", current => {
+    if (!sourceAccountMayBePreferred(source, region, accountId)) {
+      throw panelError("that account is no longer available for this source", "INVALID");
+    }
+    const next = { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
+    const key = sourceRegionKey(source, region);
+    if (accountId === "") delete next[key];
+    else next[key] = { id: accountId };
+    return next;
+  });
 }
 
 /** Usage modes one source can follow. `expiry` spends the soonest one-off pack first. */
@@ -1142,7 +1136,7 @@ const {
   accountStateKey,
   noteSourceFailure,
   clearSourceAuthenticationFailure,
-  orderSourceCredentials,
+  orderSourceCredentials: orderPoolCredentials,
 } = sourcePool;
 
 function noteSourceExpiry(source, region, id, packages) {
@@ -1152,27 +1146,41 @@ function noteSourceExpiry(source, region, id, packages) {
   else sourceCreditExpiry.set(key, at);
 }
 
-function sourceAccountStates(value = settings.sourceAccountStates) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
-  const states = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const { source, region, id, state, label } = entry;
-    const regions = source === "trae" ? TRAE_REGIONS : source === "qoder" ? QODER_REGIONS : [];
-    if (!regions.includes(region) || typeof id !== "string" || id === ""
-      || key !== accountStateKey(source, region, id) || !["disabled", "removed"].includes(state)) continue;
-    states[key] = { source, region, id, state, ...(state === "removed" ? { label: typeof label === "string" ? label : id } : {}) };
+// Preview and dispatch can cross a pack deadline between balance reads.
+const orderSourceCredentials: SourcePool["orderSourceCredentials"] = (source, region, credentials, idOf, rotate) => {
+  if ((source === "trae" || source === "qoder") && sourceDistribution(source) === "expiry") {
+    const rows = source === "trae" ? traeAccountRows : qoderAccountRows;
+    for (const row of rows) {
+      if (row.region === region) noteSourceExpiry(source, region, row.id, row.usage?.credits?.packages);
+    }
   }
-  return states;
+  return orderPoolCredentials(source, region, credentials, idOf, rotate);
+};
+
+const {
+  sourceAccountStates,
+  sourceAccountState,
+  sourceAccountEnabled,
+  sourceAccountProbeable,
+  routeCredentials,
+} = createSourceRouting(() => settings.sourceAccountStates, accountStateKey, orderSourceCredentials);
+
+async function sourceGatewayCredentials(source: ManagedSource, region: string, purpose?: "chat") {
+  const { credentials } = await discoverSourceCredentials(source, [region]);
+  return routeCredentials(source, region, credentials, purpose);
 }
 
-function sourceAccountState(source, region, id) {
-  return sourceAccountStates()[accountStateKey(source, region, id)]?.state;
-}
-
-function sourceAccountEnabled(source, region, id) {
-  return sourceAccountState(source, region, id) === undefined;
-}
+const doubaoPool = {
+  distribution: () => sourceDistribution("doubao"),
+  pick(accounts, advance = true) {
+    for (const { id, quota } of accounts) {
+      const packs = quota?.windows.filter(row => !row.rolling && row.remaining > 0 && row.resetAt)
+        .map(row => ({ expiresAtMs: Date.parse(row.resetAt) }));
+      noteSourceExpiry("doubao", "cn", id, packs);
+    }
+    return orderSourceCredentials("doubao", "cn", accounts, row => row.id, advance ? true : "peek")[0];
+  },
+};
 
 /** Account ids switched off on the panel; the pool never picks them. */
 function disabledAccountIds() {
@@ -1208,306 +1216,31 @@ function removedAccounts() {
     && REGIONS.includes(entry.region));
 }
 
-/**
- * The saved model selection for one gateway.
- *
- * The original kept a single selection for the whole pool; the port keys it per
- * gateway so the two picker groups can be filtered independently. Absent means
- * "everything enabled" - an unconfigured install must never show an empty list.
- */
-function selectionFor(region) {
-  return gatewaySelectionFor(regionOfKey(region));
+function gatewaySelectionFor(key: string) {
+  const { modelSelection }: { modelSelection?: Record<string, unknown> } = settings;
+  return normalizeSelection(modelSelection?.[key]);
 }
 
-/** The stored selection for one raw gateway key, absent means "everything on". */
-function gatewaySelectionFor(key) {
-  const all = settings.modelSelection && typeof settings.modelSelection === "object" ? settings.modelSelection : {};
-  return normalizeSelection(all[key]);
+function sourcePublishedModels<T extends SourceCatalogModel>(
+  key: string, models: readonly T[], nativeOf: (model: T) => SourceNativeModel,
+) {
+  return buildSourcePublishedModels(key, models, nativeOf, gatewaySelectionFor(key));
 }
 
-/**
- * The ids one gateway's stored selection keeps; null means publish everything.
- * An empty list is the user disabling every model, exactly as it is for the
- * WorkBuddy catalog, and only an absent list means "publish everything". A
- * selection naming no live model is treated as unset, mirroring
- * savedSelectionMatches, so a renamed catalog never empties the group.
- */
-function gatewayEnabledIds(key, catalogIds) {
-  const enabled = gatewaySelectionFor(key).enabledModelIds;
-  if (!Array.isArray(enabled)) return null;
-  if (enabled.length === 0) return new Set();
-  const known = new Set(catalogIds);
-  const kept = enabled.filter((id) => known.has(id));
-  return kept.length > 0 ? new Set(kept) : null;
+function liveWorkBuddyRoster(catalog?: WorkBuddyCatalog) {
+  return catalog?.hasLiveRoster() ? catalog.current() : undefined;
 }
 
-/**
- * The selection as the gateway really publishes it, for the panel to render.
- *
- * The declaration normalizes a stored selection whose every id has been renamed
- * away back to "everything on", and the panel has to show that same answer. It
- * used to read the raw stored value, so a catalog rename showed every model
- * unticked while the gateway published all of them, with no way back: ticking
- * them produced the same normalized selection again.
- */
-function publishedSelectionFor(key, catalogIds) {
-  const stored = gatewaySelectionFor(key);
-  const enabled = gatewayEnabledIds(key, catalogIds);
-  if (enabled !== null) return { ...stored, enabledModelIds: [...enabled] };
-  // Null means "publish everything", which the panel reads as an absent list.
-  const { enabledModelIds, ...rest } = stored;
-  return rest;
+function effectiveSelectionFor(region: string, catalog?: WorkBuddyCatalog) {
+  return workBuddySelection(gatewaySelectionFor(regionOfKey(region)), liveWorkBuddyRoster(catalog));
 }
 
-/** Stored per-model overrides for one gateway key ("trae:cn", ...), by model id. */
-function gatewayOverrides(key) {
-  const overrides = gatewaySelectionFor(key).overrides;
-  return overrides !== null && typeof overrides === "object" ? overrides : {};
-}
-
-/**
- * One Trae/Qoder model as the panel edits it: the value in force, the value the
- * gateway reported, and whether the user changed it. The provider declaration
- * and the status document both read this, so what the editor shows is what gets
- * published.
- */
-function sourceModelView(key, model, native) {
-  const id = String(model.id || "").trim();
-  const override = gatewayOverrides(key)[id] ?? {};
-  const editedLevels = Array.isArray(override.thinkingLevels)
-    ? HOST_THINKING_LEVELS.filter((level) => override.thinkingLevels.includes(level))
-    : [];
-  const nativeName = typeof model.name === "string" && model.name !== "" ? model.name : id;
-  const alias = typeof override.alias === "string" && override.alias.trim() !== "" ? override.alias.trim() : undefined;
-  // The highest window the model accepts: its Max tier when the directory states
-  // one, otherwise the default the row was built at. A stored override may reach
-  // this but never past it, so a declaration cannot size the host's budget for
-  // room the gateway would refuse.
-  const nativeCeiling = Math.max(
-    positiveInteger(native.contextWindow, CONSERVATIVE_CONTEXT_WINDOW),
-    positiveInteger(native.maxContextWindow, 0),
-  );
-  // Field names are the pool's, not the gateways': one model shape means the
-  // panel's editor reads a Trae row exactly as it reads a WorkBuddy one.
-  //
-  // Both the panel's editor and the manifest declaration read what follows, so
-  // the host's own bounds are applied here: a hand-edited or legacy settings.json
-  // with an out-of-range figure would otherwise be published verbatim, and the
-  // host rejects a declaration that breaks its bounds. The catalog's figure is the
-  // ceiling as well: `sourceModelView` is only reached from a live directory scan,
-  // so `native` is what the gateway really accepts, and a larger declared window
-  // would size the host's budget past what the gateway can take.
-  const declaredWindow = Math.min(
-    positiveInteger(
-      Number.isFinite(override.contextWindow) ? override.contextWindow : native.contextWindow,
-      CONSERVATIVE_CONTEXT_WINDOW,
-    ),
-    nativeCeiling,
-  );
-  // The output budget belongs to the function that serves the window in force:
-  // above the model's default the Max function states its own, smaller one.
-  const outputCeiling = positiveInteger(
-    declaredWindow > positiveInteger(native.contextWindow, CONSERVATIVE_CONTEXT_WINDOW)
-      ? native.maxTokensAtCeiling
-      : native.maxTokens,
-    positiveInteger(native.maxTokens, DEFAULT_MAX_TOKENS),
-  );
-  return {
-    id,
-    name: alias ?? nativeName,
-    ...alias === undefined ? {} : { alias },
-    nativeName,
-    contextWindow: declaredWindow,
-    maxOutputTokens: Math.min(
-      positiveInteger(
-        Number.isFinite(override.maxOutputTokens) ? override.maxOutputTokens : outputCeiling,
-        DEFAULT_MAX_TOKENS,
-      ),
-      outputCeiling,
-    ),
-    nativeContextWindow: native.contextWindow,
-    // The model's real ceiling, which for a Max-capable model is above the
-    // default tier. The editor sizes its field to this so the user can pick the
-    // Max window; the declared value stays whatever is in force above.
-    ...nativeCeiling > positiveInteger(native.contextWindow, CONSERVATIVE_CONTEXT_WINDOW)
-      ? { maxContextWindow: nativeCeiling }
-      : {},
-    nativeMaxOutputTokens: positiveInteger(native.maxTokens, DEFAULT_MAX_TOKENS),
-    // And the one that applies once the draft reaches above the default window.
-    ...native.maxTokensAtCeiling === undefined ? {} : { maxOutputAtCeiling: positiveInteger(native.maxTokensAtCeiling, outputCeiling) },
-    supportsImages: typeof override.supportsImages === "boolean" ? override.supportsImages : native.supportsImages,
-    nativeSupportsImages: native.supportsImages,
-    // The levels the gateway itself advertises, so the panel's editor can offer
-    // the control on the same term the WorkBuddy roster does. Without them a
-    // Trae or Qoder model that advertises a reason menu showed no way to edit
-    // it, and the override the panel did save never reached the declaration.
-    ...Array.isArray(native.thinkingLevels) && native.thinkingLevels.length > 0
-      ? { nativeThinkingLevels: [...native.thinkingLevels] }
-      : {},
-    ...editedLevels.length > 0 ? { thinkingLevels: editedLevels } : {},
-    defaultThinkingLevel: override.defaultThinkingLevel ?? native.defaultThinkingLevel,
-    // The upstream cost, read-only: it is the gateway's price, not a setting, so
-    // there is no override and no `nativeMultiplier` beside it. WorkBuddy models
-    // carry the same field, which is what the panel's cost chip reads.
-    ...native.multiplier === undefined ? {} : { multiplier: native.multiplier },
-    ...native.requiredPlans === undefined ? {} : { requiredPlans: native.requiredPlans },
-    advanced: Object.keys(override).length > 0,
-  };
-}
-
-/** One gateway's models in that shape; `nativeOf` reports what the gateway itself said. */
-function sourceRosterFor(key, models, nativeOf) {
-  // The roster is the same list the declaration is published from, so it is
-  // filtered on the same term: an entry with no id cannot be published, saved or
-  // matched to a model, and a roster row that leads nowhere only reads as junk.
-  const source = key.split(":")[0];
-  return models
-    .filter((model) => String(model.id || "").trim() !== "")
-    .map((model) => sourceModelView(key, model, nativeOf(model)))
-    .filter((view) => isSelectableSourceModel(source, view));
-}
-/**
- * A source gateway's roster plus the selection that gateway really publishes.
- * One roster pass answers both, so the panel ticks exactly what the declaration
- * emits: a stored selection whose every id has been renamed away normalizes to
- * "publish everything" instead of every model showing unticked while the
- * gateway serves them all.
- */
-function sourcePublishedModels(key, models, nativeOf) {
-  const roster = sourceRosterFor(key, models, nativeOf);
-  return { roster, selection: publishedSelectionFor(key, roster.map((view) => view.id)) };
-}
-
-/**
- * Trae's internal slots, by the names the IDE gives them.
- *
- * They are the IDE's own, stable across versions, and are what distinguishes a
- * helper slot from a model — a helper sometimes carries a borrowed display name,
- * so the name alone cannot answer it. The IDE appends a variant suffix to some of
- * them over time (`fast_apply_new`), so the names are matched by prefix.
- */
-const TRAE_INTERNAL_MODEL_ID_RE =
-  /^(custom_model|search_agent|summary|fast_apply|title_generation|input_optimization|laziness_detection)(_|$)|_(subagent|agent)(_|$)|-(for-)?auto$/;
-
-/**
- * Whether one gateway model is something to offer in the picker.
- *
- * Trae's directory is the IDE's slot table rather than a model catalogue: beside
- * the models it lists the slots the IDE fills in for itself — the
- * `custom_model_*` placeholders it binds to a provider at runtime, the
- * `search_agent_*` and `*_subagent` helpers it drives, the `-auto` entries it
- * routes on its own, and housekeeping endpoints like `summary`. Offering those
- * fills the picker with rows that answer nothing.
- *
- * A model with no name to show is dropped on either source: Trae lists `sagitta`
- * and `aquila` as `—`, which is the whole of what the picker could say about them.
- *
- * Qoder's ids are exempt from the shape test. They are its real names — `qmodel`,
- * `gfmodel`, `kmodel_latest` — and an underscore test written for Trae would
- * delete every one of them.
- */
-function isSelectableSourceModel(source, view) {
-  // The placeholder test is about the catalog's own names. An alias is a label
-  // the user chose, so a punctuation-only one must not delete the model from the
-  // roster, the picker and the declaration; the name shown still has to exist.
-  const native = typeof view.nativeName === "string" ? view.nativeName.trim() : "";
-  const name = typeof view.name === "string" ? view.name.trim() : "";
-  if (name === "" || native === "" || !/[\p{L}\p{N}]/u.test(native)) return false;
-  if (source !== "trae") return true;
-  return !TRAE_INTERNAL_MODEL_ID_RE.test(view.id);
-}
-function normalizeSelection(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const out = {};
-  if (Array.isArray(value.enabledModelIds)) out.enabledModelIds = value.enabledModelIds;
-  // Null prototype: an id of `__proto__` is an own key of a JSON-parsed document
-  // but assigns the prototype on a plain `map[id] = …`, so that edit vanished
-  // while both the save and the read reported success.
-  const overrides = Object.create(null);
-  if (value.overrides && typeof value.overrides === "object" && !Array.isArray(value.overrides)) {
-    for (const [id, entry] of Object.entries(value.overrides)) {
-      if (typeof id === "string" && id !== "" && entry && typeof entry === "object" && !Array.isArray(entry)) {
-        overrides[id] = { ...entry };
-      }
-    }
-  }
-  // Shapes an earlier version wrote at the top level. The settings schema is
-  // `z.any()`, so the host does not strip them: without this fold a hand-edited
-  // or older settings file silently lost the user's per-model image toggle and
-  // context window. The bar matches `parseOverride` on save, so a value no save
-  // could have produced is refused here too.
-  for (const id of Array.isArray(value.imageModelIds) ? value.imageModelIds : []) {
-    if (typeof id === "string" && id !== "") {
-      overrides[id] = { ...(overrides[id] || {}), supportsImages: true };
-    }
-  }
-  const budgets = value.contextBudgets && typeof value.contextBudgets === "object" && !Array.isArray(value.contextBudgets)
-    ? value.contextBudgets
-    : {};
-  for (const [id, budget] of Object.entries(budgets)) {
-    if (typeof id === "string" && id !== "" && typeof budget === "number"
-      && Number.isInteger(budget) && budget > 0 && budget <= MAX_TOKEN_BUDGET) {
-      overrides[id] = { ...(overrides[id] || {}), contextWindow: budget };
-    }
-  }
-  if (Object.keys(overrides).length > 0) out.overrides = overrides;
-  return out;
-}
-/**
- * The selection actually applied to one gateway's catalog.
- *
- * A stored selection can name models the live roster no longer carries (the
- * upstream renames and retires models). Applying that verbatim would filter
- * every model out: the picker group would vanish, the panel would show nothing
- * enabled, and no save could be made to look like it took effect. When none of
- * the saved ids exist any more, the selection is treated as unset so the group
- * stays usable, and `selectionStale` tells the panel to say why.
- *
- * Takes the catalog explicitly rather than looking it up in `runtimes`: it is
- * called while a runtime is still being constructed, before it is registered.
- */
-function savedSelectionMatches(region, catalog) {
-  const enabled = selectionFor(region).enabledModelIds;
-  if (!Array.isArray(enabled) || enabled.length === 0 || !catalog) return true;
-  const known = new Set(catalog.current().map((model) => model.id));
-  return enabled.some((id) => known.has(id));
-}
-
-function effectiveSelectionFor(region, catalog) {
-  return selectionJudgeable(catalog) && savedSelectionMatches(region, catalog) ? selectionFor(region) : {};
-}
-
-/**
- * Whether a saved selection can be judged against this roster at all.
- *
- * Only a roster the upstream answered with can retire an id. The static
- * fallback is this plugin's own guess, and judging against it reported every
- * model the vendor had added since as retired: the user's choice was replaced by
- * the fallback's list and the panel said so on every start, for as long as the
- * live read kept timing out.
- */
-function selectionJudgeable(catalog) {
-  return catalog !== undefined && catalog.hasLiveRoster() === true;
-}
-
-/** True when a gateway's stored selection no longer matches its live roster. */
-function selectionStale(region, catalog) {
-  return selectionJudgeable(catalog) && !savedSelectionMatches(region, catalog);
-}
-
-/**
- * Apply the user's selection to one gateway's catalog, after checking it
- * against the roster that gateway actually has.
- *
- * Called when settings change, when a runtime is built, and after the roster is
- * (re)read, because a selection is only meaningful relative to the current
- * catalog: a re-read can retire every id a saved selection names.
- */
-function applyEffectiveSelection(region, runtime) {
+function applyEffectiveSelection(region: string, runtime?: { catalog: WorkBuddyCatalog; lastWarning: string }) {
   const target = runtime ?? runtimes.get(regionOfKey(region));
   if (!target) return;
-  target.catalog.applySelection(effectiveSelectionFor(region, target.catalog));
-  if (selectionStale(region, target.catalog)) {
+  const { selection, stale } = effectiveSelectionFor(region, target.catalog);
+  target.catalog.applySelection(selection);
+  if (stale) {
     target.lastWarning = "the saved model selection no longer matches the live model list; showing every model";
   }
 }
@@ -1735,27 +1468,15 @@ function modelLabel(model) {
   return alias === "" ? modelDisplayName(model) : alias;
 }
 
-function positiveInteger(value, fallback) {
-  const number = Number(value);
-  if (!Number.isFinite(number) || number <= 0) return fallback;
-  // Clamped to the ceiling the host's own validator enforces: a catalog figure
-  // of 1e20 was rounded and published verbatim into the manifest.
-  return Math.min(MAX_TOKEN_BUDGET, Math.round(number));
-}
-
 /** The models one gateway publishes, after the user's selection is applied. */
 function declarationModels(region) {
   const catalog = runtimes.get(region)?.catalog;
   if (!catalog) return [];
   const models = [];
-  const seen = new Set();
   for (const model of catalog.visible()) {
-    const id = String(model.id || "").trim();
-    if (id === "" || id.length > MAX_MODEL_ID_LENGTH || seen.has(id)) continue;
-    seen.add(id);
     const thinkingLevels = thinkingLevelsFor(model);
     const entry = {
-      id,
+      id: model.id,
       name: modelLabel(model),
       contextWindow: positiveInteger(model.contextWindow, CONSERVATIVE_CONTEXT_WINDOW),
       maxTokens: positiveInteger(model.maxOutputTokens, DEFAULT_MAX_TOKENS),
@@ -1833,6 +1554,7 @@ const runtimeState = { write: { ok: false, changed: false, error: "the declarati
  * calls behind it, instead of blocking the first paint on 2 calls per account.
  */
 const probeCache = new Map();
+const accountProbes = new WeakMap();
 
 /**
  * Publish every gateway that is actually usable.
@@ -1844,16 +1566,24 @@ const probeCache = new Map();
  * also how a signed-out edition disappears from the picker.
  */
 function syncDeclaration() {
+  const sourceDeclarationCache = new Map();
+  const sourceDeclarationModels = (source, region) => {
+    const key = source + ":" + region;
+    if (!sourceDeclarationCache.has(key)) {
+      sourceDeclarationCache.set(key, SOURCE_SPECS[source].declarationModels(region));
+    }
+    return sourceDeclarationCache.get(key);
+  };
   const publishable = activeRegions().filter((region) => {
     const runtime = runtimes.get(region);
     return runtime && runtime.signedIn && declarationModels(region).length > 0;
   });
   // Trae publishes on the same terms: only with the switch on, only once its
   // directory has answered, and never with an empty model list.
-  const publishableTrae = activeTraeRegions().filter((region) => traeDeclarationModels(region).length > 0);
+  const publishableTrae = activeTraeRegions().filter((region) => sourceDeclarationModels("trae", region).length > 0);
   // Qoder publishes on the same terms: only with the switch on, only once its
   // directory has answered, and never with an empty model list.
-  const publishableQoder = activeQoderRegions().filter((region) => qoderDeclarationModels(region).length > 0);
+  const publishableQoder = activeQoderRegions().filter((region) => sourceDeclarationModels("qoder", region).length > 0);
   const anyActive = activeRegions().length > 0 || activeTraeRegions().length > 0 || activeQoderRegions().length > 0;
   // A deliberate switch-off must erase the declaration: leaving a provider row
   // for a source the user disabled would keep serving nothing from that row.
@@ -1871,8 +1601,8 @@ function syncDeclaration() {
   ]);
   const current = [
     ...publishable.map(descriptorFor),
-    ...publishableTrae.map(descriptorForTrae),
-    ...publishableQoder.map(descriptorForQoder),
+    ...publishableTrae.map((region) => descriptorForTrae(region, sourceDeclarationModels("trae", region))),
+    ...publishableQoder.map((region) => descriptorForQoder(region, sourceDeclarationModels("qoder", region))),
   ];
   const currentIds = new Set(current.map((provider) => provider.id));
   // One warming gateway must not lose its saved roster when a sibling connects.
@@ -1996,10 +1726,10 @@ async function warmSourceDirectory(entry, signal, force = false) {
     });
     const reason = warm.ok ? "" : safeMessage(liftUpstreamMessage(await readErrorBody(warm, DIRECTORY_ERROR_LIMIT, requestSignal)));
     if (warm.ok && warm.body !== null) await warm.body.cancel().catch(() => {});
-    if (signal && signal.aborted) return false;
+    if (entry.retired || (signal && signal.aborted)) return false;
     entry.lastError = warm.ok ? "" : "directory answered HTTP " + warm.status + (reason ? ": " + reason : "");
   } catch (error) {
-    if (signal && signal.aborted) return false;
+    if (entry.retired || (signal && signal.aborted)) return false;
     // A read this pass gave up on is not a directory that failed: the gateway
     // is still holding a roster, or still fetching one, and a message the user
     // cannot act on is worse than no message.
@@ -2011,7 +1741,7 @@ async function warmSourceDirectory(entry, signal, force = false) {
   // reads as having disappeared across a restart. Publishing here is what makes
   // the row appear as soon as the directory really answered; a write that changes
   // nothing is a no-op.
-  if (signal && signal.aborted) return false;
+  if (entry.retired || (signal && signal.aborted)) return false;
   entry.warmSettled = true;
   if (entry.lastError === "" && entry.gateway.models().length > 0) syncDeclaration();
   return entry.lastError === "";
@@ -2108,14 +1838,7 @@ async function createTraeRuntime(region) {
     // Only this region's sign-ins: the two gateways are not interchangeable, so
     // a CN request must never be answered by an international token. The list
     // is ordered by the panel's account pick and usage mode.
-    credentials: async (purpose) => orderSourceCredentials(
-      "trae",
-      region,
-      (await discoverSourceCredentials("trae", [region])).credentials.filter((credential) =>
-        sourceAccountEnabled("trae", region, traeAccountId(credential))),
-      traeAccountId,
-      purpose === "chat",
-    ),
+    credentials: (purpose) => sourceGatewayCredentials("trae", region, purpose),
     identity: (credential) => resolveTraeIdentity(desktopCandidates, credential.edition),
     listedIds: () => traeDeclarationModels(region).map((model) => model.id),
     // The window this run publishes for a model, so Max mode is only asked for
@@ -2165,63 +1888,72 @@ async function createTraeRuntime(region) {
   return entry;
 }
 
-/** Start and stop Trae gateways so the map matches the source switch exactly. */
-async function reconcileTraeGateways() {
+const SOURCE_SPECS = {
+  trae: {
+    regions: TRAE_REGIONS, gateways: traeGateways, ports: TRAE_PORTS,
+    providerIds: TRAE_PROVIDER_ID_BY_REGION, providerNames: TRAE_PROVIDER_NAME_BY_REGION,
+    createRuntime: createTraeRuntime, declarationModels: traeDeclarationModels,
+  },
+  qoder: {
+    regions: QODER_REGIONS, gateways: qoderGateways, ports: QODER_PORTS,
+    providerIds: QODER_PROVIDER_ID_BY_REGION, providerNames: QODER_PROVIDER_NAME_BY_REGION,
+    createRuntime: createQoderRuntime, declarationModels: qoderDeclarationModels,
+  },
+};
+
+async function reconcileSourceGateways(source) {
   const generation = loadGeneration;
-  if (!stillLoaded(generation) || serviceStopped) return;
-  const active = activeTraeRegions();
-  for (const [region, entry] of Array.from(traeGateways)) {
-    if (!stillLoaded(generation) || serviceStopped) return;
-    if (active.includes(region)) continue;
-    traeGateways.delete(region);
-    sourceStartFailures.delete("trae:" + region);
-    await trackSourceStop(entry);
-  }
-  for (const region of active) {
-    if (!stillLoaded(generation) || serviceStopped) return;
-    if (traeGateways.has(region)) continue;
-    const key = "trae:" + region;
-    await waitForSourceStops(key);
+  const { regions, gateways, createRuntime } = SOURCE_SPECS[source];
+  for (const region of regions) {
     if (!stillLoaded(generation)) return;
-    if (!activeTraeRegions().includes(region)) continue;
-    if (traeGateways.has(region)) continue;
-    // A rescan can reconcile beside the background refresh. Without the shared
-    // promise both bind; the loser's EADDRINUSE then marks a healthy region as
-    // failed, and addressDrift reports a gateway that is actually serving. The
-    // second caller waits for that start, so a rescan still sees the gateway.
-    let pending = sourceGatewayStarts.get(key);
-    while (pending !== undefined) {
-      await pending.catch(() => {});
-      await waitForSourceStops(key);
-      if (!stillLoaded(generation)) return;
-      if (!activeTraeRegions().includes(region) || traeGateways.has(region)) break;
-      if (sourceGatewayStarts.get(key) === pending) sourceGatewayStarts.delete(key);
-      pending = sourceGatewayStarts.get(key);
+    const key = sourceRegionKey(source, region);
+    if (!regionEnabled(source, region)) {
+      sourceStartFailures.delete(key);
+      const entry = gateways.get(region);
+      if (entry) {
+        gateways.delete(region);
+        await trackSourceStop(entry);
+      }
+      continue;
     }
-    if (!activeTraeRegions().includes(region) || traeGateways.has(region)) continue;
-    const starting = createTraeRuntime(region);
+    if (gateways.has(region)) continue;
+    await waitForSourceStops(key);
+    const needed = () => stillLoaded(generation) && regionEnabled(source, region) && !gateways.has(region);
+    if (!needed()) continue;
+    // A concurrent rescan shares the outcome of this bind, including a failure.
+    const pending = sourceGatewayStarts.get(key);
+    if (pending) {
+      await pending.catch(() => {});
+      continue;
+    }
+    const starting = createRuntime(region);
     sourceGatewayStarts.set(key, starting);
     try {
       const entry = await starting;
-      if (!stillLoaded(generation) || !activeTraeRegions().includes(region) || traeGateways.has(region)) {
-        await trackSourceStop(entry);
-      } else {
-        traeGateways.set(region, entry);
+      if (needed()) {
+        gateways.set(region, entry);
         sourceStartFailures.delete(key);
+      } else {
+        await trackSourceStop(entry);
       }
     } catch (error) {
-      // A start from the activation being torn down must not put its failure on
-      // the next activation's healthy gateway.
-      if (stillLoaded(generation)) {
-        // Recorded before the log line, so nothing downstream has to read the
-        // log to tell a failed start from one that has not finished.
-        sourceStartFailures.set(key, safeMessage(error));
-        log("warn", "[trae:" + region + "] gateway could not start: " + safeMessage(error));
+      if (needed()) {
+        const message = safeMessage(error);
+        sourceStartFailures.set(key, message);
+        log("warn", "[" + key + "] gateway could not start: " + message);
       }
     } finally {
       if (sourceGatewayStarts.get(key) === starting) sourceGatewayStarts.delete(key);
     }
   }
+}
+
+function reconcileTraeGateways() {
+  return reconcileSourceGateways("trae");
+}
+
+function reconcileQoderGateways() {
+  return reconcileSourceGateways("qoder");
 }
 
 /** What a Trae gateway itself reported for one model. */
@@ -2230,16 +1962,20 @@ function traeNativeOf(model) {
   // The larger window the same model accepts with Max mode on. Trae sells Max as
   // a separate tier: the row states both, and the default is not the ceiling.
   const maxWindow = positiveInteger(model.maxContextWindow, 0);
-  const ceiling = Math.max(devWindow, maxWindow);
+  const maxTokens = positiveInteger(model.maxTokens, DEFAULT_MAX_TOKENS);
+  // The serving route can change just above any regular or Max window.
+  const variantWindows = (model.variants ?? []).flatMap((v) => [v.contextWindow, v.maxContextWindow]);
+  const outputTiers = [...new Set([devWindow, maxWindow, ...variantWindows])]
+    .filter((size) => size > 0)
+    .sort((a, b) => a - b)
+    .map((contextWindow) => ({
+      contextWindow,
+      maxTokens: positiveInteger(traeVariantFor(model, contextWindow)?.maxTokens, maxTokens),
+    }));
   return {
     contextWindow: devWindow,
-    maxTokens: positiveInteger(model.maxTokens, DEFAULT_MAX_TOKENS),
-    // The same model states a smaller output budget through the function that
-    // serves its Max tier, so the budget follows the window in force: keeping the
-    // default gets the wider budget, reaching for Max gets that function's own.
-    ...maxWindow > devWindow
-      ? { maxTokensAtCeiling: positiveInteger(traeVariantFor(model, ceiling)?.maxTokens, positiveInteger(model.maxTokens, DEFAULT_MAX_TOKENS)) }
-      : {},
+    maxTokens,
+    ...outputTiers.length > 1 ? { outputTiers } : {},
     // The highest window this model accepts, so the panel's ceiling is the
     // model's real room rather than the default tier's.
     ...maxWindow > devWindow ? { maxContextWindow: maxWindow } : {},
@@ -2263,69 +1999,50 @@ function traeNativeOf(model) {
   };
 }
 
-function traeDeclarationModels(region) {
-  const gateway = traeGateways.get(region)?.gateway;
-  if (!gateway) return [];
+function declaredSourceModels({ roster, selection }, labelOf) {
+  const enabled = selection.enabledModelIds ? new Set(selection.enabledModelIds) : null;
   const models = [];
-  const seen = new Set();
-  const key = "trae:" + region;
-  const roster = sourceRosterFor(key, gateway.models(), traeNativeOf);
-  const enabled = gatewayEnabledIds(key, roster.map((view) => view.id));
   for (const view of roster) {
-    const id = view.id;
-    if (id.length > MAX_MODEL_ID_LENGTH || seen.has(id)) continue;
+    const { id, contextWindow, supportsImages, defaultThinkingLevel } = view;
     if (enabled !== null && !enabled.has(id)) continue;
-    seen.add(id);
-    // The levels this model actually advertises. Without them the host opens
-    // its whole ladder - including `max`, which Trae has no word for - and the
-    // picker would offer choices SOLO ignores.
     const levels = view.thinkingLevels ?? view.nativeThinkingLevels ?? [];
-    const published = offersThinking(levels) ? levels : ["off"];
-    const entry = {
-      id: view.id,
-      // Same label rule as WorkBuddy's declaration: the user's alias verbatim,
-      // otherwise the catalog name with its cost suffix.
-      name: modelLabel(view),
-      contextWindow: view.contextWindow,
-      maxTokens: view.maxOutputTokens,
-      supportsImages: view.supportsImages,
-      // An empty list is read by the host as "offer every level". A lone
-      // "off" is how a model with no Trae levels is kept off that ladder.
-      thinkingLevels: published,
-    };
-    if (published.includes(view.defaultThinkingLevel)) {
-      entry.defaultThinkingLevel = view.defaultThinkingLevel;
-    }
-    models.push(entry);
+    // An empty list opens the host's whole ladder.
+    const thinkingLevels = offersThinking(levels) ? levels : ["off"];
+    models.push({
+      id, name: labelOf(view), contextWindow, maxTokens: view.maxOutputTokens, supportsImages,
+      thinkingLevels,
+      ...thinkingLevels.includes(defaultThinkingLevel) ? { defaultThinkingLevel } : {},
+    });
     if (models.length >= MAX_MODELS) break;
   }
   return models;
 }
 
-/** One Trae provider declaration, same shape as {@link descriptorFor}. */
-function descriptorForTrae(region) {
-  const preferred = TRAE_PORTS[region];
+function traeDeclarationModels(region) {
+  const gateway = traeGateways.get(region)?.gateway;
+  if (!gateway) return [];
+  return declaredSourceModels(sourcePublishedModels("trae:" + region, gateway.models(), traeNativeOf), modelLabel);
+}
+
+function descriptorForSource(source, region, models) {
+  const spec = SOURCE_SPECS[source];
+  const baseUrl = spec.gateways.get(region)?.baseUrl || "http://127.0.0.1:" + spec.ports[region];
   return {
-    id: TRAE_PROVIDER_ID_BY_REGION[region],
-    name: TRAE_PROVIDER_NAME_BY_REGION[region],
-    baseUrl: traeGateways.get(region)?.baseUrl
-      ? traeGateways.get(region).baseUrl + "/v1"
-      : "http://127.0.0.1:" + preferred + "/v1",
+    id: spec.providerIds[region],
+    name: spec.providerNames[region],
+    baseUrl: baseUrl + "/v1",
     apiStyle: "chat_completions",
     authKind: "none",
-    models: traeDeclarationModels(region),
+    models: models ?? spec.declarationModels(region),
   };
 }
 
-/** One discovered Qoder sign-in, shaped as the client and gateway consume it. */
-function qoderClientCredential(credential) {
-  return {
-    userID: credential.userID,
-    token: credential.token,
-    ...credential.name === "" ? {} : { name: credential.name },
-    ...credential.email === "" ? {} : { email: credential.email },
-    ...credential.machineID === undefined ? {} : { machineID: credential.machineID },
-  };
+function descriptorForTrae(region, models) {
+  return descriptorForSource("trae", region, models);
+}
+
+function descriptorForQoder(region, models) {
+  return descriptorForSource("qoder", region, models);
 }
 
 /**
@@ -2347,12 +2064,7 @@ async function createQoderRuntime(region) {
     region,
     // Only this region's sign-ins, in the order the panel's account pick and
     // usage mode ask for: the gateway serves the first usable one.
-    credentials: async (purpose) => {
-      const found = await discoverSourceCredentials("qoder", [region]);
-      const credentials = found.credentials.filter((credential) =>
-        sourceAccountEnabled("qoder", region, qoderAccountId(credential, region)));
-      return orderSourceCredentials("qoder", region, credentials, qoderAccountId, purpose === "chat").map(qoderClientCredential);
-    },
+    credentials: (purpose) => sourceGatewayCredentials("qoder", region, purpose),
     listedIds: () => qoderDeclarationModels(region).map((model) => model.id),
     onAttemptFailure: (credential, outcome) => {
       const id = qoderAccountId(credential, region);
@@ -2381,57 +2093,6 @@ async function createQoderRuntime(region) {
   // never hold the plugin's answer to the host.
   warmSourceDirectoryAtStartup(entry, warmAbort.signal).catch((error) => log("warn", "[qoder:" + region + "] directory warm-up failed: " + safeMessage(error)));
   return entry;
-}
-
-/** Start and stop Qoder gateways so the map matches the source switch exactly. */
-async function reconcileQoderGateways() {
-  const generation = loadGeneration;
-  if (!stillLoaded(generation) || serviceStopped) return;
-  const active = activeQoderRegions();
-  for (const [region, entry] of Array.from(qoderGateways)) {
-    if (!stillLoaded(generation) || serviceStopped) return;
-    if (active.includes(region)) continue;
-    qoderGateways.delete(region);
-    sourceStartFailures.delete("qoder:" + region);
-    await trackSourceStop(entry);
-  }
-  for (const region of active) {
-    if (!stillLoaded(generation) || serviceStopped) return;
-    if (qoderGateways.has(region)) continue;
-    const key = "qoder:" + region;
-    await waitForSourceStops(key);
-    if (!stillLoaded(generation)) return;
-    if (!activeQoderRegions().includes(region)) continue;
-    if (qoderGateways.has(region)) continue;
-    let pending = sourceGatewayStarts.get(key);
-    while (pending !== undefined) {
-      await pending.catch(() => {});
-      await waitForSourceStops(key);
-      if (!stillLoaded(generation)) return;
-      if (!activeQoderRegions().includes(region) || qoderGateways.has(region)) break;
-      if (sourceGatewayStarts.get(key) === pending) sourceGatewayStarts.delete(key);
-      pending = sourceGatewayStarts.get(key);
-    }
-    if (!activeQoderRegions().includes(region) || qoderGateways.has(region)) continue;
-    const starting = createQoderRuntime(region);
-    sourceGatewayStarts.set(key, starting);
-    try {
-      const entry = await starting;
-      if (!stillLoaded(generation) || !activeQoderRegions().includes(region) || qoderGateways.has(region)) {
-        await trackSourceStop(entry);
-      } else {
-        qoderGateways.set(region, entry);
-        sourceStartFailures.delete(key);
-      }
-    } catch (error) {
-      if (stillLoaded(generation)) {
-        sourceStartFailures.set(key, safeMessage(error));
-        log("warn", "[qoder:" + region + "] gateway could not start: " + safeMessage(error));
-      }
-    } finally {
-      if (sourceGatewayStarts.get(key) === starting) sourceGatewayStarts.delete(key);
-    }
-  }
 }
 
 function qoderNativeOf(model) {
@@ -2474,57 +2135,10 @@ function qoderThinkingLevelsFor(model) {
   return HOST_THINKING_LEVELS.filter((level) => wanted.includes(level));
 }
 
-/** The models one Qoder gateway publishes, after its directory has been read. */
 function qoderDeclarationModels(region) {
   const gateway = qoderGateways.get(region)?.gateway;
   if (!gateway) return [];
-  const models = [];
-  const seen = new Set();
-  const roster = gateway.models().map((model) => String(model.id || "").trim());
-  const enabled = gatewayEnabledIds("qoder:" + region, roster);
-  for (const model of gateway.models()) {
-    const id = String(model.id || "").trim();
-    if (id === "" || id.length > MAX_MODEL_ID_LENGTH || seen.has(id)) continue;
-    if (enabled !== null && !enabled.has(id)) continue;
-    seen.add(id);
-    // The stored per-model edits apply here exactly as they do for WorkBuddy.
-    const view = sourceModelView("qoder:" + region, model, qoderNativeOf(model));
-    if (!isSelectableSourceModel("qoder", view)) continue;
-    const levels = view.thinkingLevels ?? view.nativeThinkingLevels ?? [];
-    const entry = {
-      id: view.id,
-      name: view.name,
-      contextWindow: view.contextWindow,
-      maxTokens: view.maxOutputTokens,
-      supportsImages: view.supportsImages,
-      // Same rule as Trae's: an empty list is read by the host as "offer every
-      // level", and a lone "off" is how a model is kept off that ladder. A
-      // stored `["off"]`-only edit therefore has to reach the declaration, or
-      // the save reads as done and changes nothing.
-      thinkingLevels: offersThinking(levels) ? levels : ["off"],
-    };
-    if (entry.thinkingLevels.includes(view.defaultThinkingLevel)) {
-      entry.defaultThinkingLevel = view.defaultThinkingLevel;
-    }
-    models.push(entry);
-    if (models.length >= MAX_MODELS) break;
-  }
-  return models;
-}
-
-/** One Qoder provider declaration, same shape as {@link descriptorFor}. */
-function descriptorForQoder(region) {
-  const preferred = QODER_PORTS[region];
-  return {
-    id: QODER_PROVIDER_ID_BY_REGION[region],
-    name: QODER_PROVIDER_NAME_BY_REGION[region],
-    baseUrl: qoderGateways.get(region)?.baseUrl
-      ? qoderGateways.get(region).baseUrl + "/v1"
-      : "http://127.0.0.1:" + preferred + "/v1",
-    apiStyle: "chat_completions",
-    authKind: "none",
-    models: qoderDeclarationModels(region),
-  };
+  return declaredSourceModels(sourcePublishedModels("qoder:" + region, gateway.models(), qoderNativeOf), (view) => view.name);
 }
 
 async function createRuntime(region) {
@@ -2659,8 +2273,9 @@ async function startRuntimes() {
     await waitForRuntimeStops();
     if (!stillLoaded(generation)) return;
   }
-  await Promise.all(activeRegions().map(async (region) => {
-    if (runtimes.has(region)) return;
+  for (const region of activeRegions()) {
+    if (!stillLoaded(generation)) return;
+    if (runtimes.has(region)) continue;
     try {
       const runtime = await startRuntimeOnce(region);
       await settleStartedRuntime(region, runtime, !stillLoaded(generation) || !activeRegions().includes(region));
@@ -2672,7 +2287,7 @@ async function startRuntimes() {
         log("warn", "[workbuddy:" + region + "] gateway could not start: " + safeMessage(error));
       }
     }
-  }));
+  }
 }
 
 async function stopRuntime(runtime) {
@@ -2810,6 +2425,7 @@ async function connect(runtime, force) {
         runtime.catalogRetryTimer = null;
       }
     } catch (error) {
+      if (runtime.retired) return false;
       runtime.lastWarning = "model list failed: " + safeMessage(error);
       // Keep the previous roster (or the static fallback), but do not count a
       // failed read as a fresh one: stamping it fresh parked that fallback - and
@@ -2852,7 +2468,7 @@ function refreshNeeded() {
     if (runtime.connecting) return true;
     if (!catalogFresh(runtime)) return true;
   }
-  return probesStale() || cooldownPending();
+  return probesStale() || sourceCheckinsStale() || cooldownPending();
 }
 /**
  * Whether any account the panel is showing is waiting on a cooldown to lapse.
@@ -2877,9 +2493,10 @@ function cooldownPending() {
 }
 
 /** True while any pool account's cached billing answers are missing or old. */
-function probesStale() {
+function probesStale(region) {
   const now = Date.now();
-  for (const account of core.pool.list()) {
+  const day = zonedDay();
+  for (const account of core.pool.list(region)) {
     // A cooling account that is not held for a spent balance is read for its
     // check-in only (see statusDocument), so it can never have a full cache
     // entry: counting it would keep every state call reporting a detection pass
@@ -2891,9 +2508,9 @@ function probesStale() {
       || core.pool.isDisabled(account.id)
       || !regionEnabled("workbuddy", regionOf(account.credential.domain))) continue;
     const cached = probeCache.get(account.id);
-    if (cached === undefined) return true;
-    // A failed read carries no balance, so it is retried sooner than a good
-    // one: otherwise the readout sits on "—" until the full cache window ends.
+    if (cached === undefined || cached.spentHold !== core.pool.spentHold(account.id)) return true;
+    if (regionOf(account.credential.domain) === "cn" && cached.checkinDay !== day) return true;
+    // Retry a failed balance read sooner than a successful one.
     const ttl = cached.value.creditsError !== undefined ? PROBE_RETRY_MS : PROBE_TTL_MS;
     if (now - cached.atMs >= ttl) return true;
     // A cooling account gets a check-in-only entry. Once its cooldown ends that
@@ -2905,6 +2522,21 @@ function probesStale() {
   return false;
 }
 
+function sourceCheckinsStale(day = zonedDay()) {
+  const now = Date.now();
+  return traeAccountRows.some((row) => row.region === "cn"
+    && row.checkin !== undefined && row.checkin.day !== day
+    && sourceAccountProbeable("trae", row.region, row.id, { expiresAtMs: row.expiresAt }, now));
+}
+
+function invalidateStaleSourceCheckins(day = zonedDay()) {
+  for (const row of traeAccountRows) {
+    if (row.region !== "cn" || row.checkin === undefined || row.checkin.day === day) continue;
+    delete row.checkinError;
+    row.checkin = { ...row.checkin, todayCheckedIn: false, deviceCheckedIn: false };
+  }
+}
+
 /**
  * Run a refresh behind the current turn, at most one at a time.
  *
@@ -2914,8 +2546,8 @@ function probesStale() {
  * window instead of forcing a roster fetch that load already did.
  */
 function scheduleRefresh(reason) {
-  if (serviceStopped) return;
-  if (refreshTimer !== null || refreshInflight !== null) {
+  if (serviceStopped || refreshTimer !== null) return;
+  if (refreshInflight !== null) {
     // The panel polls `xd.state` while a pass is in flight and asks for a
     // refresh on every poll. That is not a new request: the pass it is watching
     // is the answer. Pending it here made one panel open run pass after pass,
@@ -3042,6 +2674,7 @@ async function refreshAll(reason, force, afterChange = false) {
       if (!stillLoaded(generation)) return stalePass();
     }
     for (const region of activeRegions()) {
+      if (!stillLoaded(generation)) return stalePass();
       // Gateways a settings change retired may still be closing; their ports
       // are only reusable once those closes settle. `startRuntimes` drains the
       // same list before it binds, for the same reason - see
@@ -3083,6 +2716,7 @@ async function refreshAll(reason, force, afterChange = false) {
       // runtime that IS this one is the winner rather than a loser to release.
       await settleStartedRuntime(region, runtime, !stillLoaded(generation) || !activeRegions().includes(region));
     }
+    if (!stillLoaded(generation)) return stalePass();
     // Trae gateways follow the same switch, and are reconciled before the
     // declaration is written so their rows can join this run's publish.
     await settle(reconcileTraeGateways());
@@ -3196,8 +2830,8 @@ function qoderBaseLabel(credential) {
     || qoderProfileLabels.get(qoderAccountId(credential)) || credential.userID;
 }
 
-function qoderAccountId(credential, region) {
-  return sourceAccountId(region ?? credential.region, credential.userID);
+function qoderAccountId(credential, region = credential.region) {
+  return sourceAccountId(region, credential.userID);
 }
 
 /**
@@ -3218,23 +2852,32 @@ const SOURCE_ACCOUNTS_BUDGET_MS = 8000;
  * reads, so the deadline above is what bounds that list instead.
  */
 const SOURCE_PROBE_TIMEOUT_MS = 8000;
+
+function traeCheckinEligible(credential) {
+  return credential.source === "desktop" || credential.managed === true;
+}
+
+function traeCheckinReason(result) {
+  return "code " + result.code + (result.message ? " " + safeMessage(result.message) : "");
+}
+
 /**
  * Read one Trae account's check-in state and quota for its card. Quota is the
  * verified pay endpoint (`web_user_ent_usage`, same surface dsh-connect-trae
  * ships); the check-in row is CN-only. A failed probe keeps the previous
  * row's figures — a flaky network is not "no quota".
  */
-async function traeRowProbe(credential, previous) {
+async function traeRowProbe(credential, previous, { active, fetchImpl }) {
   const desktop = credential.source === "desktop";
-  const checkinEligible = desktop || credential.managed === true;
-  if (sourceCredentialExpired(credential, Date.now())) return previous;
+  const checkinEligible = traeCheckinEligible(credential);
   const signal = AbortSignal.any([sourceAccess.signal, AbortSignal.timeout(SOURCE_PROBE_TIMEOUT_MS)]);
   try {
     const desktopCandidates = traeStorageCandidates().filter((entry) => entry.source === "desktop");
-    let identity;
-    const identityOf = async () => identity ??= await (desktop ? pickTraeStorageIdentity : resolveTraeIdentity)(desktopCandidates, credential.edition);
+    let identityRead;
+    const identityOf = () => identityRead ??= (desktop ? pickTraeStorageIdentity : resolveTraeIdentity)(desktopCandidates, credential.edition);
     const client = new TraeSoloUpstreamClient({
       credential: async () => credential,
+      fetchImpl,
       identity: identityOf,
     });
     // The international region is subscription-based: it has no Work-credit
@@ -3250,27 +2893,38 @@ async function traeRowProbe(credential, previous) {
     const deviceId = checkinEligible && perAccountCheckinDevice()
       ? traeCheckinDeviceId((await identityOf()).deviceId, traeAccountId(credential))
       : undefined;
-    const [status, usage] = await Promise.all([
-      checkinEligible ? client.fetchCheckinStatus(signal, deviceId) : undefined,
+    if (!active()) return previous;
+    const [daily, quota] = await Promise.allSettled([
+      checkinEligible
+        ? client.fetchCheckinStatus(signal, deviceId).then((status) => ({ status, day: zonedDay() }))
+        : undefined,
       client.fetchUsageSummary(signal),
     ]);
+    const balance = quota.status === "fulfilled"
+      ? { usage: { credits: traeSourceCredits(quota.value) } }
+      : { usage: previous?.usage, usageError: true };
+    if (daily.status === "rejected") return { ...balance, checkinError: safeMessage(daily.reason) };
+    const { status, day } = daily.value ?? {};
+    if (!status) return balance;
+    if (status.code === TRAE_CHECKIN_DEVICE_CLAIMED) {
+      return { ...balance, checkin: { active: true, todayCheckedIn: false, deviceCheckedIn: true, day } };
+    }
+    if (status.code !== 0) return { ...balance, checkinError: traeCheckinReason(status) };
     return {
-      checkin: status && {
+      ...balance,
+      checkin: {
         active: status.enable !== false,
         todayCheckedIn: status.checkedIn === true,
         deviceCheckedIn: status.didCheckedIn === true,
+        day,
         credits: status.credits,
         // The member bonus is omitted because the status does not establish membership.
         amount: status.credits,
         unit: "credits",
       },
-      // The same credit shape a pool account uses, so one renderer draws
-      // both: the total is what is left, and every pack carries its own
-      // expiry — a daily check-in reward is one of those packs.
-      usage: { credits: traeSourceCredits(usage) },
     };
   } catch {
-    return previous;
+    return { ...previous, usageError: true };
   }
 }
 
@@ -3294,19 +2948,36 @@ function traeSourceCredits(usage) {
   };
 }
 
+function qoderCreditUsage(packages) {
+  // No quota is different from a reported pool with zero credits.
+  if (packages.length === 0) return undefined;
+  return { credits: { total: packages.reduce((sum, pack) => sum + pack.remain, 0), packages } };
+}
+
+function sourceUsageAt(source, usage, now) {
+  const credits = usage?.credits;
+  if (!credits) return usage;
+  const packages = credits.packages.filter((pack) => pack.expiresAtMs === undefined || pack.expiresAtMs > now);
+  if (packages.length === credits.packages.length) return usage;
+  // Trae reports its account total independently of the visible packs.
+  return source === "qoder" ? qoderCreditUsage(packages) : { credits: { ...credits, packages } };
+}
+
 /** Read one Qoder account's quota, reduced for the card. */
-async function qoderRowProbe(credential, previous) {
-  if (sourceCredentialExpired(credential, Date.now())) return previous;
+async function qoderRowProbe(credential, previous, { active, fetchImpl }) {
   const signal = AbortSignal.any([sourceAccess.signal, AbortSignal.timeout(SOURCE_PROBE_TIMEOUT_MS)]);
   try {
-    const client = new QoderUpstreamClient({ region: credential.region, credential: async () => qoderClientCredential(credential) });
+    const client = new QoderUpstreamClient({
+      region: credential.region,
+      credential: async () => qoderClientCredential(credential),
+      fetchImpl,
+    });
     const usage = await client.fetchUsage(signal);
-    let profileLabel = qoderProfileLabels.get(qoderAccountId(credential));
-    if (!credential.name && !credential.email && !qoderProfileLabels.has(qoderAccountId(credential))) {
+    let profileLabel;
+    if (!credential.name && !credential.email && !qoderProfileLabels.has(previous.id) && active()) {
       try {
         const profile = await client.fetchUserInfo(signal);
         profileLabel = profile.name || profile.email;
-        if (profileLabel) qoderProfileLabels.set(qoderAccountId(credential), profileLabel);
       } catch {}
     }
     const planExpiry = usage.expiresAtMs !== undefined
@@ -3331,50 +3002,57 @@ async function qoderRowProbe(credential, previous) {
         ...pack.expiresAtMs === undefined ? {} : { expiresAtMs: pack.expiresAtMs },
       })),
     ];
-    // No pool at all reports no credits rather than a total of zero, which
-    // would read as "spent it all".
-    const credits = packages.length === 0 ? undefined : {
-      total: packages.reduce((sum, pack) => sum + pack.remain, 0),
-      packages,
-    };
-    return {
-      ...(profileLabel ? { label: profileLabel } : {}),
-      ...(credits === undefined ? {} : { usage: { credits } }),
-    };
+    return { profileLabel, usage: qoderCreditUsage(packages) };
   } catch {
-    return previous;
+    return { usage: previous?.usage, usageError: true };
   }
 }
 
-/** The roster and composer share this row; only its latest probe writes credits and expiry. */
+/** The roster and composer share this row. Only its latest probe writes credits. */
 async function refreshSourceRow(source, credential, row, current) {
   if (source === "trae") {
     row.loginSource = credential.source;
     row.app = traeAppLabelOf(credential);
   }
-  const read = source === "trae" ? traeRowProbe(credential, row) : qoderRowProbe(credential, row);
+  const active = () => current() && sourceAccountProbeable(source, row.region, row.id, credential, Date.now());
+  // Trae can await device identity and Qoder can retry a different usage endpoint.
+  const fetchImpl = (url, init) => {
+    if (!active()) throw new Error("Source account probe cancelled");
+    return fetch(url, init);
+  };
+  const probeRow = source === "trae" ? traeRowProbe : qoderRowProbe;
+  const read = probeRow(credential, row, { active, fetchImpl });
   sourceRowReads.set(row, read);
   const probe = await read;
-  if (!current() || sourceRowReads.get(row) !== read) return;
+  if (sourceRowReads.get(row) !== read) return;
   sourceRowReads.delete(row);
+  if (!active()) return;
   row.usage = probe?.usage;
+  row.usageError = probe?.usageError;
   row.checkin = probe?.checkin;
-  if (source === "qoder" && probe?.label) row.label = probe.label;
-  noteSourceExpiry(source, row.region, row.id, row.usage?.credits?.packages);
+  if (source === "trae") row.checkinError = probe?.checkinError;
+  if (source === "qoder" && probe?.profileLabel) {
+    qoderProfileLabels.set(row.id, probe.profileLabel);
+    row.label = probe.profileLabel;
+  }
 }
 
 async function refreshSourceAccounts(generation: number) {
   const sequence = ++sourceAccountsReadSequence;
   const signal = sourceAccess.signal;
   const current = () => stillLoaded(generation) && !signal.aborted && sequence === sourceAccountsReadSequence;
-  const now = Date.now();
+  // Regions whose scan reported unreadable sign-ins: an account missing from
+  // that answer may still exist, so its state is not released yet.
+  const incomplete = new Set<string>();
   try {
     const regions = activeTraeRegions();
     if (regions.length > 0) {
       const found = await discoverSourceCredentials("trae", regions);
       if (!current()) return;
+      for (const failure of found.failures) incomplete.add(sourceRegionKey("trae", traeRegionOfCredential(failure)));
       const allLabels = uniqueSourceLabels(found.credentials, traeBaseLabel, (credential) => credential.userId);
       const overrides = new Map<string, string>();
+      const previousRows = new Map(traeAccountRows.map((entry) => [entry.id, entry]));
       // These probes are independent, and none of them paces the upstream, so
       // they read at once rather than adding one bound per account: a machine
       // with several Trae sign-ins would otherwise spend the whole panel budget
@@ -3382,7 +3060,7 @@ async function refreshSourceAccounts(generation: number) {
       const rows = await Promise.all(found.credentials.map(async (credential, index) => {
         const region = traeRegionOfCredential(credential);
         const id = traeAccountId(credential);
-        const row = traeAccountRows.find((entry) => entry.id === id) || { id, region };
+        const row = previousRows.get(id) || { id, region };
         const label = allLabels[index];
         overrides.set(id, label);
         row.label = label;
@@ -3393,13 +3071,22 @@ async function refreshSourceAccounts(generation: number) {
           refreshError: credential.refreshError,
           email: credential.email === label ? undefined : credential.email,
           expiresAt: credential.expiresAtMs,
-          expired: sourceCredentialExpired(credential, now),
         });
-        await refreshSourceRow("trae", credential, row, current);
+        // A parked or expired account keeps its display row, but its balance and
+        // check-in state are not read: the pool never serves it.
+        if (sourceAccountProbeable("trae", region, id, credential, Date.now())) {
+          await refreshSourceRow("trae", credential, row, current);
+        } else if (!traeCheckinEligible(credential)) {
+          sourceRowReads.delete(row);
+          delete row.checkin;
+          delete row.checkinError;
+        }
         return row;
       }));
       // A pass the next activation retired must not write its roster back.
       if (!current()) return;
+      const now = Date.now();
+      rows.forEach((row, index) => { row.expired = sourceCredentialExpired(found.credentials[index], now); });
       traeLabelOverrides = overrides;
       traeAccountRows = rows;
     } else {
@@ -3414,45 +3101,51 @@ async function refreshSourceAccounts(generation: number) {
     if (regions.length > 0) {
       const found = await discoverSourceCredentials("qoder", regions);
       if (!current()) return;
+      for (const failure of found.failures) incomplete.add(sourceRegionKey("qoder", failure.region));
       const allLabels = uniqueSourceLabels(found.credentials, qoderBaseLabel, (credential) => credential.userID);
+      const previousRows = new Map(qoderAccountRows.map((entry) => [entry.id, entry]));
       const rows = found.credentials.map((credential, index) => {
         const id = qoderAccountId(credential);
-        const row = qoderAccountRows.find((entry) => entry.id === id) || { id, region: credential.region };
-        const label = allLabels[index];
-        row.label = label;
+        const row = previousRows.get(id) || { id, region: credential.region };
+        row.label = allLabels[index];
         row.managed = credential.managed === true;
         row.local = credential.local === true;
         row.refreshError = credential.refreshError;
         row.refreshErrorReason = credential.refreshErrorReason;
         row.email = credential.email;
         row.expiresAt = credential.expiresAtMs;
-        row.expired = sourceCredentialExpired(credential, now);
         return row;
       });
-      // Qoder's probes are paced on purpose, so this one cannot read at once the
-      // way Trae's does; it is bounded instead. Past the deadline a row keeps
-      // the figures it already has rather than the list being dropped whole.
+      // Pace Qoder reads and resume at the next eligible row when the budget runs out.
       const { left } = budget(SOURCE_ACCOUNTS_BUDGET_MS);
-      let probed = 0;
-      while (probed < found.credentials.length) {
+      let remaining = rows.length;
+      let needsDelay = false;
+      while (remaining > 0) {
         if (!current()) return;
-        if (probed > 0) {
+        if (left() <= 0) break;
+        const index = qoderProbeStart % rows.length;
+        const row = rows[index];
+        const credential = found.credentials[index];
+        const probeable = sourceAccountProbeable("qoder", row.region, row.id, credential, Date.now());
+        if (probeable && needsDelay) {
           if (left() <= QODER_PROBE_DELAY_MS) break;
           await delay(QODER_PROBE_DELAY_MS);
-          if (!current()) return;
-          if (left() <= 0) break;
+          needsDelay = false;
+          continue; // Recheck this account after the wait.
         }
-        const index = qoderProbeStart % found.credentials.length;
-        const credential = found.credentials[index];
-        const row = rows[index];
-        if (left() <= 0) break;
-        qoderProbeStart = (index + 1) % found.credentials.length;
-        probed += 1;
+        qoderProbeStart = (index + 1) % rows.length;
+        remaining -= 1;
+        if (!probeable) continue;
         await refreshSourceRow("qoder", credential, row, current);
+        needsDelay = true;
       }
-      const labels = uniqueSourceLabels(found.credentials, qoderBaseLabel, (credential) => credential.userID);
-      rows.forEach((row, index) => { row.label = labels[index]; });
       if (!current()) return;
+      const labels = uniqueSourceLabels(found.credentials, qoderBaseLabel, (credential) => credential.userID);
+      const now = Date.now();
+      rows.forEach((row, index) => {
+        row.label = labels[index];
+        row.expired = sourceCredentialExpired(found.credentials[index], now);
+      });
       qoderAccountRows = rows;
     } else {
       if (!current()) return;
@@ -3462,7 +3155,7 @@ async function refreshSourceAccounts(generation: number) {
     log("warn", "listing Qoder sign-ins failed: " + safeMessage(error));
   }
   if (!current()) return;
-  pruneSourceState();
+  pruneSourceState(incomplete);
   // Migrate exact legacy labels once; a now-ambiguous name cannot identify its old account.
   if (Object.values(settings.preferredSourceAccounts ?? {}).some((value) => typeof value === "string" && value !== "")) {
     await mutateSettings("preferredSourceAccounts", (stored) => {
@@ -3481,24 +3174,63 @@ async function refreshSourceAccounts(generation: number) {
   }
 }
 
-/** Release holds and pack expiries for accounts that left the roster. */
-function pruneSourceState() {
-  const live = new Set();
-  for (const row of traeAccountRows) live.add(accountStateKey("trae", row.region, row.id));
-  for (const row of qoderAccountRows) live.add(accountStateKey("qoder", row.region, row.id));
+/**
+ * Release holds, pack expiries and retired rotation sets for accounts that
+ * left the roster. A region whose scan was incomplete keeps its state until a
+ * full scan confirms an account is gone.
+ */
+function pruneSourceState(incomplete = new Set<string>()) {
+  const live = new Set<string>();
+  const liveByRegion = new Map<string, Set<string>>();
+  const addRow = (source, row) => {
+    const prefix = sourceRegionKey(source, row.region);
+    live.add(prefix + "\n" + row.id);
+    let ids = liveByRegion.get(prefix);
+    if (ids === undefined) liveByRegion.set(prefix, ids = new Set());
+    ids.add(row.id);
+  };
+  for (const row of traeAccountRows) addRow("trae", row);
+  for (const row of qoderAccountRows) addRow("qoder", row);
+  const kept = (key: string) => live.has(key) || incomplete.has(key.slice(0, key.indexOf("\n")));
   for (const key of [...sourceFailureHold.keys()]) {
-    if (!live.has(key)) sourceFailureHold.delete(key);
+    if (!kept(key)) sourceFailureHold.delete(key);
   }
-  for (const key of sourceCredentialTokens.keys()) {
-    if (!live.has(key)) sourceCredentialTokens.delete(key);
+  for (const key of [...sourceCredentialTokens.keys()]) {
+    if (!kept(key)) sourceCredentialTokens.delete(key);
   }
   for (const key of [...sourceCreditExpiry.keys()]) {
-    if (!live.has(key)) sourceCreditExpiry.delete(key);
+    if (!kept(key)) sourceCreditExpiry.delete(key);
+  }
+  // A rotation cursor belongs to one candidate set; once an account in that
+  // set has left the roster the set can never be used again. Only the source
+  // rosters this function scans are judged; the Doubao pool keeps its own.
+  const rotationPrefixes = new Set<string>();
+  for (const region of TRAE_REGIONS) rotationPrefixes.add(sourceRegionKey("trae", region));
+  for (const region of QODER_REGIONS) rotationPrefixes.add(sourceRegionKey("qoder", region));
+  for (const key of [...sourceRotation.keys()]) {
+    const separator = key.indexOf("\n");
+    const prefix = key.slice(0, separator);
+    if (!rotationPrefixes.has(prefix) || incomplete.has(prefix)) continue;
+    let ids: unknown;
+    try { ids = JSON.parse(key.slice(separator + 1)); } catch { ids = undefined; }
+    const roster = liveByRegion.get(prefix);
+    if (!Array.isArray(ids) || roster === undefined || !ids.every((id) => roster.has(id))) sourceRotation.delete(key);
+  }
+}
+
+function retireDoubaoRotation(accountId) {
+  const prefix = sourceRegionKey("doubao", "cn") + "\n";
+  for (const key of [...sourceRotation.keys()]) {
+    if (!key.startsWith(prefix)) continue;
+    let ids;
+    try { ids = JSON.parse(key.slice(prefix.length)); } catch { ids = undefined; }
+    if (Array.isArray(ids) && ids.includes(accountId)) sourceRotation.delete(key);
   }
 }
 
 /** Push the settings that affect discovery, cooldown and the picker. */
 function applySettingsToCore() {
+  doubaoWork.setEnabled(settings.enabled !== false && settings.sourceDoubao !== false);
   const authFile = typeof settings.authFile === "string" ? settings.authFile.trim() : "";
   const emptied = core.pool.applyConfig({
     regions: activeRegions(),
@@ -3602,14 +3334,20 @@ function applyProbe(row, probe) {
  * `pending` so the panel can say it is still reading, and the caller refreshes
  * behind the first paint.
  */
-async function accountProbe(account, allowNetwork, checkinOnly = false) {
-  const generation = loadGeneration;
+async function accountProbe(account, allowNetwork, { force = false } = {}) {
   const region = regionOf(account.credential.domain);
-  checkinOnly = checkinOnly && region === "cn";
+  const day = region === "cn" ? zonedDay() : undefined;
+  // A spent account needs a balance read even while cooling to detect a top-up.
+  const checkinOnly = region === "cn" && account.cooldownUntilMs > Date.now()
+    && core.pool.activeHold(account.id)?.reason !== "spent";
   let cached = probeCache.get(account.id);
   if (cached !== undefined && cached.region !== region) {
     probeCache.delete(account.id);
     cached = undefined;
+  }
+  if (cached !== undefined && day !== undefined && cached.checkinDay !== day) {
+    delete cached.value.checkin;
+    delete cached.value.checkinError;
   }
   if (allowNetwork !== true) {
     return cached === undefined ? { pending: true } : cached.value;
@@ -3618,11 +3356,13 @@ async function accountProbe(account, allowNetwork, checkinOnly = false) {
   // balance) writes a value without credits.
   // Treating that entry as fresh for the full read that follows kept the
   // balance blank until the next TTL, and `probesStale` stopped asking for it.
-  const cachedFresh = cached !== undefined
+  const spentHold = core.pool.spentHold(account.id);
+  const cachedFresh = cached !== undefined && cached.spentHold === spentHold
+    && (day === undefined || cached.checkinDay === day)
     && Date.now() - cached.atMs < (cached.value.creditsError !== undefined ? PROBE_RETRY_MS : PROBE_TTL_MS);
   const cachedHasCredits = cached !== undefined
     && (cached.value.credits !== undefined || cached.value.creditsError !== undefined);
-  if (cachedFresh && (checkinOnly
+  if (!force && cachedFresh && (checkinOnly
     || (cached.checkinOnly !== true && cachedHasCredits))) return cached.value;
   // A sign-in the upstream refused is held, and the row carries the hold: no
   // read is spent on it, so the panel stops paying two upstream calls every
@@ -3638,6 +3378,21 @@ async function accountProbe(account, allowNetwork, checkinOnly = false) {
     cached = { region, atMs: 0, value: { pending: true } };
     probeCache.set(account.id, cached);
   }
+  // A rescan can replace the account object. Invalidating its cache entry ends sharing.
+  const pending = accountProbes.get(cached);
+  if (pending && pending.day === day && pending.checkinOnly === checkinOnly && pending.spentHold === spentHold) {
+    return pending.read;
+  }
+  const read = readAccountProbe(account, cached, day, checkinOnly, spentHold)
+    .finally(() => {
+      if (accountProbes.get(cached)?.read === read) accountProbes.delete(cached);
+    });
+  accountProbes.set(cached, { day, checkinOnly, spentHold, read });
+  return read;
+}
+
+async function readAccountProbe(account, cached, day, checkinOnly, spentHold) {
+  const generation = loadGeneration;
   const reads = cached.reads ??= { next: 0, balance: 0, checkin: 0 };
   const balanceRead = checkinOnly ? reads.balance : ++reads.next;
   // A cooling account may not spend a turn, but its check-in state is exactly
@@ -3665,10 +3420,10 @@ async function accountProbe(account, allowNetwork, checkinOnly = false) {
     } catch (error) {
       value.creditsError = safeMessage(error);
     }
-    if (generation !== loadGeneration) return { pending: true };
+    if (generation !== loadGeneration || !workbuddyAccountEnabled(account)) return { pending: true };
   }
   let checkinRead = reads.checkin;
-  if (region === "cn") {
+  if (day !== undefined && day === zonedDay() && probeCache.get(account.id) === cached) {
     checkinRead = ++reads.next;
     try {
       const checkin = await core.pool.readAfterRefresh(account.id, (credential) =>
@@ -3690,12 +3445,12 @@ async function accountProbe(account, allowNetwork, checkinOnly = false) {
   if (generation !== loadGeneration) return { pending: true };
   const latest = probeCache.get(account.id);
   if (latest !== cached) return latest?.value ?? { pending: true };
-  const balanceUpdated = !checkinOnly && balanceRead > reads.balance;
+  // The account may have run out of credits while the balance or check-in was in flight.
+  const balanceUpdated = !checkinOnly && balanceRead > reads.balance && spentHold === core.pool.spentHold(account.id);
   const checkinUpdated = checkinRead > reads.checkin;
   if (!balanceUpdated && !checkinUpdated) return cached.value;
   const stored = { ...cached.value };
   if (balanceUpdated) {
-    delete stored.credits;
     delete stored.creditsError;
     if (value.credits !== undefined) {
       stored.credits = value.credits;
@@ -3706,6 +3461,7 @@ async function accountProbe(account, allowNetwork, checkinOnly = false) {
       stored.creditsError = value.creditsError;
     }
     reads.balance = balanceRead;
+    cached.spentHold = core.pool.spentHold(account.id);
     cached.checkinOnly = false;
   }
   if (checkinUpdated) {
@@ -3714,6 +3470,7 @@ async function accountProbe(account, allowNetwork, checkinOnly = false) {
     if (value.checkin !== undefined) stored.checkin = value.checkin;
     else stored.checkinError = value.checkinError;
     reads.checkin = checkinRead;
+    cached.checkinDay = day;
     if (checkinOnly && balanceRead === reads.balance) cached.checkinOnly = true;
   }
   delete stored.pending;
@@ -3786,7 +3543,7 @@ async function statusDocument(options) {
   const now = Date.now();
   const accounts = [];
   const models = [];
-  const selectionByRegion = {};
+  const selectionByRegion: Record<string, SourceSelection> = {};
   const preferredAccountIds = {};
   /** region -> the account `pool.acquire` would pick next, for the "next up" row. */
   const runtimeNextUpId = new Map();
@@ -3802,8 +3559,9 @@ async function statusDocument(options) {
     // them. A 1.2.3 key is translated here for the same reason: the pool serves
     // its current id, so that is the row the document has to mark.
     preferredAccountIds[region] = core.pool.resolvedPreferredId(region) || "";
-    selectionByRegion[region] = effectiveSelectionFor(region, runtimes.get(region)?.catalog);
-    if (selectionStale(region, runtimes.get(region)?.catalog)) staleSelectionRegions.push(region);
+    const { selection, stale } = effectiveSelectionFor(region, runtimes.get(region)?.catalog);
+    selectionByRegion[region] = selection;
+    if (stale) staleSelectionRegions.push(region);
     // Without a target model, only account-wide cooldowns can be previewed.
     // The pool's own eligibility, not a second filter here: it already drops
     // removed, switched-off and reserve-holding accounts, and a copy of that
@@ -3814,7 +3572,7 @@ async function statusDocument(options) {
 
     for (const account of core.pool.list(region)) {
       const cooling = account.cooldownUntilMs > now;
-      const creditReserve = core.pool.creditReserve(account.id);
+      const creditReserve = core.pool.creditReserve(account);
       const modelCooldowns = Object.entries(account.modelCooldowns)
         .filter(([, until]) => until > now)
         .sort((a, b) => a[1] - b[1])
@@ -3837,16 +3595,15 @@ async function statusDocument(options) {
         // already reads as cooling, and a balance read releases it.
         ...activeHoldOf(account.id, now),
         active: runtimeNextUpId.get(region) === account.id,
-        preferred: preferredAccountIds[region] === account.id
-          || core.pool.storedIds(account.id).includes(preferredAccountIds[region]),
-        disabled: core.pool.isDisabled(account.id),
+        preferred: preferredAccountIds[region] === account.id,
+        disabled: core.pool.isDisabled(account),
         // Kept only in the pool's archive: its sign-in was overwritten when the
         // app switched accounts, so the row stays visible but is never picked.
         ...account.archived === true ? { archived: true } : {},
         // A sign-in this plugin wrote, so the row may offer to delete the file.
         // A desktop app's own sign-in is never offered that: deleting it would
         // sign the user out of the app.
-        ...core.pool.ownsSignIn(account.id) ? { own: true } : {},
+        ...core.pool.ownsSignIn(account) ? { own: true } : {},
         // The floor in force, including one stored under the 1.2.3 key.
         ...creditReserve === undefined ? {} : { creditReserve },
       };
@@ -3862,11 +3619,8 @@ async function statusDocument(options) {
       // left the row with no check-in state, and the panel renders that as "this
       // account has no check-in programme" with no claim button, over an account
       // whose daily reward is still unclaimed and still claimable.
-      if (!core.pool.isDisabled(account.id)) {
-        // A spent account keeps a full read even while cooling: that read is
-        // what notices a top-up and releases the hold.
-        const checkinOnly = cooling && core.pool.activeHold(account.id)?.reason !== "spent";
-        pendingProbes.push(accountProbe(account, allowNetwork, checkinOnly).then((probe) => {
+      if (!row.disabled) {
+        pendingProbes.push(accountProbe(account, allowNetwork).then((probe) => {
           applyProbe(row, probe);
         }));
       }
@@ -3875,7 +3629,6 @@ async function statusDocument(options) {
 
     const catalog = runtimes.get(region)?.catalog;
     if (catalog) {
-      const selection = selectionByRegion[region];
       const enabled = selection.enabledModelIds;
       const overrides = selection.overrides || {};
       for (const model of catalog.current()) {
@@ -3952,6 +3705,7 @@ async function statusDocument(options) {
     }
   }
 
+  invalidateStaleSourceCheckins();
   // Both sources report on the same shape: their own region pair, accounts,
   // account pick and published roster. The panel reads either row the same way.
   const sourceDocument = (source: "trae" | "qoder") => {
@@ -3959,12 +3713,14 @@ async function statusDocument(options) {
     const accounts = source === "trae" ? traeAccountRows : qoderAccountRows;
     const accountStates = sourceAccountStates();
     const gateways = source === "trae" ? traeGateways : qoderGateways;
-    const declarationModels = source === "trae" ? traeDeclarationModels : qoderDeclarationModels;
     const nativeOf = source === "trae" ? traeNativeOf : qoderNativeOf;
+    const labelOf = source === "trae" ? modelLabel : (view) => view.name;
+    const now = Date.now();
     const accountRows = accounts.flatMap((account) => {
       const accountState = accountStates[accountStateKey(source, account.region, account.id)];
       if (accountState?.state === "removed") return [];
-      return [{ ...account, disabled: accountState?.state === "disabled" }];
+      const usage = sourceUsageAt(source, account.usage, now);
+      return [{ ...account, usage, disabled: accountState?.state === "disabled" }];
     });
     return {
       regions: sourceRegions(),
@@ -3974,19 +3730,22 @@ async function statusDocument(options) {
         .filter((entry) => entry.source === source && entry.state === "removed")
         .map(({ id, label, region }) => ({ id, label, region })),
       preferred: sourcePreferredMap(source),
-      gateways: Array.from(gateways.values()).map((entry) => ({
-        region: entry.region,
-        port: entry.gateway.port(),
-        models: declarationModels(entry.region).length,
-        portFallback: entry.portFallback,
-        preferredPort: entry.preferredPort,
-        lastError: entry.lastError,
-        // Roster and selection come from one pass, and the selection is the one
-        // the gateway really publishes rather than the raw stored value: after a
-        // catalog rename the two used to disagree, so the panel showed every
-        // model unticked while the gateway served all of them.
-        ...sourcePublishedModels(source + ":" + entry.region, entry.gateway.models(), nativeOf),
-      })),
+      gateways: Array.from(gateways.values()).map((entry) => {
+        const published = sourcePublishedModels(source + ":" + entry.region, entry.gateway.models(), nativeOf);
+        return {
+          region: entry.region,
+          port: entry.gateway.port(),
+          models: declaredSourceModels(published, labelOf).length,
+          portFallback: entry.portFallback,
+          preferredPort: entry.preferredPort,
+          lastError: entry.lastError,
+          // Roster and selection come from one pass, and the selection is the one
+          // the gateway really publishes rather than the raw stored value: after a
+          // catalog rename the two used to disagree, so the panel showed every
+          // model unticked while the gateway served all of them.
+          ...published,
+        };
+      }),
     };
   };
 
@@ -3994,7 +3753,7 @@ async function statusDocument(options) {
   // instead of showing an empty tab that can never fill.
   return {
     regions: activeRegions(),
-    sources: { workbuddy: sourceEnabled("workbuddy"), trae: sourceEnabled("trae"), qoder: sourceEnabled("qoder") },
+    sources: { workbuddy: sourceEnabled("workbuddy"), trae: sourceEnabled("trae"), qoder: sourceEnabled("qoder"), doubao: sourceEnabled("doubao") },
     // Which regions the user parked, so the panel can still show them (and let
     // them be switched back on) after they leave `regions` above.
     disabledRegions: disabledRegionKeys(),
@@ -4002,6 +3761,7 @@ async function statusDocument(options) {
     // and published roster, never an empty tab that can never fill.
     trae: sourceDocument("trae"),
     qoder: sourceDocument("qoder"),
+    doubao: await doubaoWork.state(),
     enabled: settings.enabled !== false,
     // Declared but not yet registered by the host: the panel says how to make
     // the model groups appear instead of letting them be silently missing.
@@ -4190,12 +3950,29 @@ async function sourceDoctorDetail(spec) {
         : spec.label;
       return { ok: false, detail: `enabled; no ${spec.label} sign-in found (sign in to ${apps}, then run the check again)${failures}` };
     }
+    // Found, usable and published are counted apart: an account the panel has
+    // parked or an expired sign-in is still discovered, but it cannot serve a
+    // request, so a source whose every sign-in is in that state is not healthy.
+    const now = Date.now();
     const byRegion = {};
+    const usableByRegion = {};
+    const parkedByRegion = {};
     for (const credential of found.credentials) {
       const region = spec.regionOf(credential);
       byRegion[region] = (byRegion[region] || 0) + 1;
+      const id = spec.idOf(credential);
+      if (sourceAccountProbeable(spec.source, region, id, credential, now)) {
+        usableByRegion[region] = (usableByRegion[region] || 0) + 1;
+        continue;
+      }
+      if (!parkedByRegion[region]) parkedByRegion[region] = new Set();
+      const state = sourceAccountState(spec.source, region, id);
+      if (state) parkedByRegion[region].add(state);
+      if (sourceCredentialExpired(credential, now)) parkedByRegion[region].add("expired");
     }
-    const parts = Object.entries(byRegion).map(([region, count]) => `${region}: ${count}`).join(", ");
+    const parts = regions
+      .map((region) => `${region}: found ${byRegion[region] || 0}, usable ${usableByRegion[region] || 0}`)
+      .join(", ");
     // What the provider actually publishes, after the user's tick filter: the
     // doctor has to say serving or not, never a stale "not served yet".
     const served = servedRegions
@@ -4205,8 +3982,11 @@ async function sourceDoctorDetail(spec) {
     const problems = [];
     for (const region of servedRegions) {
       const entry = spec.gateways.get(region);
-      if (entry === undefined && !byRegion[region]) {
+      if (!byRegion[region]) {
         problems.push(`${region}: no sign-in for this region`);
+      } else if (!usableByRegion[region]) {
+        const reasons = [...(parkedByRegion[region] || [])].join(", ") || "unavailable";
+        problems.push(`${region}: no usable sign-in (${reasons})`);
       } else if (entry === undefined || entry.warmSettled !== true) {
         stillReading.push(region);
       } else if (entry.lastError) {
@@ -4236,6 +4016,7 @@ function traeDoctorDetail() {
     label: "Trae",
     unreadable: "unreadable files",
     regionOf: traeRegionOfCredential,
+    idOf: traeAccountId,
     activeRegions: activeTraeRegions,
     declarationModels: traeDeclarationModels,
     gateways: traeGateways,
@@ -4249,6 +4030,7 @@ function qoderDoctorDetail() {
     label: "Qoder",
     unreadable: "unreadable app dir(s)",
     regionOf: (credential) => credential.region,
+    idOf: qoderAccountId,
     activeRegions: activeQoderRegions,
     declarationModels: qoderDeclarationModels,
     gateways: qoderGateways,
@@ -4282,6 +4064,19 @@ async function doctorReport() {
   push("source-trae", traeDetail?.ok ?? false, traeDetail?.detail ?? "Reading sign-ins…");
   const qoderDetail = await settle(qoderDoctorDetail());
   push("source-qoder", qoderDetail?.ok ?? false, qoderDetail?.detail ?? "Reading sign-ins…");
+  const doubao = status.doubao;
+  if (!sourceEnabled("doubao")) {
+    push("source-doubao", true, "disabled in plugin settings");
+  } else if (!doubao) {
+    push("source-doubao", false, "Doubao Work adapter unavailable");
+  } else if (!doubao.activeAccountId) {
+    push("source-doubao", false, doubao.error ? "Check Doubao Work storage and adapter registration" : "Select a Doubao Work account");
+  } else if (doubao.error) {
+    push("source-doubao", false, "Check the Doubao Work account or refresh models");
+  } else {
+    const count = doubaoWork.getModels().filter(model => model.enabled).length;
+    push("source-doubao", count > 0, count ? "Enabled models: " + count : "Refresh and select Doubao Work models");
+  }
   const regions = activeRegions();
   const workbuddyEnabled = regions.length > 0;
   const now = Date.now();
@@ -4496,156 +4291,13 @@ function panelError(message, code) {
   return error;
 }
 
-/**
- * Validate an untrusted selection payload.
- *
- * Returns undefined for anything malformed so nothing partial is written. An
- * empty array is meaningful (`enabledModelIds: []` disables every model, which
- * the panel refuses to save) so it is preserved rather than treated as absent.
- */
-function parseSelection(body) {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
-  const out = {};
-  const enabled = body.enabledModelIds;
-  if (enabled !== undefined) {
-    if (!Array.isArray(enabled)) return undefined;
-    const ids = [];
-    for (const entry of enabled) {
-      if (typeof entry !== "string" || entry === "") return undefined;
-      // The declaration caps an id at 256 characters, so a longer one can only
-      // be junk: storing it would write an unroutable name into settings.json.
-      if (entry.length > MAX_MODEL_ID_LENGTH) return undefined;
-      ids.push(entry);
-    }
-    // The payload is untrusted and this list is written to settings.json, so it
-    // is capped: a gateway publishes at most MAX_MODELS rows, and an id beyond
-    // the cap can only be a stale name the roster no longer carries.
-    out.enabledModelIds = ids.slice(0, MAX_STORED_MODEL_IDS);
-  }
-  const overrides = body.overrides;
-  if (overrides !== undefined) {
-    if (typeof overrides !== "object" || overrides === null || Array.isArray(overrides)) return undefined;
-    // Null prototype: `map["__proto__"] = …` on a plain object assigns the
-    // prototype instead of the entry, so that id reported a successful save and
-    // stored nothing.
-    const map = Object.create(null);
-    let stored = 0;
-    for (const [id, raw] of Object.entries(overrides)) {
-      if (id === "") return undefined;
-      // The same bounds the id list above takes: this map is written to
-      // settings.json too, and neither a long key nor a long list of them can
-      // match a model the roster carries. Counted as entries are stored rather
-      // than by rebuilding the key list on every iteration.
-      if (id.length > MAX_MODEL_ID_LENGTH) return undefined;
-      if (stored >= MAX_STORED_MODEL_IDS) return undefined;
-      const parsed = parseOverride(raw);
-      if (parsed === undefined) return undefined;
-      // A field left at its catalog value is stored as absent, so the settings
-      // file records only what the user actually changed.
-      if (Object.keys(parsed).length > 0) {
-        map[id] = parsed;
-        stored += 1;
-      }
-    }
-    out.overrides = map;
-  }
-  return out;
-}
-
-/**
- * The model ids one save's page could display, or undefined for an older panel.
- *
- * Only used to tell "the page did not show this id" from "the user removed it",
- * so junk entries are skipped rather than failing the save.
- */
-function parseKnownModelIds(value) {
-  if (!Array.isArray(value)) return undefined;
-  const ids = new Set();
-  for (const entry of value) {
-    if (typeof entry === "string" && entry !== "" && entry.length <= MAX_MODEL_ID_LENGTH) ids.add(entry);
-  }
-  return ids;
-}
-
-/**
- * Keep the stored selection of models the saving page could not display.
- *
- * A roster read can be partial: the static fallback stands until the live list
- * arrives, and a source directory can answer with fewer rows than it will carry
- * later. Saving such a page used to replace the whole selection, so every model
- * outside the snapshot lost its tick and its per-model edits. Ids the page did
- * show are authoritative - an absent override there means the user cleared it -
- * while ids it never showed keep what was stored.
- */
-function mergeSelectionForPartialRoster(selection, prior, known) {
-  if (known === undefined) return selection;
-  const priorEnabled = Array.isArray(prior.enabledModelIds) ? prior.enabledModelIds : [];
-  const carriedEnabled = priorEnabled.filter((id) => !known.has(id));
-  const priorOverrides = prior.overrides !== null && typeof prior.overrides === "object" ? prior.overrides : {};
-  const overrides = Object.create(null);
-  for (const [id, entry] of Object.entries(priorOverrides)) {
-    if (!known.has(id)) overrides[id] = { ...entry };
-  }
-  const merged = { ...selection };
-  if (Array.isArray(selection.enabledModelIds)) {
-    const enabled = new Set([...selection.enabledModelIds, ...carriedEnabled]);
-    // An edit with every visible model still checked keeps following the full catalog.
-    if (prior.enabledModelIds === undefined && known.size > 0 && [...known].every((id) => enabled.has(id))) {
-      delete merged.enabledModelIds;
-    } else {
-      merged.enabledModelIds = [...enabled].slice(0, MAX_STORED_MODEL_IDS);
-    }
-  }
-  if (selection.overrides !== undefined) {
-    for (const [id, entry] of Object.entries(selection.overrides)) overrides[id] = entry;
-  }
-  if (Object.keys(overrides).length > 0) merged.overrides = overrides;
-  else delete merged.overrides;
-  return merged;
-}
-
-/**
- * Validate one model's override.
- *
- * Every field is optional, and a value that is present must be usable: the host
- * rejects a zero window, and a thinking level outside the host's ladder would be
- * dropped there anyway. Rejecting here means the panel reports a failure instead
- * of a save that quietly did nothing.
- */
-function parseOverride(raw) {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
-  const out = {};
-  if (raw.alias !== undefined) {
-    if (typeof raw.alias !== "string") return undefined;
-    const alias = raw.alias.trim();
-    if (alias.length > 120) return undefined;
-    out.alias = alias;
-  }
-  for (const key of ["contextWindow", "maxOutputTokens"]) {
-    const value = raw[key];
-    if (value === undefined) continue;
-    if (typeof value !== "number" || !Number.isInteger(value) || value <= 0 || value > MAX_TOKEN_BUDGET) return undefined;
-    out[key] = value;
-  }
-  if (raw.supportsImages !== undefined) {
-    if (typeof raw.supportsImages !== "boolean") return undefined;
-    out.supportsImages = raw.supportsImages;
-  }
-  if (raw.thinkingLevels !== undefined) {
-    if (!Array.isArray(raw.thinkingLevels)) return undefined;
-    const levels = [];
-    for (const level of raw.thinkingLevels) {
-      if (typeof level !== "string" || !HOST_THINKING_LEVELS.includes(level)) return undefined;
-      if (!levels.includes(level)) levels.push(level);
-    }
-    if (levels.length > 0) out.thinkingLevels = levels;
-  }
-  if (raw.defaultThinkingLevel !== undefined) {
-    if (typeof raw.defaultThinkingLevel !== "string") return undefined;
-    if (!HOST_THINKING_LEVELS.includes(raw.defaultThinkingLevel)) return undefined;
-    out.defaultThinkingLevel = raw.defaultThinkingLevel;
-  }
-  return out;
+// An older panel may omit the only model still enabled in the live catalog.
+function currentModelRoster(key: string, stored: SourceSelection) {
+  const [source, region] = key.split(":");
+  if (!region) return liveWorkBuddyRoster(runtimes.get(key)?.catalog);
+  const trae = source === "trae";
+  const gateway = (trae ? traeGateways : qoderGateways).get(region)?.gateway;
+  if (gateway) return sourceRosterFor(key, gateway.models(), trae ? traeNativeOf : qoderNativeOf, stored);
 }
 
 async function onPanelInvoke(channel, payload) {
@@ -4716,6 +4368,92 @@ async function onPanelInvoke(channel, payload) {
       // cache taken before the roster read and stopped following cooldowns,
       // credits and check-in figures until the user pressed refresh by hand.
       return { ...await statusDocument({ allowNetwork: false }), refreshing: refreshNeeded() };
+    }
+
+    case "xd.doubao.startLogin": {
+      if (!sourceEnabled("doubao")) throw panelError("Doubao Work source is disabled", "INACTIVE");
+      return await doubaoWork.startLogin();
+    }
+
+    case "xd.doubao.cancelLogin": {
+      return await doubaoWork.cancelLogin();
+    }
+
+    case "xd.doubao.pollLogin": {
+      return { ...doubaoWork.pollLogin(), state: await statusDocument({ allowNetwork: false }) };
+    }
+
+    case "xd.doubao.selectAccount": {
+      if (typeof payload?.accountId !== "string") throw panelError("accountId is required", "INVALID");
+      await doubaoWork.selectAccount(payload.accountId);
+      return await statusDocument({ allowNetwork: false });
+    }
+
+    case "xd.doubao.deleteAccount": {
+      if (typeof payload?.accountId !== "string") throw panelError("accountId is required", "INVALID");
+      await doubaoWork.deleteAccount(payload.accountId);
+      retireDoubaoRotation(payload.accountId);
+      return await statusDocument({ allowNetwork: false });
+    }
+
+    case "xd.doubao.refreshModels": {
+      if (!sourceEnabled("doubao")) throw panelError("Doubao Work source is disabled", "INACTIVE");
+      try {
+        await doubaoWork.refreshModels(sourceAccess.signal);
+      } catch (error) {
+        log("warn", "Doubao Work model discovery failed: " + safeMessage(error));
+      }
+      return await statusDocument({ allowNetwork: false });
+    }
+
+    case "xd.doubao.refreshQuota": {
+      if (!sourceEnabled("doubao")) throw panelError("Doubao Work source is disabled", "INACTIVE");
+      if (typeof payload?.accountId !== "string") throw panelError("accountId is required", "INVALID");
+      try {
+        const account = await doubaoWork.refreshQuota(payload.accountId, sourceAccess.signal);
+        return { doubao: { accounts: Object.keys(account).length ? [account] : [] } };
+      } catch (error) {
+        log("warn", "Doubao Work quota refresh failed: " + safeMessage(error));
+        throw panelError(safeMessage(error), "UPSTREAM");
+      }
+    }
+
+    case "xd.doubao.checkin": {
+      if (!sourceEnabled("doubao")) throw panelError("Doubao Work source is disabled", "INACTIVE");
+      if (typeof payload?.accountId !== "string") throw panelError("accountId is required", "INVALID");
+      // One pass at a time, like the other single-account claims: the store's
+      // per-account file lock stops two writers, but a click beside a running
+      // pass still came back as a lock failure. Taking the flag also keeps the
+      // scheduled pass from starting while a browser check-in is in flight.
+      if (checkinPassRunning || growthPassRunning) throw panelError("a check-in or growth pass is already running; wait for it to finish", "BUSY");
+      const token = ++checkinPassToken;
+      checkinPassRunning = true;
+      const work = (async () => {
+        try {
+          await doubaoWork.checkin(payload.accountId, sourceAccess.signal, payload.reviewOnly);
+        } catch (error) {
+          log("warn", "Doubao Work check-in failed: " + safeMessage(error));
+          throw panelError(safeMessage(error), "UPSTREAM");
+        }
+        return await statusDocument({ allowNetwork: false });
+      })();
+      return await work.finally(() => {
+        if (token === checkinPassToken) checkinPassRunning = false;
+      });
+    }
+
+    case "xd.doubao.saveModels": {
+      const ids = payload?.enabledModelIds;
+      if (!Array.isArray(ids) || ids.some(id => typeof id !== "string")) throw panelError("enabledModelIds is invalid", "INVALID");
+      if (typeof payload?.accountId !== "string") throw panelError("accountId is required", "INVALID");
+      try {
+        await doubaoWork.saveEnabledModels(
+          ids, payload.accountId, payload.overrides ?? {}, parseKnownModelIds(payload.knownModelIds), payload.modelRevision,
+        );
+      } catch (error) {
+        throw panelError(safeMessage(error), "ACCOUNT_CHANGED");
+      }
+      return await statusDocument({ allowNetwork: false });
     }
 
     /**
@@ -4863,20 +4601,23 @@ async function onPanelInvoke(channel, payload) {
       if (!/^(cn|global|trae:cn|trae:ai|qoder:cn|qoder:global)$/.test(requested)) {
         throw panelError("unknown gateway", "INVALID");
       }
-      const selection = parseSelection(payload?.selection);
-      if (selection === undefined) throw panelError("invalid selection payload", "INVALID");
-      const known = parseKnownModelIds(payload?.knownModelIds);
-      const stored = await mutateSettings("modelSelection", (current) => {
-        const all = { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
-        all[requested] = mergeSelectionForPartialRoster(selection, normalizeSelection(all[requested]), known);
+      const edit = parseSelectionEdit(payload);
+      const stored = await mutateSettings("modelSelection", (current: unknown) => {
+        const all: Record<string, unknown> = { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
+        const prior = normalizeSelection(all[requested]);
+        const liveRoster = currentModelRoster(requested, prior);
+        all[requested] = mergeSelectionForPartialRoster(
+          edit.selection, prior, edit.known, edit.overrideEdits, edit.enabledEdits, liveRoster,
+          edit.overrideBaselines, edit.enabledBaselines, modelSelectionBaseline(requested, prior, liveRoster),
+        );
         return all;
       });
       if (stored !== true) {
         throw panelError("the selection could not be written to the plugin settings file", "SAVE_FAILED");
       }
       if (requested === "cn" || requested === "global") applyEffectiveSelection(requested);
-      syncDeclaration();
-      return await statusDocument({ allowNetwork: false });
+      const declaration = syncDeclaration();
+      return { ...await statusDocument({ allowNetwork: false }), declaration };
     }
 
     case "xd.preferAccount": {
@@ -4888,16 +4629,7 @@ async function onPanelInvoke(channel, payload) {
       if (accountId !== "" && !core.pool.list(region).some((account) => account.id === accountId)) {
         throw panelError("account does not belong to this region", "NOT_FOUND");
       }
-      const stored = await mutateSettings("preferredAccountIds", (current) => {
-        const next = {};
-        for (const key of REGIONS) {
-          const held = current && typeof current === "object" && !Array.isArray(current) ? current[key] : undefined;
-          if (typeof held === "string" && held !== "") next[key] = held;
-        }
-        if (accountId === "") delete next[region];
-        else next[region] = accountId;
-        return next;
-      });
+      const stored = await savePreferredAccount(region, accountId);
       if (stored !== true) throw panelError("the account choice could not be saved", "SAVE_FAILED");
       core.pool.prefer(accountId || undefined, region);
       return await statusDocument({ allowNetwork: false });
@@ -4913,51 +4645,41 @@ async function onPanelInvoke(channel, payload) {
       if (source === "trae" || source === "qoder") {
         const region = payload?.region;
         const accountId = payload?.accountId;
-        const nextState = payload?.state;
+        const state = payload?.state;
         const regions = source === "trae" ? TRAE_REGIONS : QODER_REGIONS;
-        const rows = source === "trae" ? traeAccountRows : qoderAccountRows;
-        const states = sourceAccountStates();
-        const key = typeof region === "string" && typeof accountId === "string"
-          ? accountStateKey(source, region, accountId) : "";
-        const account = rows.find((item) => item.region === region && item.id === accountId);
-        const existing = states[key];
         if (!regions.includes(region) || typeof accountId !== "string" || accountId === ""
-          || !["enabled", "disabled", "removed", "restored"].includes(nextState)) {
+          || !["enabled", "disabled", "removed", "restored"].includes(state)) {
           throw panelError("source, region, accountId and a known state are required", "INVALID");
         }
-        if (nextState === "restored" ? existing === undefined : account === undefined) {
-          throw panelError("source account was not found", "NOT_FOUND");
-        }
-        const label = account?.label ?? existing?.label ?? accountId;
-        const written = await mutateSettings("sourceAccountStates", (current) => {
-          const next = sourceAccountStates(current);
-          if (nextState === "disabled" || nextState === "removed") {
-            next[key] = {
-              source,
-              region,
-              id: accountId,
-              state: nextState,
-              ...(nextState === "removed" ? { label } : {}),
-            };
-          } else {
-            delete next[key];
+        const key = accountStateKey(source, region, accountId);
+        const written = await mutateSettingsPatch(() => {
+          const states = sourceAccountStates();
+          const current = states[key]?.state;
+          const rows = source === "trae" ? traeAccountRows : qoderAccountRows;
+          const account = rows.find((row) => row.id === accountId && row.region === region);
+          const listed = account !== undefined && current !== "removed";
+          const allowed = state === "restored" ? current === "removed"
+            : listed && (state !== "enabled" || current === "disabled");
+          if (!allowed) throw panelError("source account was not found", "NOT_FOUND");
+
+          const patch = { sourceAccountStates: states };
+          if (state === "enabled" || state === "restored") {
+            delete states[key];
+            return patch;
           }
-          return next;
+          states[key] = {
+            source, region, id: accountId, state,
+            ...(state === "removed" ? { label: account.label ?? accountId } : {}),
+          };
+          const preferenceKey = sourceRegionKey(source, region);
+          const preference = settings.preferredSourceAccounts?.[preferenceKey];
+          if (preference?.id === accountId || (typeof preference === "string" && preference === account.label)) {
+            patch.preferredSourceAccounts = { ...settings.preferredSourceAccounts };
+            delete patch.preferredSourceAccounts[preferenceKey];
+          }
+          return patch;
         });
         if (written !== true) throw panelError("the source account setting could not be saved", "SAVE_FAILED");
-        if (nextState === "disabled" || nextState === "removed") {
-          const choiceKey = sourceRegionKey(source, region);
-          const preferred = settings.preferredSourceAccounts?.[choiceKey];
-          if (preferredSourceAccount(source, region) === accountId || preferred?.id === accountId) {
-            const cleared = await mutateSettings("preferredSourceAccounts", (current) => {
-              if (current?.[choiceKey]?.id !== accountId && current?.[choiceKey] !== account?.label) return;
-              const next = { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
-              delete next[choiceKey];
-              return next;
-            });
-            if (cleared !== true) throw panelError("the source account choice could not be cleared", "SAVE_FAILED");
-          }
-        }
         return await statusDocument({ allowNetwork: false });
       }
       const region = payload?.region;
@@ -5017,46 +4739,23 @@ async function onPanelInvoke(channel, payload) {
         invalidateGrowthRead();
         return await statusDocument({ allowNetwork: false });
       }
-      const written = await mutateSettings("disabledAccountIds", (current) => {
-        const next = Array.isArray(current) ? current.filter((id) => typeof id === "string") : [];
-        const kept = next.filter((id) => !ids.includes(id));
-        if (state === "disabled") kept.push(accountId);
-        return kept;
+      const written = await mutateSettingsPatch(() => {
+        const disabled = disabledAccountIds().filter((id) => !ids.includes(id));
+        const removed = removedAccounts().filter((entry) => !ids.includes(entry.id));
+        if (state === "disabled") disabled.push(accountId);
+        if (state === "removed") removed.push({ id: accountId, label: account?.label ?? stored.label, region });
+        const patch = { disabledAccountIds: disabled, removedAccounts: removed };
+        if ((state === "disabled" || state === "removed") && ids.includes(preferredAccountId(region))) {
+          patch.preferredAccountIds = { ...settings.preferredAccountIds };
+          delete patch.preferredAccountIds[region];
+        }
+        return patch;
       });
       if (written !== true) throw panelError("the account setting could not be saved", "SAVE_FAILED");
-      const recorded = await mutateSettings("removedAccounts", (current) => {
-        const next = Array.isArray(current)
-          ? current.filter((entry) => entry !== null && typeof entry === "object" && !Array.isArray(entry))
-          : [];
-        const kept = next.filter((entry) => !ids.includes(entry.id));
-        if (state === "removed") {
-          kept.push({
-            id: accountId,
-            label: account === undefined ? stored.label : account.label,
-            region,
-          });
-        }
-        return kept;
-      });
-      if (recorded !== true) throw panelError("the account setting could not be saved", "SAVE_FAILED");
-      const disabled = disabledAccountIds();
-      const removed = removedAccounts();
-      core.pool.applyConfig({ disabledAccountIds: disabled });
-      core.pool.applyRemoved(removed.map((entry) => entry.id));
-      // An account that is switched off or gone must not stay the preferred
-      // one: the pool would keep asking for an id it cannot hand out.
-      if (accountId !== "" && ids.includes(preferredAccountId(region)) && state !== "enabled" && state !== "restored") {
-        // Inside the queue like the two writes above: a whole-dictionary write
-        // computed outside it drops a panel action that landed beside it.
-        const cleared = await mutateSettings("preferredAccountIds", (current) => {
-          if (!ids.includes(current?.[region])) return;
-          const next = { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
-          delete next[region];
-          return next;
-        });
-        if (cleared !== true) log("warn", "could not clear the preferred account for " + region);
-        core.pool.prefer(preferredAccountId(region) || undefined, region);
-      }
+      if (state === "disabled" || state === "removed") probeCache.delete(accountId);
+      core.pool.applyConfig({ disabledAccountIds: disabledAccountIds() });
+      core.pool.applyRemoved(removedAccounts().map((entry) => entry.id));
+      core.pool.prefer(preferredAccountId(region), region);
       // The read describes the accounts that were collectable when it ran. An
       // account switched off or removed since then is not part of the next read,
       // so the rows in hand no longer describe this pool.
@@ -5094,8 +4793,8 @@ async function onPanelInvoke(channel, payload) {
       // A name no worker answers would otherwise run a pass that collected
       // nothing and then record it as the last run: the panel would show an
       // all-zero log row for a button nobody pressed.
-      if (!["", "workbuddy", "trae"].includes(source)) {
-        throw panelError("source must be workbuddy or trae", "INVALID");
+      if (!["", "workbuddy", "trae", "doubao"].includes(source)) {
+        throw panelError("source must be workbuddy, trae or doubao", "INVALID");
       }
       // One pass, one implementation: this channel only narrows it to one source
       // and reshapes the answer. A second copy of the fan-out here had already
@@ -5175,12 +4874,7 @@ async function onPanelInvoke(channel, payload) {
       if (typeof accountId !== "string" || !sourceAccountMayBePreferred(source, region, accountId)) {
         throw panelError("that account is not available for this source", "INVALID");
       }
-      const stored = await mutateSettings("preferredSourceAccounts", (current) => {
-        const next = { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
-        if (accountId === "") delete next[sourceRegionKey(source, region)];
-        else next[sourceRegionKey(source, region)] = { id: accountId };
-        return next;
-      });
+      const stored = await savePreferredSourceAccount(source, region, accountId);
       if (stored !== true) throw panelError("the account choice could not be saved", "SAVE_FAILED");
       return await statusDocument({ allowNetwork: false });
     }
@@ -5195,14 +4889,10 @@ async function onPanelInvoke(channel, payload) {
       return await statusDocument({ allowNetwork: false });
     }
 
-    /**
-     * The usage mode of one Trae/Qoder source. WorkBuddy's own mode is handled
-     * above by the pool; a source gateway has no pool, it reads an ordered
-     * credential list per request, so the mode is only a setting here.
-     */
+    /** Source pools read their usage mode at selection time. */
     case "xd.sourceDistribution": {
       const source = typeof payload?.source === "string" ? payload.source : "";
-      if (source !== "trae" && source !== "qoder") throw panelError("source must be trae or qoder", "INVALID");
+      if (!["trae", "qoder", "doubao"].includes(source)) throw panelError("source must be trae, qoder or doubao", "INVALID");
       const mode = SOURCE_DISTRIBUTIONS.includes(payload?.distribution) ? payload.distribution : "priority";
       const stored = await mutateSettings("sourceDistributions", (current) => {
         const next = { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
@@ -5215,21 +4905,28 @@ async function onPanelInvoke(channel, payload) {
       return await statusDocument({ allowNetwork: false });
     }
 
-    /** Switch the daily automatic check-in on or off, and set its hours. */
+    /** Apply only the field edited in this panel, using the latest saved settings. */
     case "xd.setAutoCheckin": {
-      const hours = normaliseCheckinHours(Array.isArray(payload?.hours) ? payload.hours : []);
-      const previousDeviceMode = perAccountCheckinDevice();
-      const perAccountDevice = payload?.perAccountDevice === undefined
-        ? previousDeviceMode : payload.perAccountDevice === true;
-      if (previousDeviceMode !== perAccountDevice && checkinPassRunning) {
-        throw panelError("the check-in mode cannot change during a check-in pass", "BUSY");
+      const keys = Object.keys(payload ?? {});
+      const [key] = keys;
+      const valid = key === "hours" ? Array.isArray(payload.hours)
+        : (key === "enabled" || key === "perAccountDevice") && typeof payload[key] === "boolean";
+      if (keys.length !== 1 || !valid) {
+        throw panelError("edit one automatic check-in setting at a time", "INVALID");
       }
-      const stored = await saveSettings({ autoCheckin: { enabled: payload?.enabled === true, hours, perAccountDevice } });
+      let modeChanged = false;
+      const stored = await mutateSettings("autoCheckin", (current) => {
+        modeChanged = key === "perAccountDevice" && (current?.perAccountDevice === true) !== payload.perAccountDevice;
+        if (modeChanged && checkinPassRunning) {
+          throw panelError("the check-in mode cannot change during a check-in pass", "BUSY");
+        }
+        return { ...current, [key]: key === "hours" ? normaliseCheckinHours(payload.hours) : payload[key] };
+      });
       if (stored !== true) {
         throw panelError("the automatic check-in setting could not be written to the plugin settings file", "SAVE_FAILED");
       }
       applyAutoCheckin();
-      if (previousDeviceMode !== perAccountDevice) {
+      if (modeChanged) {
         return await refreshAll("checkin-device-mode", false, true);
       }
       return await statusDocument({ allowNetwork: false });
@@ -5643,7 +5340,7 @@ async function onPanelInvoke(channel, payload) {
      * Re-read the credits behind the composer popup, then answer with them.
      *
      * The popup lists one route's accounts, so the refresh covers exactly those:
-     * a WorkBuddy region drops its probe cache and reads it back, a Trae or Qoder
+     * a WorkBuddy region bypasses its probe cache, a Trae or Qoder
      * region re-probes each of its rows. The polled readout stays cache-only;
      * this channel is the one the click is allowed to wait on, and it waits only
      * as long as the readout's own call deadline leaves room for the answer.
@@ -5651,7 +5348,8 @@ async function onPanelInvoke(channel, payload) {
     case "xd.composerRefresh": {
       const hit = matchComposerModel(payload);
       if (hit !== undefined) {
-        await settleWithin(composerRefreshWork(hit), COMPOSER_REFRESH_BUDGET_MS);
+        const finished = await settleWithin(composerRefreshWork(hit).then(() => true), COMPOSER_REFRESH_BUDGET_MS);
+        if (!finished) throw panelError("Credits refresh timed out. Try again.", "TIMEOUT");
       }
       return composerPoints(payload);
     }
@@ -5663,165 +5361,159 @@ async function onPanelInvoke(channel, payload) {
 
 // ---------------------------------------------------------------- lifecycle
 
-/**
- * One check-in worker, isolated from the others in the same fan-out.
- *
- * The fan-out is a `Promise.all`, so a worker that threw took the whole pass
- * with it - the WorkBuddy counts already computed included. Each worker now
- * answers its own empty result and logs, and the pass reports what the rest did.
- */
 function isolatedCheckinWorker(work, fallback, name) {
   return work.catch((error) => {
-    // The failure is reported, not swallowed: answering the fallback alone read
-    // as "nothing was due today", which is the one thing a source that could not
-    // be read must never look like.
-    log("warn", name + " check-in failed: " + safeMessage(error));
-    return { ...fallback, failed: 1, reason: safeMessage(error) };
+    const reason = safeMessage(error);
+    log("warn", name + " check-in failed: " + reason);
+    return { ...fallback, failed: 1, reason };
   });
 }
 
 /**
- * Run one check-in pass and record it in `autoCheckinLast`.
+ * Whether Doubao Work has an account to walk.
  *
- * All three entry points — the scheduled tick, the host command and the panel's
- * "run now" — come through here, so the re-entry guard lives in one place. In
- * the panel channel alone it would miss the tick and the host command, which can
- * start a second pass alongside a manual one: no double claiming, because every
- * step reads `todayCheckedIn` before it writes, but the log would then describe
- * whichever pass finished last rather than what the user asked for.
- *
- * `manual` marks a pass the user started, so the panel's status line can say so.
+ * Its accounts live in their own store rather than the WorkBuddy pool, so the
+ * source switch alone is not enough: a source with nothing signed in has
+ * nothing to collect and must not spend the pass's slot.
  */
+async function doubaoCheckinReady() {
+  if (!sourceEnabled("doubao")) return false;
+  try {
+    const state = await doubaoWork.state();
+    return state.checkinSupported === true && Array.isArray(state.accounts) && state.accounts.length > 0;
+  } catch (error) {
+    log("warn", "Doubao Work accounts could not be read for check-in: " + safeMessage(error));
+    return false;
+  }
+}
+
+/**
+ * Claim today's Doubao Work check-in for every saved account.
+ *
+ * `doubaoWork.checkin` owns the day's state, the browser submission and its
+ * per-account lock; this worker walks the accounts and counts the outcome each
+ * one reports. A pending same-day state goes through checkin as well, because
+ * that is what re-checks a submitted claim and an unconfirmed reward.
+ */
+async function doubaoCheckinAll() {
+  const counts = { claimed: 0, skipped: 0, failed: 0 };
+  const signal = currentCheckinSignal();
+  const generation = loadGeneration;
+  const state = await doubaoWork.state();
+  const accounts = Array.isArray(state.accounts) ? state.accounts : [];
+  for (const account of accounts) {
+    if (signal.aborted || generation !== loadGeneration) break;
+    if (!sourceEnabled("doubao")) break;
+    const before = account.checkin;
+    // A settled or unavailable day needs no browser round; only an unconfirmed
+    // or failed state has something left to do.
+    if (before && (before.status === "success" || before.status === "already" || before.status === "unavailable")) {
+      counts.skipped += 1;
+      continue;
+    }
+    try {
+      const after = await doubaoWork.checkin(account.id, signal);
+      if (signal.aborted || generation !== loadGeneration) break;
+      const outcome = Array.isArray(after?.accounts)
+        ? after.accounts.find((row) => row.id === account.id)?.checkin
+        : undefined;
+      if (outcome?.status === "success") counts.claimed += 1;
+      else if (outcome?.status === "error" || outcome === undefined) counts.failed += 1;
+      else counts.skipped += 1;
+    } catch (error) {
+      if (signal.aborted || generation !== loadGeneration) break;
+      counts.failed += 1;
+      log("warn", "Doubao Work check-in failed for " + accountLogTag(account.label) + ": " + safeMessage(error));
+    }
+  }
+  return counts;
+}
+
 async function runCheckinPass(options) {
+  if (checkinPassRunning) return { running: true };
+  if (serviceStopped) return { stale: true };
+  if (growthPassRunning) return { running: true };
+
   const manual = options?.manual === true;
-  // One source's half of the pass, as the per-source strip in the panel asks for
-  // it. An empty string is every source.
   const only = typeof options?.only === "string" ? options.only : "";
   const enabled = {
     workbuddy: activeRegions().includes("cn"),
     trae: activeTraeRegions().includes("cn"),
+    doubao: false,
   };
   const want = (name) => enabled[name] && (only === "" || only === name);
   const withGrowth = only === "" && want("workbuddy");
   const generation = loadGeneration;
-  if (checkinPassRunning) return { running: true };
-  // A pass that starts after the service stopped would run its whole fan-out
-  // against gateways that are already closed. The stop retires the pass that
-  // was in flight; this is the guard for the ones still to come.
-  if (serviceStopped) return { stale: true };
-  // A growth run owns the abort signal and the accounts; a scheduled or command
-  // pass starting now would truncate it mid-account and record the partial counts
-  // as a finished run.
-  if (growthPassRunning) return { running: true };
   checkinPassRunning = true;
-  // The pass that owns the running flag. A newer pass takes it, so an older one
-  // finishing afterwards leaves the newer pass guarded; an older one finishing
-  // with nothing newer behind it still clears the flag, which is what keeps a
-  // pass that outlived its activation from locking every entry for good.
+  // After a reload only the owner of the running flag may release it.
   const token = ++checkinPassToken;
-  // A pass that starts after the service stopped runs with a fresh flag: the
-  // stop retired the pass that was running then, not the ones still to come.
   checkinAbort.abort();
   checkinAbort = new AbortController();
   checkinScope.enterWith(checkinAbort.signal);
-  // A scheduled tick hands in the slot it already decided was due. A hand-started
-  // pass must consult the slots already recorded: ignoring them always named the
-  // earliest hour of the day, so an evening "run now" re-marked the morning and
-  // left the evening slot for the next tick, which ran the whole pass again.
-  const zoned = zonedDayHour(new Date());
-  const slot = typeof options?.slot === "string" && options.slot !== ""
-    ? options.slot
-    : dueCheckinSlot(new Date(), checkinHours(), autoCheckinSlots)
-      ?? checkinSlotId(zoned.day, zoned.hour);
-  const started = { slot, claimed: 0, pending: true, workbuddy: want("workbuddy"), at: new Date().toISOString(), ...manual ? { manual: true } : {} };
+  enabled.doubao = await doubaoCheckinReady();
+  if (!stillLoaded(generation)) {
+    if (token === checkinPassToken) checkinPassRunning = false;
+    return { stale: true };
+  }
+
+  const now = new Date();
+  let slot = options?.slot;
+  if (typeof slot !== "string" || slot === "") {
+    slot = dueCheckinSlot(now, checkinHours(), autoCheckinSlots);
+    if (!slot) {
+      const { day, hour } = zonedDayHour(now);
+      slot = checkinSlotId(day, hour);
+    }
+  }
+  const started = { slot, claimed: 0, pending: true, workbuddy: want("workbuddy"), at: now.toISOString(), ...manual ? { manual: true } : {} };
   autoCheckinLast = started;
-  // Recorded up front, not after the pass: a pass that runs long must not be
-  // started again by the next tick. A manual run spends the hour that is due
-  // now — pressing "run now" at 09:10 is that morning's pass, and at 21:10 it
-  // is the evening's, not another copy of the morning.
-  // A full pass consumes its slot even when WorkBuddy is off. A source-only
-  // click must leave the other sources' scheduled work due.
+  // Reserve a full pass in memory now. Persist it on completion, including failures.
   const spendsSlot = only === "" && Object.values(enabled).some(Boolean);
   if (spendsSlot) autoCheckinSlots.add(slot);
-  scheduleRefresh(manual ? "manual-checkin" : "auto-checkin");
+  const reason = manual ? "manual-checkin" : "auto-checkin";
+  scheduleRefresh(reason);
+  const run = (source, claim) => {
+    const counts = { claimed: 0, skipped: 0, failed: 0 };
+    return want(source) ? isolatedCheckinWorker(claim(), counts, source) : counts;
+  };
   try {
-    // Concurrent where the sources are independent, which is what the host
-    // command has always done: Trae alone paces its accounts five seconds apart,
-    // so a serial pass over several sign-ins takes minutes.
-    // Growth and travel stay out of that group: both talk to the same domestic
-    // accounts as the daily check-in, so running them together stacks requests
-    // on one account. A task can also be scored off the check-in, so growth
-    // follows it, after a pause so the two bursts are not back to back.
-    // Each worker is failure-isolated: one `Promise.all` rejection used to
-    // discard the counts the siblings had already produced and leave the pass
-    // reporting nothing but an error. A worker that throws now reports itself
-    // as failed and the rest of the pass stands.
-    const [pool, trae] = await Promise.all([
-      want("workbuddy") ? isolatedCheckinWorker(claimAllCheckins(), { claimed: 0, skipped: 0, failed: 0 }, "workbuddy") : Promise.resolve({ claimed: 0, skipped: 0, failed: 0 }),
-      want("trae") ? isolatedCheckinWorker(traeCheckinAll(), { claimed: 0, skipped: 0, failed: 0 }, "trae") : Promise.resolve({ claimed: 0, skipped: 0, failed: 0 }),
+    const [pool, trae, doubao] = await Promise.all([
+      run("workbuddy", claimAllCheckins),
+      run("trae", traeCheckinAll),
+      run("doubao", doubaoCheckinAll),
     ]);
-    // Travel shares the domestic accounts with the check-in that just ran, so
-    // it takes the serial half with growth rather than a second slot in the
-    // fan-out: two unpaced request clusters on one account at the same moment
-    // is what the upstream reads as a burst.
+    // Travel and growth share the domestic accounts and must run in sequence.
     if (!stillLoaded(generation)) return started;
     const travel = withGrowth
-      ? await isolatedCheckinWorker(
-        travelAllAccounts(),
-        { departed: 0, claimed: 0, credit: 0 },
-        "travel",
-      )
+      ? await isolatedCheckinWorker(travelAllAccounts(), { departed: 0, claimed: 0, credit: 0 }, "travel")
       : undefined;
-    // Published before the growth pause. "Run now" only waits 18s, and the panel
-    // was painting this stub — claimed still 0, no source rows — as a finished pass.
     if (!stillLoaded(generation)) return started;
     Object.assign(started, {
       claimed: pool.claimed,
       skipped: pool.skipped,
       failed: pool.failed,
-      // The worker that threw carries the upstream's own words; the panel shows
-      // them beside the failure count.
       ...pool.reason === undefined ? {} : { reason: pool.reason },
       travel,
-      // A source-only pass did not run the other strips. Omitting their rows
-      // keeps the panel's "last run" from reporting a zero it never attempted;
-      // the total already reads each row that is present.
       ...(want("trae") ? { trae } : {}),
+      ...(want("doubao") ? { doubao } : {}),
     });
     if (withGrowth) await checkinDelay(GROWTH_AFTER_CHECKIN_MS);
     if (!stillLoaded(generation)) return started;
     if (withGrowth) {
-      started.growth = await claimAllGrowth();
+      started.growth = await claimAllGrowth({ domesticOnly: !manual });
       started.growth.credit += travel.credit;
     }
     log("info", (manual ? "manual" : "automatic") + " check-in accounts collected: " + pool.claimed + " for " + slot);
-    // The slot is spent once the pass has ENDED, not when it started: a pass
-    // the process died in the middle of leaves no record behind and is
-    // attempted again by the next run. See `saveCheckinSlots`. A pass that no
-    // longer belongs to this activation writes nothing either, for the same
-    // reason: its slots belong to a load that has already reset the book.
-    if (spendsSlot && stillLoaded(generation)) saveCheckinSlots();
   } catch (error) {
     started.error = safeMessage(error);
     log("warn", (manual ? "manual" : "automatic") + " check-in failed for " + slot + ": " + started.error);
-    // A failed pass has spent its slot as well - the upstream is down or the
-    // account is rate-limited, and retrying all day only adds noise - so the
-    // record is written on this path too.
-    if (spendsSlot && stillLoaded(generation)) saveCheckinSlots();
   } finally {
-    // On every path, including a pass that threw: without this the guard stays
-    // set and no further pass can start for the rest of the process. The pass
-    // that owns the flag clears it, and only that one: a reload while this pass
-    // runs hands the flag to whatever the new activation starts. A pass that
-    // outlived its activation still clears it when nothing newer has taken
-    // over, which is what kept every later "run now" answering "already
-    // running" until the plugin was reloaded.
     if (token === checkinPassToken) checkinPassRunning = false;
     delete started.pending;
   }
   if (stillLoaded(generation)) {
-    autoCheckinLast = started;
-    scheduleRefresh(manual ? "manual-checkin" : "auto-checkin");
+    if (spendsSlot) saveCheckinSlots();
+    scheduleRefresh(reason);
   }
   return started;
 }
@@ -5860,56 +5552,57 @@ const GROWTH_BUDGET_MS = CHECKIN_BUDGET_MS;
  */
 const COMPOSER_REFRESH_BUDGET_MS = 15000;
 
+function probeComposerRegion(region, force = false) {
+  const accounts = core.pool.list(region).filter(account => !core.pool.isDisabled(account));
+  return Promise.all(accounts.map(account => accountProbe(account, true, { force })
+    .then(probe => probeCache.get(account.id)?.checkinOnly ? undefined : probe)));
+}
+
 async function composerRefreshWork(hit) {
+  if (hit.source === "doubao-work") {
+    const results = await Promise.allSettled(doubaoWork.composerAccounts(hit.id).map(({ id }) =>
+      doubaoWork.refreshQuota(id, sourceAccess.signal)));
+    if (results.length && results.every(result => result.status === "rejected")) {
+      throw panelError(safeMessage(results[0].reason), "UPSTREAM");
+    }
+    return;
+  }
   if (hit.source === "workbuddy") {
-    for (const account of core.pool.list(hit.region)) probeCache.delete(account.id);
-    await statusDocument({ allowNetwork: true, budgetMs: COMPOSER_REFRESH_BUDGET_MS });
+    const results = (await probeComposerRegion(hit.region, true))
+      .filter(probe => probe?.credits !== undefined || probe?.creditsError !== undefined);
+    if (results.length && results.every(result => result.creditsError !== undefined)) {
+      throw panelError(results[0].creditsError, "UPSTREAM");
+    }
     return;
   }
   const rows = hit.source === "trae" ? traeAccountRows : qoderAccountRows;
   const generation = loadGeneration;
   if (!stillLoaded(generation) || !rows.some((row) => row.region === hit.region)) return;
   const found = await discoverSourceCredentials(hit.source, [hit.region]);
+  const byId = new Map();
+  for (const credential of found.credentials) {
+    const id = sourceSignInId(credential);
+    if (!byId.has(id)) byId.set(id, credential);
+  }
   await Promise.all(rows.filter((row) => row.region === hit.region).map(async (row) => {
-    const current = () => stillLoaded(generation) && (hit.source === "trae" ? traeAccountRows : qoderAccountRows).includes(row);
+    const current = () => {
+      const latest = hit.source === "trae" ? traeAccountRows : qoderAccountRows;
+      return stillLoaded(generation) && (latest === rows || latest.includes(row));
+    };
     if (!current()) return;
-    const credential = found.credentials.find((item) => {
-      const id = hit.source === "trae" ? traeAccountId(item) : qoderAccountId(item);
-      return id === row.id;
-    });
+    const credential = byId.get(row.id);
     if (credential === undefined) return;
+    if (!sourceAccountProbeable(hit.source, row.region, row.id, credential, Date.now())) return;
     await refreshSourceRow(hit.source, credential, row, current);
   }));
 }
 
-/**
- * Light one account's growth streak, then redeem every tier it opened.
- *
- * The streak counter only advances on a chat the upstream scores against the
- * account, and a synthetic `chat_request_send` report is enough to move it: the
- * report is what the desktop client itself sends when a conversation is opened,
- * so the growth centre counts the day without a billable turn. Without this
- * report the counter sits where the user last left it, the 7d/14d/28d tiers
- * never unlock, and the pass redeems nothing on a schedule that looks healthy.
- *
- * The report is sent before the read rather than after it, and the read waits
- * out {@link STREAK_REPORT_READ_GAP_MS}, because the upstream scores it
- * asynchronously. A report that fails is not fatal: the tier state is still
- * read and whatever is already unlocked is still redeemed.
- *
- * A locked tier is the normal state until enough days accumulate, and a claimed
- * one needs no action, so neither is a failure. Returns how many tiers were
- * redeemed and what they paid, so the panel can say so.
- */
+/** Repair yesterday's streak, redeem unlocked tiers and use domestic draws. */
 async function redeemAccountStreak(account) {
-  // Per-step counts. The four things this pass does are separate features with
-  // separate endpoints, and one merged number could not tell the user which of
-  // them actually did something.
-  const detail = { makeup: 0, activity: 0, streak: 0, lottery: 0, failed: 0 };
+  const detail = emptyGrowthDetail();
   const result = { claimed: 0, credit: 0, energy: 0, detail };
   const signal = currentCheckinSignal();
   if (signal.aborted || !workbuddyAccountEnabled(account)) return result;
-  const conversationId = "wb2api-streak-" + Date.now();
   // Repair first: a missed yesterday breaks the run, and the run is what unlocks
   // the tiers this function is about to redeem. A card is only spent when one is
   // actually held, so a pool with none never pays for the two reads.
@@ -5927,15 +5620,6 @@ async function redeemAccountStreak(account) {
     detail.failed += 1;
     log("warn", "streak " + accountLogTag(account.label) + ": make-up: " + safeMessage(error));
   }
-  if (signal.aborted || !workbuddyAccountEnabled(account)) return result;
-  try {
-    await core.client.reportChatActivity(account.credential, conversationId);
-    detail.activity += 1;
-  } catch (error) {
-    detail.failed += 1;
-    log("warn", "streak " + accountLogTag(account.label) + ": activity report failed: " + safeMessage(error));
-  }
-  await checkinDelay(STREAK_REPORT_READ_GAP_MS);
   if (signal.aborted || !workbuddyAccountEnabled(account)) return result;
   let status;
   try {
@@ -5983,16 +5667,10 @@ async function redeemAccountStreak(account) {
   return result;
 }
 
-/**
- * Collect the streak bonus of every account.
- *
- * Idempotent, so a pass that finds nothing to collect costs the reads and no
- * mutation, and running it on the daily schedule cannot double-pay. One account
- * failing never stops the rest.
- */
-async function claimAllGrowth() {
+/** Scheduled passes cover domestic accounts. Manual runs include both regions. */
+async function claimAllGrowth({ domesticOnly = false } = {}) {
   const generation = loadGeneration;
-  const counts = { streak: 0, credit: 0, failed: 0, detail: emptyGrowthDetail() };
+  const counts = { streak: 0, credit: 0, failed: 0, detail: { accounts: 0, ...emptyGrowthDetail() } };
   // Counted, not flagged: the accounts this pass skips (disabled, the other
   // region) must not decide whether the second account waits. A `first` flag
   // turned the skip into a burst the moment the first account was off.
@@ -6001,13 +5679,11 @@ async function claimAllGrowth() {
     // The plugin is going away: the accounts left in the list are not worth an
     // upstream call each, because nothing will read the result.
     if (currentCheckinSignal().aborted) break;
+    if (domesticOnly && regionOf(account.credential.domain) !== "cn") continue;
     if (!workbuddyAccountEnabled(account)) continue;
     // A sign-in the upstream refused answers every step below with the same
     // 401, and the hold that says so is only released by a new sign-in.
     if (signInRefused(account)) continue;
-    // Both regions: the growth centre exists on the international host too, and
-    // its streak only advances on a reported activity, so leaving those accounts
-    // out kept their tiers locked for good.
     if (seen > 0) await checkinDelay(GROWTH_ACCOUNT_DELAY_MS);
     if (generation !== loadGeneration) break;
     if (!workbuddyAccountEnabled(account)) continue;
@@ -6020,7 +5696,7 @@ async function claimAllGrowth() {
       counts.streak += streak.claimed;
       counts.credit += streak.credit;
       if (streak.claimed > 0 || streak.credit > 0 || streak.detail.lottery > 0) collected = true;
-      mergeGrowthDetail(counts.detail, streak.detail);
+      for (const [step, count] of Object.entries(streak.detail)) counts.detail[step] += count;
     } catch (error) {
       counts.failed += 1;
       counts.detail.failed += 1;
@@ -6032,19 +5708,8 @@ async function claimAllGrowth() {
   return counts;
 }
 
-/** A growth breakdown with everything at zero, for a pass that found nothing. */
 function emptyGrowthDetail() {
-  return {
-    accounts: 0, makeup: 0, activity: 0,
-    streak: 0, lottery: 0, failed: 0,
-  };
-}
-
-/** Add one account's step counts into the pass total. */
-function mergeGrowthDetail(total, part) {
-  for (const key of Object.keys(total)) {
-    if (typeof part[key] === "number") total[key] += part[key];
-  }
+  return { makeup: 0, streak: 0, lottery: 0, failed: 0 };
 }
 
 /**
@@ -6157,6 +5822,7 @@ async function claimAllCheckins() {
         continue;
       }
       if (before.todayCheckedIn) {
+        probeCache.delete(account.id);
         counts.skipped += 1;
         continue;
       }
@@ -6166,6 +5832,8 @@ async function claimAllCheckins() {
       counts.claimed += 1;
     } catch (error) {
       if (isAlreadyCheckin(error)) {
+        if (generation !== loadGeneration) break;
+        probeCache.delete(account.id);
         counts.skipped += 1;
         continue;
       }
@@ -6294,7 +5962,7 @@ async function traeCheckinAll() {
     log("warn", "[trae:cn] check-in could not read its sign-ins: " + reason);
     return { ...counts, failed: 1, reason };
   }
-  const cnCredentials = found.credentials.filter((entry) => (entry.source === "desktop" || entry.managed === true)
+  const cnCredentials = found.credentials.filter((entry) => traeCheckinEligible(entry)
     && sourceAccountEnabled("trae", "cn", traeAccountId(entry)));
   const perAccountDevice = perAccountCheckinDevice();
   // One check-in per device per day, keyed on the x-device-id of the install
@@ -6385,7 +6053,7 @@ async function traeClaimFor(credential, desktopCandidates, perAccountDevice = pe
       log("info", "[trae:cn] check-in already used by this device for " + accountLogTag(label) + ": " + safeMessage(claim.message ?? ""));
       return { outcome: "skipped", deviceCheckedIn: true };
     }
-    let reason = "code " + claim.code + (claim.message === undefined ? "" : " " + safeMessage(claim.message));
+    let reason = traeCheckinReason(claim);
     if (claim.code === 9074 && identity?.deviceIdIsFallback) reason += " - open the Trae desktop app and sign in again to refresh the device ID";
     log("warn", "[trae:cn] check-in refused for " + accountLogTag(label) + ": " + reason);
     return { outcome: "failed", reason };
@@ -6405,14 +6073,16 @@ function markTraeCheckinRow(id, region, outcome, perAccountDevice = perAccountCh
   const sharedDeviceSpent = !perAccountDevice
     && (checkedToday || outcome?.deviceCheckedIn === true);
   const affected = traeAccountRows.filter((entry) => entry.region === region && (entry.id === id
-    || (sharedDeviceSpent && entry.edition === account.edition)));
+    || (sharedDeviceSpent && entry.checkin && entry.edition === account.edition)));
   // `statusDocument` serves this cache, not a fresh probe: without the write
   // the card kept the pre-claim badge after a successful claim, and the next
   // click was refused as already collected.
   for (const row of affected) {
     sourceRowReads.delete(row);
+    delete row.checkinError;
     row.checkin = {
       ...row.checkin ?? { active: true, todayCheckedIn: false },
+      day: zonedDay(),
       ...row.id === id && checkedToday ? { active: true, todayCheckedIn: true } : {},
       ...(sharedDeviceSpent || (row.id === id && outcome?.deviceCheckedIn === true)) ? { deviceCheckedIn: true } : {},
     };
@@ -6425,9 +6095,7 @@ async function traeClaimOne(id, region, perAccountDevice = perAccountCheckinDevi
   const generation = loadGeneration;
   const found = await discoverSourceCredentials("trae", [region]);
   if (!stillLoaded(generation)) throw panelError("the plugin stopped during check-in", "STOPPED");
-  const credential = found.credentials.find(
-    (entry) => traeAccountId(entry) === id && (entry.source === "desktop" || entry.managed === true),
-  );
+  const credential = found.credentials.find((entry) => traeAccountId(entry) === id && traeCheckinEligible(entry));
   if (credential === undefined) throw panelError("unknown Trae account", "NOT_FOUND");
   if (!sourceAccountEnabled("trae", region, id)) throw panelError("this account is disabled", "INACTIVE");
   const desktopCandidates = traeStorageCandidates().filter((entry) => entry.source === "desktop");
@@ -6446,7 +6114,7 @@ async function traeClaimOne(id, region, perAccountDevice = perAccountCheckinDevi
 async function autoCheckinTick(now) {
   if (!autoCheckinEnabled()) return undefined;
   const when = now === undefined ? new Date() : now;
-  if (!activeRegions().includes("cn") && !activeTraeRegions().includes("cn")) return undefined;
+  if (!activeRegions().includes("cn") && !activeTraeRegions().includes("cn") && !(await doubaoCheckinReady())) return undefined;
   const slot = dueCheckinSlot(when, checkinHours(), autoCheckinSlots);
   if (slot === undefined) return undefined;
   // A pass the user started by hand is already running. The slot stays unclaimed
@@ -6507,8 +6175,7 @@ async function keepAliveTokens() {
   for (const account of core.pool.list()) {
     // The service is going away: nothing will read the tokens this refreshes.
     if (!stillLoaded(generation)) break;
-    if (core.pool.isDisabled(account.id)) continue;
-    if (!regionEnabled("workbuddy", regionOf(account.credential.domain))) continue;
+    if (!workbuddyAccountEnabled(account)) continue;
     // A sign-in the upstream refused cannot be refreshed: the hold says so, and
     // spending the sweep's one call per account on it would report a failure for
     // a condition the panel already explains.
@@ -6611,43 +6278,41 @@ async function publishDeclarationEarly(generation) {
     if (cleared.ok !== true) log("warn", "declaration not cleared: " + String(cleared.error));
     return;
   }
-  applySettingsToCore();
-  reconcileRuntimes();
-  // The other two sources must join the same run's publish: without this their
-  // gateways are only reconciled by a background refresh, so a fresh load
-  // would declare the WorkBuddy pair alone and the host - which serves the
-  // last registration it was given - would never see the other four rows.
-  // Bounded like the roster read below: this function exists to publish the
-  // declaration early, and a reconciler that stalls must not be what keeps it
-  // unpublished. A step that outruns the budget keeps running behind the
-  // answer; the refresh after the service start publishes whatever it finished.
-  const { left: bootstrapLeft } = budget(LOAD_BOOTSTRAP_BUDGET_MS);
-  await settleWithin(reconcileTraeGateways(), bootstrapLeft());
-  if (!stillLoaded(generation)) return;
-  await settleWithin(reconcileQoderGateways(), bootstrapLeft());
-  if (!stillLoaded(generation)) return;
-  if (activeRegions().length > 0) await settleWithin(core.pool.scan(), bootstrapLeft());
-  if (!stillLoaded(generation)) return;
-  await settleWithin(startRuntimes(), bootstrapLeft());
-  if (!stillLoaded(generation)) return;
-  // Bounded like every other read: a roster that does not answer inside the
-  // budget still leaves a declaration to publish - the fallback roster plus
-  // the saved selection - while the read it cut short finishes behind the
-  // answer and the refresh after the service start repeats it.
-  await settleWithin(Promise.all(Array.from(runtimes.values()).map(async (runtime) => {
-    try {
-      await refreshRuntime(runtime, "load", true);
-    } catch (error) {
-      runtime.lastError = safeMessage(error);
-      log("warn", runtime.region + " failed to start during load: " + runtime.lastError);
-    }
-  })), LOAD_ROSTER_BUDGET_MS);
+  await startGateways(generation, "load");
   if (!stillLoaded(generation)) return;
   const written = syncDeclaration();
   if (written.ok !== true) log("warn", "declaration not written: " + String(written.error));
   // The count, not the path: the panel footer is the place that says where the
   // plugin lives, and a log line that read "undefined" looked like a broken path.
   else if (written.changed === true) log("info", "declaration updated at load time; providers: " + written.providerCount);
+}
+
+// Opening gateways shares a deadline. The roster has its own budget so a
+// slow directory still leaves time to publish the models already available.
+async function startGateways(generation, reason) {
+  const loading = reason === "load";
+  applySettingsToCore();
+  if (!loading) startAccountWatch();
+
+  const { settle } = budget(loading ? LOAD_BOOTSTRAP_BUDGET_MS : SERVICE_BOOTSTRAP_BUDGET_MS);
+  await settle(reconcileTraeGateways());
+  if (!stillLoaded(generation)) return;
+  await settle(reconcileQoderGateways());
+  if (!stillLoaded(generation)) return;
+  if (activeRegions().length > 0) await settle(core.pool.scan());
+  if (!stillLoaded(generation)) return;
+  await settle(startRuntimes());
+  if (!stillLoaded(generation)) return;
+
+  await settleWithin(Promise.all(Array.from(runtimes.values(), async (runtime) => {
+    try {
+      await refreshRuntime(runtime, reason, loading || !catalogFresh(runtime));
+    } catch (error) {
+      if (!stillLoaded(generation) || runtime.retired) return;
+      runtime.lastError = safeMessage(error);
+      log("warn", runtime.region + " failed to start" + (loading ? " during load" : "") + ": " + runtime.lastError);
+    }
+  })), loading ? LOAD_ROSTER_BUDGET_MS : SERVICE_ROSTER_BUDGET_MS);
 }
 
 async function onServiceStart() {
@@ -6676,38 +6341,7 @@ async function onServiceStart() {
     log("info", "plugin disabled in settings; the provider host stays down");
     return;
   }
-  applySettingsToCore();
-  reconcileRuntimes();
-  // A switch in the client is not a request, so nothing else would re-read the
-  // sign-ins before the next one overwrites it.
-  startAccountWatch();
-  // Bounded like the load path above: this hook finishes what onLoad left
-  // behind, and the reconcilers must not be the unbounded part of it.
-  const { left: bootstrapLeft } = budget(SERVICE_BOOTSTRAP_BUDGET_MS);
-  await settleWithin(reconcileTraeGateways(), bootstrapLeft());
-  if (!stillLoaded(generation)) return;
-  await settleWithin(reconcileQoderGateways(), bootstrapLeft());
-  if (!stillLoaded(generation)) return;
-  // The pool scan belongs on this path as well as onLoad's: without it the
-  // first chat request pays the whole scan itself, at-rest key fetch included,
-  // which is the slowest read this plugin makes. The scan's own in-flight
-  // guard collapses this with the one onLoad already started.
-  if (activeRegions().length > 0) await settleWithin(core.pool.scan(), bootstrapLeft());
-  if (!stillLoaded(generation)) return;
-  await settleWithin(startRuntimes(), bootstrapLeft());
-  if (!stillLoaded(generation)) return;
-  // Concurrent and bounded: the host allows this hook 5 s, and it is the path
-  // that finishes what `onLoad` left behind. A gateway whose read is cut short
-  // is marked stale by `connect` itself, so the refresh below repeats it.
-  await settleWithin(Promise.all(Array.from(runtimes.values()).map(async (runtime) => {
-    try {
-      // Skip the fetch when onLoad already seeded a fresh roster.
-      await refreshRuntime(runtime, "service", !catalogFresh(runtime));
-    } catch (error) {
-      runtime.lastError = safeMessage(error);
-      log("warn", runtime.region + " failed to start: " + runtime.lastError);
-    }
-  })), SERVICE_ROSTER_BUDGET_MS);
+  await startGateways(generation, "service");
   if (!stillLoaded(generation)) return;
   syncDeclaration();
   // Warm the auxiliary per-account caches now, so the first panel open can
@@ -6763,18 +6397,20 @@ async function onServiceStop() {
   sourceStartFailures.clear();
   for (const [key, starting] of sourceGatewayStarts) trackPendingSource(key, starting);
   sourceGatewayStarts.clear();
-  await Promise.all(closing);
+  await Promise.all([...closing, doubaoWork.cancelLogin()]);
 }
 
 /**
- * Drop the Trae/Qoder state keyed to the previous activation's sign-ins.
+ * Drop the previous activation's account rows, growth snapshot and source state.
  *
  * Called from both load and unload: a reload can start a new activation while
  * the old stop is still awaited, and that path skips the old `onUnload`.
  */
 function resetSourceActivationState(): void {
-  sourceCredentialTokens.clear();
-  sourceCredentialReads.clear();
+  invalidateGrowthRead();
+  traeAccountRows = [];
+  qoderAccountRows = [];
+  traeLabelOverrides.clear();
   sourceFailureHold.clear();
   sourceCreditExpiry.clear();
   sourceRotation.clear();
@@ -6837,14 +6473,6 @@ async function onLoad() {
   // the reload is still in flight, and its `finally` clears the flag it took.
   growthPassRunning = false;
   growthLast = null;
-  invalidateGrowthRead();
-  traeAccountRows = [];
-  qoderAccountRows = [];
-  traeLabelOverrides = new Map();
-  // Per-load state, cleared here as well as on unload: a reload can start a new
-  // activation while the old stop is still awaited, and that path skips the old
-  // `onUnload`. Without this the new activation inherits failure holds and
-  // rotation cursors keyed to sign-ins it never read.
   resetSourceActivationState();
   probeCache.clear();
   deviceLogins.clear();
@@ -6891,6 +6519,11 @@ async function onLoad() {
   }
   if (!stillLoaded(generation)) return;
   dataPath = nextDataPath;
+  try {
+    doubaoWork.initialize(dataPath, settings.enabled !== false && settings.sourceDoubao !== false, doubaoPool);
+  } catch (error) {
+    log("warn", "Doubao Work storage could not be opened: " + safeMessage(error));
+  }
   sourceSignIns = null;
   // Now that the data root is known: the durable record of what today's pass
   // already collected, so a restart does not run it twice. See
@@ -6906,33 +6539,12 @@ async function onLoad() {
 }
 
 async function onUnload() {
-  // First thing, so any pass already suspended in a network await gives up at
-  // its next check instead of re-opening what this teardown is about to close.
-  loadGeneration += 1;
-  if (refreshTimer !== null) {
-    clearTimeout(refreshTimer);
-    refreshTimer = null;
-  }
-  stopAutoCheckin();
-  stopAccountWatch();
-  clearModelRetries();
-  // Before the gateways close, so a warm-up still in flight stops on the signal
-  // rather than on the connection error it would raise from a closed socket.
-  abortWarmups();
-  // No declaration is written here: the teardown in the entry has already
-  // stopped the loader, so a registration from an unloading plugin is refused,
-  // and the next load resets the declaration index and republishes anyway.
-  const stopping = onServiceStop();
-  probeCache.clear();
-  // The module-level state a load builds is per-load state: a hold, an expiry
-  // note or a rotation cursor left behind outlives the sign-ins it was keyed
-  // by, and the next load inherits accounts that are not there any more.
+  // Detach this activation before awaiting any close. A new apply() can run during teardown.
+  const stopping = doubaoWork.stop();
+  sourceSignIns = null;
   resetSourceActivationState();
-  gatewayStartFailures.clear();
-  sourceStartFailures.clear();
-  sourceGatewayStarts.clear();
   unsubscribeFromHostSettings();
-  await stopping;
+  await Promise.all([stopping, onServiceStop()]);
 }
 
 function composerPointsEnabled() {
@@ -6952,6 +6564,7 @@ function composerPointsEnabled() {
 function composerRoute(provider) {
   const wanted = typeof provider === "string" ? provider.trim() : "";
   if (wanted === "") return undefined;
+  if (wanted === DOUBAO_PROVIDER_ID) return { provider: wanted, source: "doubao-work", region: "work" };
   for (const region of activeRegions()) {
     if (PROVIDER_ID_BY_REGION[region] === wanted) return { provider: wanted, source: "workbuddy", region };
   }
@@ -6974,10 +6587,15 @@ function composerRoute(provider) {
  */
 function matchComposerModel(args) {
   const route = composerRoute(args?.provider);
-  if (route === undefined || !publishedIds.has(route.provider)) return undefined;
+  if (route === undefined) return undefined;
   const wanted = typeof args?.model === "string" ? args.model.trim() : "";
-  if (!declarationIndex.get(route.provider).models.some((model) => model.id === wanted)) return undefined;
-  return { ...route, id: wanted };
+  if (route.source === "doubao-work") {
+    const model = doubaoWork.getComposerModel(wanted);
+    return model === undefined ? undefined : { ...route, id: wanted, ...model };
+  }
+  if (!publishedIds.has(route.provider)) return undefined;
+  const model = declarationIndex.get(route.provider)?.models.find((row) => row.id === wanted);
+  return model === undefined ? undefined : { ...route, id: wanted, contextWindow: model.contextWindow };
 }
 
 /**
@@ -7010,6 +6628,7 @@ function composerPackages(packages) {
 function workbuddyComposerAccounts(region, modelId) {
   const now = Date.now();
   const list = core.pool.list(region);
+  const preferred = core.pool.resolvedPreferredId(region);
   const available = core.pool.available(now, modelId, region);
   const next = core.pool.preview(available, region);
   return list.map((account) => {
@@ -7018,8 +6637,8 @@ function workbuddyComposerAccounts(region, modelId) {
       id: account.id,
       label: account.label,
       active: next !== undefined && next.id === account.id,
+      preferred: preferred === account.id,
       ...typeof cached?.total === "number" ? { total: cached.total } : {},
-      ...Array.isArray(cached?.packages) && cached.packages.length > 0 ? { packages: composerPackages(cached.packages) } : {},
     };
   });
 }
@@ -7035,14 +6654,17 @@ function sourceComposerAccounts(source, region) {
   // where the next request goes.
   const active = orderSourceCredentials(source, region, credentials, (row) => row.id, "peek")
     .find((row) => !sourceCredentialExpired(row, now));
+  const preferred = preferredSourceAccount(source, region);
   return rows.map((row) => {
-    const credits = row.usage?.credits;
+    const credits = sourceUsageAt(source, row.usage, now)?.credits;
     return {
       id: row.id,
       label: row.label,
       active: active !== undefined && active.id === row.id,
+      preferred: preferred === row.id,
       ...typeof credits?.total === "number" ? { total: credits.total } : {},
-      ...Array.isArray(credits?.packages) && credits.packages.length > 0 ? { packages: composerPackages(credits.packages) } : {},
+      ...source === "qoder" && Array.isArray(credits?.packages) && credits.packages.length > 0
+        ? { packages: composerPackages(credits.packages) } : {},
       ...row.usage?.plan?.name ? { plan: row.usage.plan.name } : {},
     };
   });
@@ -7062,24 +6684,42 @@ function sourceComposerAccounts(source, region) {
  * yet - the balance is still coming. The readout cannot tell them apart from
  * `show` alone, so it is told here rather than left to infer it.
  */
+function doubaoComposerAccounts(modelId) {
+  return doubaoWork.composerAccounts(modelId).map(({ id, label, quota, active, preferred, needsModel }) => ({
+    id, label, active, preferred, needsModel, total: quota?.available, plan: quota?.planName,
+  }));
+}
+
 function composerPoints(args) {
+  const hit = matchComposerModel(args);
+  const window = hit?.contextWindow;
+  const capacity = typeof window === "number" && Number.isFinite(window) && window > 0
+    ? { contextWindow: window }
+    : {};
   // `enabled` is what lets the readout tell a switched-off feature from another
   // plugin's model: `show: false` alone is indistinguishable from a balance
   // that is still coming.
-  if (!composerPointsEnabled()) return { show: false, ours: false, enabled: false };
-  const hit = matchComposerModel(args);
+  if (!composerPointsEnabled()) return { show: false, ours: hit !== undefined, enabled: false, ...capacity };
   if (hit === undefined) return { show: false, ours: composerRoute(args?.provider) !== undefined, enabled: true };
-  if (hit.source === "workbuddy" && probesStale()) scheduleRefresh("composer");
+
+  if (hit.source === "workbuddy" && !serviceStopped && probesStale(hit.region)) {
+    probeComposerRegion(hit.region).catch(error => log("warn", "Composer refresh failed: " + safeMessage(error)));
+  }
   const accounts = hit.source === "workbuddy"
     ? workbuddyComposerAccounts(hit.region, hit.id)
-    : sourceComposerAccounts(hit.source, hit.region);
+    : hit.source === "doubao-work" ? doubaoComposerAccounts(hit.id) : sourceComposerAccounts(hit.source, hit.region);
   const active = accounts.find((account) => account.active === true);
+  const automatic = hit.source === "doubao-work"
+    ? doubaoWork.isAutomatic()
+    : !accounts.some(account => account.preferred === true);
   return {
     show: true,
     ours: true,
     enabled: true,
     source: hit.source,
     region: hit.region,
+    automatic,
+    ...capacity,
     label: active?.label || "",
     total: typeof active?.total === "number" ? active.total : null,
     accounts,
@@ -7091,6 +6731,11 @@ async function composerPrefer(args) {
   const region = args?.region;
   const hit = matchComposerModel(args);
   if (hit === undefined || hit.source !== source || hit.region !== region) return { show: false };
+  if (source === "doubao-work") {
+    if (typeof args.accountId !== "string") return { show: false };
+    await doubaoWork.selectAccount(args.accountId, hit.id);
+    return { ...composerPoints(args), saved: true };
+  }
   if (source === "workbuddy") {
     const accountId = typeof args?.accountId === "string" ? args.accountId : "";
     if (!REGIONS.includes(region)) return { show: false };
@@ -7103,12 +6748,7 @@ async function composerPrefer(args) {
     // Inside the write queue, like the panel's own channel: this dictionary is
     // read and written whole, and a composer switch landing beside a panel one
     // used to overwrite it from a snapshot read before the other had saved.
-    const written = await mutateSettings("preferredAccountIds", (current) => {
-      const next = { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
-      if (accountId === "") delete next[region];
-      else next[region] = accountId;
-      return next;
-    });
+    const written = await savePreferredAccount(region, accountId);
     if (written !== true) throw panelError("the account choice could not be saved", "SAVE_FAILED");
     core.pool.prefer(accountId || undefined, region);
     // Listed is not the same as usable. A cooling, switched-off or reserve-held
@@ -7138,12 +6778,7 @@ async function composerPrefer(args) {
   const accountId = args?.accountId;
   if (typeof accountId !== "string" || !sourceAccountMayBePreferred(source, region, accountId)) return { show: false };
   // Inside the write queue, for the reason the WorkBuddy branch above documents.
-  const written = await mutateSettings("preferredSourceAccounts", (current) => {
-    const next = { ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
-    if (accountId === "") delete next[sourceRegionKey(source, region)];
-    else next[sourceRegionKey(source, region)] = { id: accountId };
-    return next;
-  });
+  const written = await savePreferredSourceAccount(source, region, accountId);
   if (written !== true) throw panelError("the account choice could not be saved", "SAVE_FAILED");
   // Same contract as the WorkBuddy branch: past the save the choice is in
   // force, so it is reported as stored. Compare it with the account the

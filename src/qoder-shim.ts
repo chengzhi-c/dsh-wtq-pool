@@ -6,21 +6,10 @@
  * which is bound to the WorkBuddy pool, upstream client and catalog — is
  * untouched by this.
  */
-import { randomUUID } from 'node:crypto'
 import { QODER_EFFORT_ORDER, type QoderChatModel } from './qoder-client'
-import { QoderFrameDecoder, decodeQoderFrame, type QoderFrame } from './qoder-sse'
-import { PEEK_MAX_BYTES, PEEK_MAX_CHUNKS, openAIFinishReason, redactSecrets, relayStreamOf, replaySource, retryAfterHeader, withRelayStream, type ReplayReadResult, type ReplayReader } from './loopback'
+import { QoderFrameDecoder, qoderChunkHasOutput, decodeQoderFrame, type QoderFrame } from './qoder-sse'
+import { relayStreamOf, bridgeOpenAIStream, cancelReader, PEEK_MAX_BYTES, PEEK_MAX_CHUNKS, redactSecrets, replaySource, retryAfterHeader, withRelayStream, type ReplayReadResult } from './loopback'
 import { readErrorBody } from './upstream'
-
-/**
- * How long a turn that has already emitted its finish chunk waits for anything
- * trailing before the relay ends it itself.
- *
- * Qoder finishes a turn by leaving the socket open: the finish chunk and the
- * usage frame arrive and then nothing, with no `[DONE]` and no close. A relay
- * must therefore close after a short grace for the trailing usage frame.
- */
-const TAIL_GRACE_MS = 1_000
 
 /**
  * How long a peek that has seen a frame carrying no output waits for a refusal
@@ -285,269 +274,37 @@ export function bridgeQoderStream(
   model: string,
   options: QoderRelayOptions = {},
 ): ReadableStream<Uint8Array> {
-  const id = options.id ?? `chatcmpl-${randomUUID().replaceAll('-', '').slice(0, 24)}`
-  const created = options.created ?? Math.floor(Date.now() / 1000)
-  const decoder = new TextDecoder()
-  const encoder = new TextEncoder()
   const frames = new QoderFrameDecoder()
-  let sawToolCalls = false
-  let emittedFinishReason = false
-  let usage: Record<string, unknown> | undefined
-  // Qoder acknowledges and reports progress with frames that have no OpenAI
-  // shape. Relaying a comment keeps the downstream socket alive while those
-  // frames arrive and the client has nothing to read.
-  let lastKeepaliveAt = 0
-  const keepalive = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
-    const now = Date.now()
-    if (now - lastKeepaliveAt < 10_000) return
-    lastKeepaliveAt = now
-    controller.enqueue(encoder.encode(': keepalive\n\n'))
-  }
-  const reader = source.getReader()
-  let cancelled = false
-  // A producer parked on a full queue waits for this; the consumer's next read
-  // (pull) or its cancel resolves it, with a slow re-check as a fallback.
-  let wakeRoom: (() => void) | undefined
-  const waitForRoom = (): Promise<void> => new Promise((resolve) => {
-    let settled = false
-    const wake = (): void => {
-      if (settled) return
-      settled = true
-      wakeRoom = undefined
-      resolve()
-    }
-    wakeRoom = wake
-    setTimeout(wake, 50)
-  })
-
-  const chunk = (delta: Record<string, unknown> | null, finishReason: string | null = null): Uint8Array =>
-    encoder.encode(`data: ${JSON.stringify({
-      id,
-      object: 'chat.completion.chunk',
-      created,
-      model,
-      choices: delta === null ? [] : [{ index: 0, delta, finish_reason: finishReason }],
-      ...usage === undefined ? {} : { usage },
-    })}\n\n`)
-  let started = false
-  const roleChunk = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
-    if (started) return
-    started = true
-    controller.enqueue(chunk({ role: 'assistant', content: '' }))
-  }
-
-  const consume = (payload: string, controller: ReadableStreamDefaultController<Uint8Array>): void => {
-    if (finished) return
-    const decoded = decodeQoderFrame(payload)
-    if (decoded.type === 'unknown') {
-      keepalive(controller)
-      return
-    }
-    if (decoded.type === 'failure') {
-      const { error } = classifyQoderFailure({
-        code: decoded.code,
-        message: decoded.detail,
-        signals: decoded.signals,
-        retryAfterSeconds: decoded.retryAfterSeconds,
-      })
-      throw error
-    }
-    const inner = decoded.chunk as Record<string, unknown>
-    const choices = inner['choices']
-    if (Array.isArray(choices)) {
-      for (const raw of choices) {
-        if (raw === null || typeof raw !== 'object') continue
-        const choice = raw as Record<string, unknown>
-        const delta = choice['delta']
-        if (delta !== null && typeof delta === 'object') {
-          const out: Record<string, unknown> = { ...(delta as Record<string, unknown>) }
-          const toolCalls = (delta as Record<string, unknown>)['tool_calls']
-          if (Array.isArray(toolCalls) && toolCalls.length > 0) sawToolCalls = true
-          if (Object.keys(out).length > 0) {
-            roleChunk(controller)
-            controller.enqueue(chunk(out))
+  return bridgeOpenAIStream(source, model, options, function* (text, eof) {
+    const payloads = frames.push(text)
+    if (eof) payloads.push(...frames.finish())
+    for (const payload of payloads) {
+      const decoded = decodeQoderFrame(payload)
+      if (decoded.type === 'unknown') {
+        yield decoded.reason === 'unparseable' ? 'unreadable' : 'keepalive'
+        continue
+      }
+      if (decoded.type === 'failure') {
+        throw classifyQoderFailure({
+          code: decoded.code, message: decoded.detail, signals: decoded.signals, retryAfterSeconds: decoded.retryAfterSeconds,
+        }).error
+      }
+      const { choices, usage } = decoded.chunk
+      if (Array.isArray(choices)) {
+        for (const choice of choices) {
+          if (choice?.delta && typeof choice.delta === 'object') {
+            const { role, ...delta } = choice.delta
+            if (Array.isArray(delta.tool_calls) && delta.tool_calls.length === 0) delete delta.tool_calls
+            if (Object.keys(delta).length > 0) yield { delta }
           }
-        }
-        const finish = choice['finish_reason']
-        if (typeof finish === 'string' && finish !== '' && finish !== 'null') {
-          if (!emittedFinishReason) {
-            emittedFinishReason = true
-            controller.enqueue(chunk({}, openAIFinishReason(finish, sawToolCalls)))
-            // Over for the client; the vendor's socket is not necessarily over.
-            endSoon()
-          }
+          const finish = choice?.finish_reason
+          if (typeof finish === 'string' && finish !== '' && finish !== 'null') yield { finish }
         }
       }
+      if (usage !== null && typeof usage === 'object') yield { usage }
     }
-    if (inner['usage'] !== undefined && inner['usage'] !== null && typeof inner['usage'] === 'object') {
-      usage = inner['usage'] as Record<string, unknown>
-      controller.enqueue(chunk(null))
-      // The usage frame follows the finish chunk and nothing comes after it, so
-      // the turn ends here rather than at the grace deadline above.
-      if (emittedFinishReason) endTurn()
-    }
-  }
-
-  let released = false
-  let tailTimer: ReturnType<typeof setTimeout> | undefined
-  let ctrl: ReadableStreamDefaultController<Uint8Array> | undefined
-  let finished = false
-  /**
-   * End the turn from outside `pull`.
-   *
-   * The vendor keeps its socket open after the finish chunk, so a timer has to
-   * close the relay; waiting for a read that the vendor will never end left the
-   * client on a turn that was already over ("still generating" after the text
-   * stopped). Closing the controller directly is what makes that independent of
-   * whether a read happens to be pending.
-   */
-  const finalize = (): void => {
-    if (finished) return
-    finished = true
-    clearTail()
-    wakeRoom?.()
-    try {
-      ctrl?.enqueue(encoder.encode('data: [DONE]\n\n'))
-      ctrl?.close()
-    } catch { /* the consumer is already gone */ }
-    void reader.cancel().catch(() => {})
-  }
-  const endTurn = finalize
-  const endSoon = (): void => {
-    if (tailTimer !== undefined) return
-    tailTimer = setTimeout(finalize, TAIL_GRACE_MS)
-    tailTimer.unref?.()
-  }
-  const clearTail = (): void => {
-    if (tailTimer !== undefined) clearTimeout(tailTimer)
-    tailTimer = undefined
-  }
-  /**
-   * Release the upstream reader, once, on the way out.
-   *
-   * Done here rather than only in the failure path: a stream that ran to EOF
-   * closes its controller instead of erroring, and that exit skips the catch
-   * entirely, so the cancel and the unlock would otherwise only ever run for a
-   * failed turn - leaving a normal one with the upstream reader locked and its
-   * source uncancelled.
-   */
-  const release = async (): Promise<void> => {
-    if (released) return
-    released = true
-    clearTail()
-    await reader.cancel().catch(() => {})
-    try { reader.releaseLock() } catch { /* already released */ }
-  }
-
-  return new ReadableStream<Uint8Array>({
-    /**
-     * Push from one loop rather than pull one chunk at a time.
-     *
-     * The pull-driven version asked the host to call back for every upstream
-     * chunk, and in the plugin process those callbacks stopped arriving after a
-     * few kilobytes: the turn opened, streamed a little, and then went silent
-     * until the client gave up. One loop owns the read side; `desiredSize` is
-     * the only backpressure.
-     */
-    start(controller) {
-      ctrl = controller
-      void (async () => {
-        try {
-          for (;;) {
-            if (finished) return
-            const next = await reader.read()
-            if (cancelled || finished) return
-            if (!next.done) {
-              for (const payload of frames.push(decoder.decode(next.value, { stream: true }))) consume(payload, controller)
-              if (!frames.ended) {
-                while (!cancelled && !finished && (controller.desiredSize ?? 1) <= 0) {
-                  await waitForRoom()
-                }
-                continue
-              }
-            }
-            // The decoder is flushed before the frame decoder's tail, for the
-            // same reason the WorkBuddy relay's is: bytes of a multi-byte
-            // character split across the last two chunks would otherwise be
-            // dropped.
-            const rest = decoder.decode()
-            for (const payload of (rest === '' ? frames.finish() : [...frames.push(rest), ...frames.finish()])) {
-              consume(payload, controller)
-            }
-            // A clean EOF is a valid termination even without an explicit finish
-            // chunk, and even when nothing was produced at all: the client still
-            // needs a non-null finish_reason and a [DONE]. Trae and WorkBuddy
-            // close the same way, and an empty turn is what the OpenAI shape
-            // describes - erroring here would leave a client that already has a
-            // 200 with a truncated response instead.
-            if (!finished) {
-              if (!emittedFinishReason) {
-                emittedFinishReason = true
-                controller.enqueue(chunk({}, openAIFinishReason(undefined, sawToolCalls)))
-              }
-              finalize()
-            }
-            return
-          }
-        } catch (error: unknown) {
-          // A failure after output started cannot change the 200 the client
-          // already has, so the stream has to end the way a client can act on:
-          // an in-band error frame, the terminal finish chunk, then [DONE].
-          // A caller hang-up is the one case that stays an error: nobody is
-          // left to read the frames.
-          if (cancelled) controller.error(error)
-          else if (!finished) {
-            if (!(error instanceof Error && error.name === 'AbortError')) {
-              try { options.onFailure?.(error) } catch { /* the frames below are the answer */ }
-            }
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({
-              id,
-              object: 'chat.completion.chunk',
-              created,
-              model,
-              choices: [],
-              // Redacted here because this frame is the one place a stream error's
-              // text reaches the client without passing through `writeOpenAIError`.
-              error: { message: redactSecrets(error instanceof Error ? error.message : String(error)), type: 'upstream_error' },
-            })}\n\n`))
-            if (!emittedFinishReason) {
-              emittedFinishReason = true
-              controller.enqueue(chunk({}, openAIFinishReason(undefined, sawToolCalls)))
-            }
-            finalize()
-          }
-        } finally {
-          await release()
-        }
-      })()
-    },
-    pull() { wakeRoom?.() },
-    cancel(reason) { cancelled = true; clearTail(); wakeRoom?.(); return reader.cancel(reason) },
+    if (frames.ended) yield 'done'
   })
-}
-
-/**
- * Whether a Qoder chunk carries output a client would actually see.
- *
- * A role-only delta and a usage-only frame both have `choices`, but neither is
- * output: a refusal that follows them can still become a real status code and
- * let the next account try. Counting any non-empty `choices` as output committed
- * the stream at 200 and skipped failover.
- */
-function qoderChunkHasOutput(chunk: Record<string, unknown>): boolean {
-  const choices = chunk['choices']
-  if (!Array.isArray(choices)) return false
-  for (const raw of choices) {
-    if (raw === null || typeof raw !== 'object') continue
-    const delta = (raw as Record<string, unknown>)['delta']
-    if (delta === null || typeof delta !== 'object') continue
-    const fields = delta as Record<string, unknown>
-    if (typeof fields['content'] === 'string' && fields['content'] !== '') return true
-    if (typeof fields['reasoning_content'] === 'string' && fields['reasoning_content'] !== '') return true
-    const calls = fields['tool_calls']
-    if (Array.isArray(calls) && calls.length > 0) return true
-  }
-  return false
 }
 
 /**
@@ -575,8 +332,7 @@ function qoderChunkIsTerminal(chunk: Record<string, unknown>): boolean {
  * A non-2xx answer becomes a JSON error, and so does a 2xx with no body at all.
  * A 2xx answer is peeked briefly: a failure that arrives before any output is
  * turned into a real HTTP error rather than a 200 stream that ends empty, and
- * everything peeked is replayed so no output is lost. A body that ends without
- * ever producing output is forwarded as-is, so the client reads an empty turn.
+ * everything peeked is replayed so no output is lost.
  */
 export async function openQoderResponse(
   response: Response,
@@ -603,7 +359,10 @@ export async function openQoderResponse(
     )
   }
   if (response.body === null) {
-    return Response.json({ error: { message: `Qoder response ${response.status} carried no body`, type: 'upstream_error', code: 502 } }, { status: 502 })
+    return Response.json(
+      { error: { message: `Qoder response ${response.status} carried no body`, type: 'upstream_error', code: 502 } },
+      { status: 502, headers: { [QODER_FAILURE_KIND_HEADER]: 'empty_stream' } },
+    )
   }
   const source = relayStreamOf(response)
   const reader = source.getReader()
@@ -612,6 +371,7 @@ export async function openQoderResponse(
   const buffered: Uint8Array[] = []
   let bufferedBytes = 0
   let sawOutput = false
+  let sawFrame = false
   let sawTerminal = false
   let sawQuiet = false
   let graceDeadline = 0
@@ -620,6 +380,7 @@ export async function openQoderResponse(
   let ended = false
   const inspect = (payloads: string[]): void => {
     for (const payload of payloads) {
+      sawFrame = true
       const decoded = decodeQoderFrame(payload)
       if (decoded.type === 'chunk') {
         const chunk = decoded.chunk as Record<string, unknown>
@@ -690,14 +451,14 @@ export async function openQoderResponse(
     // on an over-long line. Either way the reader has to be released, or the
     // upstream socket stays open after the caller has already been answered.
     pendingRead = undefined
-    await reader.cancel().catch(() => {})
+    cancelReader(reader)
     throw error
   }
   // Nothing has been forwarded yet, so a failure found here can still become a
   // real status code. Once output has started, the stream is already committed.
   if (failure !== undefined && !sawOutput) {
     // A host's capture clone can keep tee cancellation pending until EOF.
-    void reader.cancel().catch(() => {})
+    cancelReader(reader)
     const { status, kind, error } = classifyQoderFailure(failure)
     const retryAfter = error instanceof QoderQueueRejection || error instanceof QoderDailyLimitRejection
       ? error.retryAfterSeconds
@@ -728,34 +489,14 @@ export async function openQoderResponse(
       },
     )
   }
-  // A 200 whose body ended before a single frame is the same hiccup the Trae
-  // path answers this way: forwarding it told the client the turn succeeded
-  // with nothing in it, and left the sign-in that hiccuped at the head of the
-  // queue. The class rides on the response because the status cannot carry it -
-  // an outage and an empty answer are both 502, and only the second belongs to
-  // the account.
-  if (failure === undefined && bufferedBytes === 0 && ended) {
-    await reader.cancel().catch(() => {})
+  if (ended && !sawFrame && !frames.ended) {
+    reader.releaseLock()
     return Response.json(
       { error: { message: 'Qoder returned an empty answer stream', type: 'upstream_error', code: 502 } },
       { status: 502, headers: { [QODER_FAILURE_KIND_HEADER]: 'empty_stream' } },
     )
   }
-  // A grace that ran out leaves its read in flight. Handing the relay the same
-  // promise keeps the first token, and its byte order, instead of starting a
-  // second read against the locked reader.
-  const relayReader: ReplayReader = {
-    async read() {
-      const queued = pendingRead
-      if (queued !== undefined) {
-        pendingRead = undefined
-        return queued
-      }
-      return reader.read()
-    },
-    cancel(reason) { return reader.cancel(reason) },
-  }
-  const replayed = replaySource(buffered, relayReader, ended)
+  const replayed = replaySource(buffered, reader, ended, pendingRead)
   const relay = bridgeQoderStream(replayed, model, options)
   return withRelayStream(new Response(relay, {
     status: 200,

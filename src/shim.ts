@@ -18,7 +18,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { POOL_HOLD_MS, type WorkBuddyAccount, type WorkBuddyAccountPool } from './accounts'
 import type { WorkBuddyCatalog, WorkBuddyModelInfo } from './catalog'
-import { chatHostOf, classifyUpstreamError, isHardCreditText, parseRateLimitReset, retryAfterSeconds, WorkBuddyUpstreamClient, type UpstreamErrorKind, type WorkBuddyRegion } from './upstream'
+import { chatHostOf, classifyUpstreamError, isHardCreditText, parseRateLimitReset, retryAfterSeconds, WorkBuddyUpstreamClient, type ChatStreamResult, type UpstreamErrorKind, type WorkBuddyRegion } from './upstream'
 import { SseDecoder, type SseEvent } from './trae-sse'
 
 export interface ShimLogger {
@@ -65,45 +65,20 @@ export interface WorkBuddyShimOptions {
  * Loopback guards, the request body bound and the server shell live in
  * `./loopback` — one copy, shared with the Trae and Qoder gateways.
  */
-import { boundedRetryAfterSeconds, channelCheckRefusal, createLoopbackServer, guardsPass, isJsonContentType, listedModels, openAIFinishReason, PEEK_MAX_BYTES, PEEK_MAX_CHUNKS, readRequestBody, redactSecrets, relayStreamOf, requestPathname, safeMessage, unapprovedChannelRefusal, writeChunk, writeJson, writeOpenAIError } from './loopback'
+import { boundedRetryAfterSeconds, cancelReader, channelCheckRefusal, createLoopbackServer, guardsPass, isJsonContentType, listedModels, openAIFinishReason, PEEK_MAX_BYTES, PEEK_MAX_CHUNKS, readRequestBody, redactSecrets, relayStreamOf, requestPathname, safeMessage, ToolArgumentProgress, truncatedStreamReason, unapprovedChannelRefusal, writeChunk, writeJson, writeOpenAIError } from './loopback'
 import { LOG_PREFIX, accountLogTag } from './log'
 
-function completionState(data: string): { finished: boolean; toolCalls: boolean; toolCallIndices: number[]; error: boolean } {
-  try {
-    const parsed = JSON.parse(data) as { error?: unknown; choices?: Array<{ index?: unknown; finish_reason?: unknown; delta?: { tool_calls?: unknown } }> }
-    const choices = Array.isArray(parsed.choices) ? parsed.choices : []
-    const toolCallIndices = choices.flatMap((choice, index) =>
-      Array.isArray(choice?.delta?.tool_calls) && choice.delta.tool_calls.length > 0
-        ? [typeof choice.index === 'number' && Number.isInteger(choice.index) ? choice.index : index]
-        : [])
-    return {
-      finished: choices.some(choice => typeof choice?.finish_reason === 'string' && choice.finish_reason !== ''),
-      toolCalls: toolCallIndices.length > 0,
-      toolCallIndices,
-      error: parsed.error !== undefined && parsed.error !== null,
-    }
-  } catch {
-    return { finished: false, toolCalls: false, toolCallIndices: [], error: false }
-  }
+interface CompletionFrame {
+  error?: unknown
+  choices?: Array<{
+    index?: unknown
+    finish_reason?: unknown
+    delta?: { content?: unknown; tool_calls?: unknown }
+  }>
 }
 
-function completedToolCallData(data: string, toolCallIndices: Set<number>): string | undefined {
-  if (toolCallIndices.size === 0) return undefined
-  try {
-    const parsed = JSON.parse(data) as { choices?: Array<{ index?: unknown; finish_reason?: unknown }> }
-    if (!Array.isArray(parsed.choices)) return undefined
-    let changed = false
-    for (const [index, choice] of parsed.choices.entries()) {
-      const choiceIndex = typeof choice?.index === 'number' && Number.isInteger(choice.index) ? choice.index : index
-      if (choice?.finish_reason === 'stop' && toolCallIndices.has(choiceIndex)) {
-        choice.finish_reason = 'tool_calls'
-        changed = true
-      }
-    }
-    return changed ? JSON.stringify(parsed) : undefined
-  } catch {
-    return undefined
-  }
+function completionFrame(data: string): CompletionFrame | undefined {
+  try { return JSON.parse(data) ?? undefined } catch { return undefined }
 }
 
 function eventWithData(raw: string, data: string, finishTail: boolean): Buffer {
@@ -405,9 +380,12 @@ export function unavailableAnswer(
   live: readonly WorkBuddyAccount[],
   now: number,
   modelId: string,
+  failures?: ReadonlyMap<UpstreamErrorKind, string>,
 ): UnavailableAnswer {
+  // Only a uniform failure can refine the pool's reason on the discovering turn.
+  const cause = failures?.size === 1 ? failures.keys().next().value : undefined
   const reasons = live.map(account => pool.unavailableReason(account.id, now, modelId))
-  const only = new Set(reasons).size === 1 ? reasons[0] : null
+  const only = new Set(reasons).size === 1 ? reasons[0] : undefined
   const limited = live.filter((_, index) => reasons[index] === 'rate-limited')
   // Bounded like every other Retry-After this plugin sends: a hold can
   // legitimately last a day, and handing that to the caller parks it for the
@@ -421,8 +399,6 @@ export function unavailableAnswer(
   if (only === 'rate-limited') {
     return { status: 429, code: 'soft_rate', detail: `every account is rate-limited for model ${modelId}`, retryAfterSeconds }
   }
-  // Steady state, not just the discovering turn: the first refusal explains
-  // itself from the rotation loop, and every request after it lands here.
   if (only === 'plan') {
     return {
       status: 400,
@@ -430,11 +406,34 @@ export function unavailableAnswer(
       detail: `no WorkBuddy account has model ${modelId} in its plan; pick another model, or add an account whose plan includes it`,
     }
   }
-  if (only === 'server') {
+  // Transport failures are skipped for this request only. A mixed pool still
+  // needs the same answer (and retry window) as the next request.
+  if (only === null && cause === 'transport') {
     return {
-      status: 503,
+      status: KIND_STATUS.transport,
+      code: 'transport',
+      detail: `WorkBuddy could not deliver a response for model ${modelId}; retry the request. ${failures?.get(cause)}`,
+    }
+  }
+  if (only === 'server') {
+    if (cause === 'waf_block') {
+      return {
+        status: KIND_STATUS.waf_block,
+        code: 'waf_block',
+        detail: 'the upstream gateway (WAF) blocked the request; wait for the block to clear, or change network',
+      }
+    }
+    return {
+      status: cause === 'server' ? KIND_STATUS.server : 503,
       code: 'server',
       detail: `every WorkBuddy account is cooling after upstream server errors for model ${modelId}; retry shortly`,
+    }
+  }
+  if (only === 'on hold' && cause === 'hard_credit') {
+    return {
+      status: KIND_STATUS.hard_credit,
+      code: 'hard_credit',
+      detail: `every WorkBuddy account is out of credits for model ${modelId}; top up the account, or add another account`,
     }
   }
   if (only === 'restricted by the upstream') {
@@ -453,6 +452,9 @@ export function unavailableAnswer(
         : only === 'under its credit reserve'
           ? 'no account is available within its configured credit reserve'
           : `no WorkBuddy account is available for model ${modelId}`
+  if (only === 'sign-in refused' && cause === 'session_dead') {
+    return { status: KIND_STATUS.session_dead, code: 'session_dead', detail }
+  }
   return { status: 503, code: 'accounts_unavailable', detail, retryAfterSeconds }
 }
 
@@ -464,6 +466,10 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
   const server = createLoopbackServer({ port: options.port, label: 'workbuddy shim', handle, logger })
   const ready = server.ready
 
+  function servedModels() {
+    return listedModels(rosterFor(catalog), options.listedIds?.() ?? [])
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!guardsPass(req, res)) return
     const url = requestPathname(req.url)
@@ -472,15 +478,9 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
       return
     }
     if (req.method === 'GET' && (url === '/v1/models' || url === '/v1/models/')) {
-      // The host rebuilds the picker from this route. `visible()` is the
-      // selection; the declaration is that list after the publish cap.
-      const selected = catalog.visible()
-      const directory = selected.length > 0 ? selected : catalog.current()
-      const ids = options.listedIds?.()
-      const served = ids === undefined ? directory : listedModels(directory, ids)
       writeJson(res, 200, {
         object: 'list',
-        data: served.map(model => ({
+        data: servedModels().map(model => ({
           id: model.id,
           object: 'model',
           created: 0,
@@ -519,46 +519,34 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
     res.on('close', () => controller.abort())
 
     const raw = (await readRequestBody(req)).toString('utf8')
-    const prepared = client.prepareChatBody(raw)
-    // The request's target model. The upstream rate limit is per-model ("可切换
-    // 其他模型继续使用"), so cooldowns are keyed by (account, model): a 429 on
-    // `hy4-preview` only cools that model on the account, never the whole one.
-    let modelId: string | undefined
-    let bodyIsJson = true
+    let body: { model?: unknown; messages?: unknown } | null
     try {
-      const parsed = JSON.parse(raw) as unknown
-      if (typeof parsed === 'object' && parsed !== null) {
-        const model = (parsed as { model?: unknown }).model
-        modelId = typeof model === 'string' && model !== '' ? model : undefined
-      }
+      body = JSON.parse(raw)
     } catch {
-      bodyIsJson = false
-    }
-
-    // A body that is not JSON at all is the caller's bug, and answering "model
-    // is required" sent them looking for a field in a request that has none to
-    // read. The two problems get different messages so a client can tell them
-    // apart.
-    if (!bodyIsJson) {
       writeOpenAIError(res, 400, 'invalid_request_error', 'body is not valid JSON')
       return
     }
-
-    // An empty or model-less body is answered here rather than spent upstream:
-    // the other two gateways both reject it locally, and a round-trip cannot
-    // produce an answer without a target model.
-    if (modelId === undefined) {
+    const modelId = typeof body?.model === 'string' ? body.model.trim() : ''
+    if (modelId === '') {
       writeOpenAIError(res, 400, 'invalid_request_error', 'model is required')
       return
     }
+    if (!Array.isArray(body?.messages) || body.messages.length === 0) {
+      writeOpenAIError(res, 400, 'invalid_request_error', 'messages must be a non-empty array')
+      return
+    }
+    // The static fallback can omit a saved model until the first live directory arrives.
+    if (!servedModels().some(model => model.id === modelId) && catalog.hasLiveRoster()) {
+      writeOpenAIError(res, 404, 'not_found', `model not in the WorkBuddy directory: ${modelId}`)
+      return
+    }
 
-    let tried = 0
-    // Accounts whose sign-in could not be refreshed during this request. They
-    // stay available for later requests, but retrying one here only repeats the
-    // same failed round trip and starves the healthy accounts behind it.
+    // Use the same model for the upstream request and per-model account limits.
+    let prepared = client.prepareChatBody(body.model === modelId ? raw : JSON.stringify({ ...body, model: modelId }))
+
     const skipped = new Set<string>()
-    let last: { kind: UpstreamErrorKind; status: number; message: string } | undefined
-    let accountSkipped = false
+    const failures = new Map<UpstreamErrorKind, string>()
+    let tried = 0
     let transportAttempts = 0
     /** Hosts that failed transport in this request; one failure condemns none of the others. */
     const transportHosts = new Set<string>()
@@ -611,15 +599,10 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
     // itself, not a stale token: retrying it again only rotated the refresh
     // token and spent another attempt on the same account.
     const refreshedSessions = new Set<string>()
-    // The account to retry on the next pass after a refresh revived it. Set
-    // instead of letting the next acquire pick: priority would return the same
-    // head account anyway, but round-robin would move on before the retry.
+    // A retry prefers the same account without advancing round-robin.
     let retryAccountId: string | undefined
-    // Built on first use: the retry below is the only caller, and the answer does
-    // not change inside one request. Every request would otherwise pay a full
-    // parse+stringify of the whole conversation for a branch almost none take.
-    let effortFallback: string | undefined
-    let effortFallbackBuilt = false
+    const eligibleAccount = (id: string) =>
+      pool.available(Date.now(), modelId, region).find(candidate => candidate.id === id)
 
     // First acquisition discovers a cold pool before its size sets retry limits.
     if (controller.signal.aborted) return
@@ -630,180 +613,36 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       if (controller.signal.aborted) return
 
-      const account = attempt === 0 ? firstAccount
-        : retryAccountId !== undefined
-          ? pool.available(Date.now(), modelId, region)
-            .find((candidate: { id: string }) => candidate.id === retryAccountId)
-            ?? await pool.acquire(modelId, region, skipped)
-          : await pool.acquire(modelId, region, skipped)
+      const accountId = attempt === 0 ? firstAccount?.id
+        : retryAccountId ?? (await pool.acquire(modelId, region, skipped))?.id
       retryAccountId = undefined
-      if (account === undefined) {
-        // Distinguish "never signed in" from "every account was tried and
-        // refused": they need opposite remedies, so they must not share a
-        // status code.
-        if (accountSkipped && last !== undefined) {
-          // The wording follows the cause, because the remedy does: a spent
-          // billing account is topped up, a dead session re-authenticated, a
-          // WAF block waited out, and only a 429 clears on its own. Calling
-          // every one of them "rate-limited" sent the user looking for a
-          // cooldown that was never the problem.
-          const model = ` for model ${modelId}`
-          const subject = last.kind === 'waf_block'
-            ? 'every WorkBuddy account was blocked by the upstream gateway (WAF)'
-            : last.kind === 'hard_credit'
-              ? `every WorkBuddy account is out of credits${model}`
-              : last.kind === 'session_dead'
-                ? `every WorkBuddy sign-in is no longer accepted${model}`
-                : last.kind === 'model_tier'
-                  ? `no WorkBuddy account can use model ${modelId}`
-                  : last.kind === 'account_restricted'
-                    ? 'every WorkBuddy account was restricted by the upstream'
-                    : last.kind === 'transport'
-                      ? (emptyStreams > 0 && transportAttempts === 0
-                        ? `every WorkBuddy account answered${model} with an empty stream`
-                        : `the upstream host could not be reached on any account${model}`)
-                      : last.kind === 'server'
-                        ? `every WorkBuddy account answered${model} with an upstream server error`
-                        : `every account is rate-limited${model}`
-          const advice = last.kind === 'soft_rate'
-            ? 'resets at the upstream window'
-            : last.kind === 'model_tier'
-              ? 'pick another model, or add an account whose plan includes it'
-              : last.kind === 'account_restricted'
-                ? 'appeal the restriction in the WorkBuddy console, or add another account'
-                : last.kind === 'waf_block'
-                  ? 'wait for the upstream gateway block to clear, or change network'
-                  : last.kind === 'transport'
-                    ? (emptyStreams > 0 && transportAttempts === 0
-                      ? 'the upstream answered and then produced no content; retry the request'
-                      : 'check the connection to the upstream host')
-                    : last.kind === 'server'
-                      ? 'retry shortly; the upstream service is down'
-                      : last.kind === 'hard_credit'
-                        ? 'top up the account, or add another account'
-                        : 'sign in again in the desktop app'
-          // A client that reads `Retry-After` should not have to guess the
-          // window from prose. Every account is cooling by now, so the pool can
-          // name the soonest one that comes back.
-          if (last.kind === 'soft_rate') {
-            const live = pool.list(region).filter(candidate => !pool.isDisabled(candidate.id))
-            const wait = unavailableAnswer(pool, live, Date.now(), modelId).retryAfterSeconds
-            if (wait !== undefined) res.setHeader('Retry-After', String(wait))
-          }
-          writeOpenAIError(
-            res,
-            KIND_STATUS[last.kind],
-            last.kind,
-            `${subject}; accounts tried: ${tried}; ` +
-              `${advice}. ${last.message.slice(0, 200)}`,
-          )
-          return
-        }
-        // Every account present but none usable is not "never signed in": that
-        // message sends the user to re-authenticate over a switch they flipped
-        // themselves.
-        const regionAccounts = pool.list(region)
-        const switchedOff = regionAccounts.filter(account => pool.isDisabled(account.id))
-        if (regionAccounts.length > 0 && switchedOff.length === regionAccounts.length) {
-          writeOpenAIError(
-            res,
-            403,
-            'accounts_switched_off',
-            `every account for this gateway is switched off in the plugin panel; switch one back on`,
-          )
-          return
-        }
-        if (regionAccounts.length > 0) {
-          const now = Date.now()
-          const live = regionAccounts.filter(account => !pool.isDisabled(account.id))
-          // `soft_rate` is the kind a client retries by itself; every other
-          // reason needs the user, so it answers 503 with the remedy.
-          const answer = unavailableAnswer(pool, live, now, modelId)
-          if (answer.retryAfterSeconds !== undefined) {
-            res.setHeader('Retry-After', String(answer.retryAfterSeconds))
-          }
-          writeOpenAIError(res, answer.status, answer.code, answer.detail)
-          return
-        }
-        writeOpenAIError(
-          res,
-          401,
-          'not_signed_in',
-          'no WorkBuddy credential found; sign in on the desktop app (or set WORKBUDDY_AUTH_FILE)',
-        )
-        return
-      }
+      if (controller.signal.aborted) return
+      if (accountId === undefined) break
+      // Acquiring, refreshing or awaiting a refusal can race a roster change.
+      const account = eligibleAccount(accountId)
+      if (account === undefined) continue
       tried += 1
 
-      let credential = account.credential
+      const credential = account.credential
       let result = await client.chatStream(credential, prepared, controller.signal)
-      let refreshOutcome: 'refreshed' | 'refused' | 'failed' | undefined
-      if (!result.ok && result.kind === 'session_dead' && !refreshedSessions.has(account.id)) {
-        const failure = result
-        // A concurrent turn may already have replaced the refused token.
-        refreshOutcome = account.credential.accessToken !== credential.accessToken
-          ? 'refreshed' : await pool.refreshAccountOutcome(account.id)
-        if (refreshOutcome === 'failed') {
-          // The refresh endpoint did not answer; that says nothing about this
-          // sign-in. Parking the account for six hours over one bad round trip
-          // took a healthy account out of rotation, so the next account gets
-          // the turn and this one stays available.
-          logger?.warn?.(`${LOG_PREFIX}: ${accountLogTag(account.label)} could not refresh its sign-in; trying the next account without holding it`)
-          skipped.add(account.id)
-          last = {
-            kind: 'transport',
-            status: 502,
-            message: `could not refresh the sign-in: ${failure.message}`,
-          }
-          accountSkipped = true
-          continue
-        }
-      }
-      if (refreshOutcome === 'refreshed') {
-        refreshedSessions.add(account.id)
-        // A caller that hung up while the refresh was in flight has already
-        // stopped waiting: the retry would spend one more upstream call on a
-        // turn nobody reads, and come back classed as `aborted` anyway.
-        if (controller.signal.aborted) return
-        credential = account.credential
-        result = await client.chatStream(credential, prepared, controller.signal)
-      }
-      // One retry, only for the missing-parameter refusal: a request that named
-      // no effort at all and was rejected for it is served with the model's own
-      // declared default. Retrying every 400 would spend a second upstream call
-      // on requests that are genuinely malformed.
-      if (!result.ok && result.kind === 'client'
-        && PARAMETER_REJECTION.test(result.message) && !controller.signal.aborted) {
-        if (!effortFallbackBuilt) {
-          effortFallbackBuilt = true
-          const effort = declaredEffortOf(catalog, modelId)
-          effortFallback = effort === undefined ? undefined : withReasoningEffort(prepared, effort)
-        }
-        if (effortFallback !== undefined) {
-          // Logged because the retry is invisible otherwise: a turn that took two
-          // upstream calls looks like a slow model unless the reason is written
-          // down somewhere.
-          logger?.info?.(`${LOG_PREFIX}: ${modelId} refused a request that named no effort; retrying with the model's declared default`)
-          credential = account.credential
-          result = await client.chatStream(credential, effortFallback, controller.signal)
-        }
-      }
-
-      if (!result.ok && result.kind === 'session_dead'
-        && account.credential.accessToken !== credential.accessToken) {
-        // The old request cannot condemn a session another caller has renewed.
-        retryAccountId = account.id
-        continue
-      }
-
       if (result.ok) {
         // The attached relay stream, not `response.body`: see `relayStreamOf`.
         const reader = relayStreamOf(result.response).getReader()
-        let sawDone = false
+        if (controller.signal.aborted) {
+          cancelReader(reader)
+          return
+        }
+        const cancel = (): void => { void reader.cancel().catch(() => {}) }
+        res.once('close', cancel)
         let sawFinish = false
-        let sawToolCalls = false
-        const sawToolCallChoices = new Set<number>()
-        let envelopeFailure: UpstreamErrorKind | undefined
+        let expectsTool = false
+        let sawOutput = false
+        let unreadableFrame = false
+        const toolArguments = new ToolArgumentProgress()
+        const toolChoices = new Set<number>()
+        const pendingTools: Uint8Array[] = []
+        let envelopeFailure: Extract<ChatStreamResult, { ok: false }> | undefined
+        const headers = result.response.headers
         // A read that died before any byte was written. The relay cannot answer
         // this in-band because no header has been sent yet; the outer loop is
         // where the next account lives.
@@ -812,9 +651,23 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
         const decoder = new TextDecoder()
         const frames: Array<{ raw: string; event: SseEvent | undefined }> = []
         const sse = new SseDecoder((raw, event) => frames.push({ raw, event }))
-        const finishChunk = (): Buffer => Buffer.from(`data: ${JSON.stringify({
-          choices: [{ index: 0, delta: {}, finish_reason: openAIFinishReason(undefined, sawToolCalls) }],
+        const finishChunk = (reason: string): Buffer => Buffer.from(`data: ${JSON.stringify({
+          choices: [{ index: 0, delta: {}, finish_reason: reason }],
         })}\n\n`)
+
+        // Preserve the wire frames but release tool calls only after validation.
+        const finishTurn = async (completed: boolean, chunk?: Uint8Array): Promise<void> => {
+          if (sawFinish && !unreadableFrame) return
+          const reason = truncatedStreamReason({
+            output: sawOutput, completed, unreadableFrame, openToolArguments: toolArguments.incomplete(expectsTool),
+          })
+          if (reason !== undefined) throw new Error(reason)
+          for (const tool of pendingTools) await writeChunk(res, tool)
+          pendingTools.length = 0
+          await writeChunk(res, chunk ?? finishChunk(openAIFinishReason(undefined, toolChoices.size > 0)))
+          sawFinish = true
+        }
+
         const startStream = (): void => {
           res.writeHead(200, {
             'Content-Type': 'text/event-stream',
@@ -829,89 +682,93 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
           // status and a sentence instead of a stream that never starts.
           res.flushHeaders()
         }
-        /**
-         * End the relayed stream in a shape the client can finish on.
-         *
-         * Destroying the socket instead left a 200 with a truncated body and no
-         * terminator, which is a turn the caller can only end by timing out and
-         * cannot tell from a cancel. The two sibling gateways already end theirs
-         * with an in-band error frame, a finish chunk and `[DONE]`; this is that
-         * same contract, and the error text is redacted because this frame is the
-         * one place a stream failure reaches the client without passing through
-         * `writeOpenAIError`.
-         */
-        const failInBand = (error: unknown): void => {
+        const failInBand = (chunk: Uint8Array): void => {
           if (controller.signal.aborted || !res.writable) return
-          logger?.warn?.(LOG_PREFIX + ': upstream stream failed mid-flight', error instanceof Error ? error.name : 'unknown error')
-          try {
-            res.write(`data: ${JSON.stringify({
-              error: { message: safeMessage(error), type: 'upstream_error' },
-            })}\n\n`)
-            // A finish chunk before the terminator, as both sibling bridges send:
-            // a client that waits for a non-null `finish_reason` otherwise reads
-            // this as a turn that never finished.
-            res.write(`data: ${JSON.stringify({
-              choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-            })}\n\n`)
-            res.end('data: [DONE]\n\n')
-          } catch {
-            /* the client is already gone; nothing left to answer */
-          }
-        }
-        /** End the response with `[DONE]` unless the upstream already sent it. */
-        function closeWithoutDone(): void {
-          if (sawDone || !res.writable) return
-          logger?.warn?.(LOG_PREFIX + ': upstream stream ended without [DONE]')
-          // A truncated stream that carried content but no finish frame is a
-          // turn the client cannot close: the terminator alone leaves the last
-          // `finish_reason` null, which reads as a turn still in flight. The
-          // sibling bridges already send this frame before their terminator.
-          if (!sawFinish) {
-            res.write(finishChunk())
-          }
+          res.write(chunk)
+          if (!sawFinish) res.write(finishChunk('stop'))
           res.end('data: [DONE]\n\n')
         }
 
         const relayFrames = async (finishTail = false): Promise<boolean> => {
           for (const { raw, event } of frames.splice(0)) {
-            let chunk: Uint8Array = Buffer.from(finishTail ? raw + '\n\n' : raw)
-            if (event?.data === '[DONE]') {
-              if (!sawFinish) {
-                await writeChunk(res, finishChunk())
-                sawFinish = true
-              }
+            const chunk = Buffer.from(finishTail ? raw + '\n\n' : raw)
+            if (event === undefined) {
               await writeChunk(res, chunk)
-              sawDone = true
-              res.end()
-              await reader.cancel().catch(() => {})
+              continue
+            }
+            if (event.data === '[DONE]') {
+              await finishTurn(true)
+              res.end(chunk)
               return true
             }
-            if (event !== undefined) {
-              const state = completionState(event.data)
-              sawFinish ||= state.finished
-              sawToolCalls ||= state.toolCalls
-              for (const index of state.toolCallIndices) sawToolCallChoices.add(index)
-              if (event.event === 'error' || state.error) {
-                // Error frames may echo request credentials; ordinary deltas are user content.
-                chunk = eventWithData(raw, redactSecrets(event.data), finishTail)
-              } else if (state.finished) {
-                const data = completedToolCallData(event.data, sawToolCallChoices)
-                if (data !== undefined) chunk = eventWithData(raw, data, finishTail)
+            if (event.event !== 'error' && event.data.trim() === '') continue
+            const frame = completionFrame(event.data)
+            if (frame === undefined) {
+              unreadableFrame = true
+              await finishTurn(false)
+              return true
+            }
+            if (event.event === 'error' || frame.error != null) {
+              // A refusal may echo credentials and carry an empty finish choice.
+              const data = frame.choices ? JSON.stringify({ ...frame, choices: [] }) : event.data
+              failInBand(eventWithData(raw, redactSecrets(data), finishTail))
+              return true
+            }
+            if (!Array.isArray(frame.choices) || frame.choices.length === 0) {
+              await writeChunk(res, chunk)
+              continue
+            }
+            if (sawFinish) continue
+            let hasTools = false
+            let finished = false
+            let changed = false
+            for (const [position, choice] of frame.choices.entries()) {
+              const index = typeof choice?.index === 'number' && Number.isInteger(choice.index) ? choice.index : position
+              const delta = choice?.delta
+              if (typeof delta?.content === 'string' && delta.content !== '') sawOutput = true
+              if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length === 0) {
+                delete delta.tool_calls
+                changed = true
+              }
+              if (toolArguments.add(delta?.tool_calls)) {
+                hasTools = true
+                sawOutput = true
+                toolChoices.add(index)
+              }
+              const finish = choice?.finish_reason
+              if (typeof finish !== 'string' || finish === '' || finish === 'null') continue
+              finished = true
+              if (finish === 'tool_calls') expectsTool = true
+              if (finish === 'stop' && toolChoices.has(index)) {
+                choice.finish_reason = 'tool_calls'
+                changed = true
               }
             }
-            await writeChunk(res, chunk)
+            // Text and reasoning can share a tool or finish frame. Deliver them before tool validation.
+            if (hasTools || (finished && (pendingTools.length > 0 || expectsTool))) {
+              const immediate = []
+              for (const [position, choice] of frame.choices.entries()) {
+                if (!choice?.delta) continue
+                const { tool_calls, ...delta } = choice.delta
+                if (Object.keys(delta).length === 0) continue
+                immediate.push({ index: choice.index ?? position, delta, finish_reason: null })
+                choice.delta = { tool_calls }
+              }
+              if (immediate.length > 0) {
+                const content = { ...frame, choices: immediate, usage: undefined }
+                await writeChunk(res, eventWithData(raw, JSON.stringify(content), finishTail))
+                changed = true
+              }
+            }
+            const outgoing = changed ? eventWithData(raw, JSON.stringify(frame), finishTail) : chunk
+            if (finished) await finishTurn(true, outgoing)
+            else if (hasTools) pendingTools.push(outgoing)
+            else await writeChunk(res, outgoing)
           }
           return false
         }
 
-        /**
-         * Relay the stream, watching for `[DONE]` on the way through.
-         *
-         * Read and written here rather than piped: the terminal frame has to
-         * reach the client before the response is ended, so the frame that
-         * carries `[DONE]` is written out and the loop stops on it.
-         */
-        const relayLoop = (async (): Promise<void> => {
+        const relayLoop = async (): Promise<void> => {
           // A 200 is not a promise that an answer follows. Read the head before
           // answering: an empty body, or the JSON envelope a channel check
           // answers with, otherwise reached the client framed as a turn that
@@ -920,11 +777,10 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
           let ended = false
           try {
             const peeked = await peekAnswerHead(reader)
+            if (controller.signal.aborted) return
             head = peeked.head
             ended = peeked.ended
             if (peeked.refusal !== undefined) {
-              // A host's response clone can keep tee cancellation waiting for EOF.
-              void reader.cancel().catch(() => {})
               // A 200 whose body ended before the first byte is the same
               // pre-first-byte failure as a reset: no header was sent, so the
               // next account can still take the turn.
@@ -950,58 +806,11 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
               if (envelopeKind === 'soft_rate' || envelopeKind === 'hard_credit'
                 || envelopeKind === 'session_dead' || envelopeKind === 'account_restricted'
                 || envelopeKind === 'model_tier') {
-                last = { kind: envelopeKind, status: 200, message: peeked.refusal }
-                accountSkipped = true
-                envelopeFailure = envelopeKind
-                if (envelopeKind === 'soft_rate') {
-                  // The 200 envelope is the same rate-limit answer the 429 path
-                  // receives, so its later header/body reset outranks the
-                  // default cooldown here too. Ignoring them brought the account
-                  // back while the window was still standing.
-                  const bodyReset = parseRateLimitReset(peeked.body ?? peeked.refusal)
-                  const headerReset = resetFromRetryAfter(retryAfterSeconds(result.response.headers))
-                  const resetAtMs = bodyReset !== undefined && bodyReset > Date.now()
-                    ? (headerReset === undefined ? bodyReset : Math.max(bodyReset, headerReset))
-                    : headerReset
-                  pool.penalize(account.id, resetAtMs, modelId)
-                } else if (envelopeKind === 'model_tier') {
-                  pool.blockModel(account.id, modelId, Date.now() + MODEL_TIER_HOLD_MS)
-                } else if (envelopeKind === 'session_dead') {
-                  if (account.credential.accessToken !== credential.accessToken) {
-                    retryAccountId = account.id
-                  } else if (refreshedSessions.has(account.id)) {
-                    // The refresh minted a new token and the upstream refused it
-                    // too, so the sign-in is dead rather than stale. Holding it
-                    // is what keeps the next request from rotating the refresh
-                    // token again.
-                    pool.penalize(account.id, holdUntil(), undefined, 'session')
-                    skipped.add(account.id)
-                  } else {
-                    const refreshOutcome = await pool.refreshAccountOutcome(account.id)
-                    if (refreshOutcome === 'refused') {
-                      pool.penalize(account.id, holdUntil(), undefined, 'session')
-                      skipped.add(account.id)
-                    } else if (refreshOutcome === 'failed') {
-                      // A refresh endpoint that did not answer says nothing about
-                      // this sign-in. Parking it for six hours took a healthy
-                      // account out of rotation; skip it for this request instead.
-                      skipped.add(account.id)
-                      last = {
-                        kind: 'transport',
-                        status: 502,
-                        message: `could not refresh the sign-in: ${peeked.refusal.slice(0, 200)}`,
-                      }
-                    } else {
-                      // The new token gets one attempt on this same account,
-                      // exactly as the non-200 session-dead path does. The next
-                      // loop pass retries it before any other account.
-                      refreshedSessions.add(account.id)
-                      retryAccountId = account.id
-                    }
-                  }
-                } else {
-                  pool.penalize(account.id, holdUntil(), undefined,
-                    envelopeKind === 'hard_credit' ? 'spent' : 'restricted')
+                // Apply the same account and session rules as an HTTP refusal.
+                envelopeFailure = {
+                  ok: false, status: 200, kind: envelopeKind,
+                  message: peeked.body ?? peeked.refusal,
+                  retryAfter: retryAfterSeconds(headers),
                 }
                 return
               }
@@ -1013,7 +822,6 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
             // no header has been written, so this is still an account attempt
             // that can fail over. Answering it in-band ended the turn on the
             // first sign-in even when a healthy one was queued behind it.
-            await reader.cancel().catch(() => {})
             headFailure = safeMessage(error)
             logger?.warn?.(`${LOG_PREFIX}: ${accountLogTag(account.label)} failed before its first byte; rotating`)
             return
@@ -1030,28 +838,30 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
                 : ended ? { done: true, value: undefined } : await reader.read()
               if (done || value === undefined) break
               if (!res.writable) return
-              // Hold only the incomplete frame, so a split [DONE] can never
-              // overtake its finish chunk. Complete frames keep their raw bytes.
               sse.push(decoder.decode(value, { stream: true }))
               if (await relayFrames()) return
             }
-            if (!sawDone) {
-              const rest = decoder.decode()
-              if (rest !== '') sse.push(rest)
-              sse.finish()
-              if (await relayFrames(true)) return
-            }
-            closeWithoutDone()
+            const rest = decoder.decode()
+            if (rest !== '') sse.push(rest)
+            sse.finish()
+            if (await relayFrames(true)) return
+            if (controller.signal.aborted) return
+            await finishTurn(false)
+            res.end('data: [DONE]\n\n')
           } catch (error: unknown) {
-            // The client hanging up aborts this read through `controller`. That
-            // is this shim working as designed and it arrives here shaped like an
-            // upstream failure, so the signal is what tells the two apart.
-            failInBand(error)
-          } finally {
-            try { reader.releaseLock() } catch { /* already released */ }
+            if (controller.signal.aborted) return
+            logger?.warn?.(LOG_PREFIX + ': upstream stream failed mid-flight', error instanceof Error ? error.name : 'unknown error')
+            failInBand(Buffer.from(`data: ${JSON.stringify({
+              error: { message: safeMessage(error), type: 'upstream_error' },
+            })}\n\n`))
           }
-        })()
-        await relayLoop
+        }
+        try {
+          await relayLoop()
+        } finally {
+          res.off('close', cancel)
+          cancelReader(reader)
+        }
         if (headFailure !== undefined) {
           // Still before the first client byte: the account is skipped for this
           // request and the next one gets the turn. The two causes are counted
@@ -1059,8 +869,7 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
           // stopping there saves one timeout per sign-in; an empty stream means
           // the host answered and cut the answer off, which says nothing about
           // the accounts behind it, so it must not end the turn early.
-          last = { kind: 'transport', status: 502, message: headFailure }
-          accountSkipped = true
+          failures.set('transport', headFailure.slice(0, 200))
           skipped.add(account.id)
           let spent: boolean
           if (headIsEmptyStream) {
@@ -1076,50 +885,67 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
           if (spent) break
           continue
         }
-        // The peek found an account-level refusal before any byte was sent, so
-        // the hold above is already applied and the next account gets the turn.
         if (envelopeFailure === undefined) return
-        continue
+        result = envelopeFailure
       }
 
-      last = { kind: result.kind, status: result.status, message: result.message }
+      if (result.kind === 'session_dead') {
+        const current = eligibleAccount(accountId)
+        if (current === undefined) continue
+        // A rescan can replace the sign-in during either the chat or the refresh.
+        const needsRefresh = current.credential.accessToken === credential.accessToken && !refreshedSessions.has(accountId)
+        const outcome = needsRefresh ? await pool.refreshAccountOutcome(accountId) : undefined
+        const latest = needsRefresh ? eligibleAccount(accountId) : current
+        if (latest === undefined) continue
+        if (outcome === 'refreshed' || latest.credential.accessToken !== credential.accessToken) {
+          refreshedSessions.add(accountId)
+          retryAccountId = accountId
+          continue
+        }
+        if (outcome === 'failed') {
+          // A failed refresh endpoint leaves this sign-in usable on later turns.
+          logger?.warn?.(`${LOG_PREFIX}: ${accountLogTag(account.label)} could not refresh its sign-in; trying the next account without holding it`)
+          skipped.add(accountId)
+          failures.set('transport', 'could not refresh the sign-in')
+          continue
+        }
+      }
+      if (result.kind === 'client' && PARAMETER_REJECTION.test(result.message) && !controller.signal.aborted) {
+        const effort = declaredEffortOf(catalog, modelId)
+        const fallback = effort === undefined ? undefined : withReasoningEffort(prepared, effort)
+        if (fallback !== undefined) {
+          logger?.info?.(`${LOG_PREFIX}: ${modelId} refused a request that named no effort; retrying with the model's declared default`)
+          prepared = fallback
+          retryAccountId = accountId
+          continue
+        }
+      }
+      if (result.kind === 'client' || result.kind === 'not_found' || result.kind === 'aborted') {
+        if (isContextTooLong(result.message)) {
+          writeOpenAIError(
+            res,
+            400,
+            'context_length_exceeded',
+            `the conversation exceeds ${modelId}'s context window. Shorten the conversation, start a new chat, or pick a model with a larger window (e.g. hy4-preview).`,
+          )
+          return
+        }
+        const unapproved = unapprovedChannelRefusal(result.message)
+        if (unapproved !== undefined) {
+          writeOpenAIError(res, 400, 'upstream_channel_check', unapproved)
+          return
+        }
+        writeOpenAIError(
+          res,
+          KIND_STATUS[result.kind],
+          result.kind,
+          `workbuddy upstream ${result.kind} (http ${result.status}); attempts: ${tried}; ${result.message.slice(0, 400)}`,
+        )
+        return
+      }
 
-      /**
-       * Rotate past every failure that is a property of the ACCOUNT rather than
-       * of the request.
-       *
-       * Any of them left uncooled stays at the head of the queue in the default
-       * `priority` mode — the account is still `available()`, nothing else moved
-       * it — so every later request walks straight back into the same failure
-       * while the healthy accounts behind it sit idle.
-       *
-       * What each one is cooled with differs, because what clears it differs. A
-       * 429 cools one model on the upstream's own window, since the upstream
-       * itself allows switching models on the same account. A spent account and
-       * a dead session do not come back on their own — the balance has to change
-       * or the user has to sign in again — so they take the hold below; the
-       * configured window is sized for a limit that expires, and using it put a
-       * 402 back at the head of the queue every minute. A WAF page is the
-       * gateway's own and clears on its own within minutes, so it takes the
-       * configured window rather than a hold that would park a healthy account
-       * for hours over a transient block. A 5xx is the upstream's own fault, but
-       * it is still served per account: one broken deployment must not lead
-       * every turn, so it takes the configured window and the next account gets
-       * the request.
-       *
-       * A `transport` failure is the network path's. A global pool need not
-       * share a host: `codebuddy.ai` and `workbuddy.ai` logins can be served by
-       * different gateways, so one unreachable host says nothing about the next
-       * account. It is skipped for this request and rotation continues, up to
-       * `MAX_TRANSPORT_ATTEMPTS`: past that the host itself is down, and one
-       * headers timeout per sign-in is not a better answer.
-       * An `aborted` turn is the client's own doing and stops the loop.
-       */
-      if (result.kind === 'aborted') break
-
+      failures.set(result.kind, result.message.slice(0, 200))
       if (result.kind === 'transport') {
-        last = { kind: result.kind, status: result.status, message: result.message }
-        accountSkipped = true
         skipped.add(account.id)
         // Same rule as the pre-first-byte branch: the cap stops a host-wide
         // outage from costing a timeout per sign-in, while an untried host
@@ -1129,13 +955,6 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
         continue
       }
 
-      if (result.kind !== 'soft_rate' && result.kind !== 'waf_block'
-        && result.kind !== 'hard_credit' && result.kind !== 'session_dead'
-        && result.kind !== 'model_tier'
-        && result.kind !== 'account_restricted'
-        && result.kind !== 'server') break
-
-      accountSkipped = true
       if (result.kind === 'soft_rate') {
         // Cool only this model on this account; the account's other models stay
         // usable (the upstream explicitly allows switching to another model).
@@ -1189,13 +1008,7 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
         // A 5xx or a WAF page is not a frequency wall: it takes the configured
         // window on this account without inflating the limit-hit count or
         // stretching the next rate limit's backoff.
-        pool.penalize(
-          account.id,
-          undefined,
-          undefined,
-          false,
-          result.kind === 'server' || result.kind === 'waf_block' ? 'server' : 'limit',
-        )
+        pool.penalize(account.id, undefined, undefined, false, 'server')
       }
       logger?.warn(
         `${LOG_PREFIX}: ${accountLogTag(account.label)} ${result.kind} on ${modelId} ` +
@@ -1203,39 +1016,29 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
       )
     }
 
-    if (last === undefined) {
-      writeOpenAIError(res, 500, 'internal', 'chat request exhausted without a result')
-      return
-    }
-    // A context-window overrun is a clear, actionable condition — surface a
-    // friendly hint instead of a bare upstream echo. The provider must NOT
-    // silently truncate or summarise the user's conversation (that drops
-    // context and can answer wrongly); the right move is telling the user.
-    if (isContextTooLong(last.message)) {
-      const subject = `the conversation exceeds ${modelId}'s context window`
+    const accounts = pool.list(region)
+    if (accounts.length === 0) {
       writeOpenAIError(
         res,
-        400,
-        'context_length_exceeded',
-        `${subject}. Shorten the conversation, start a new chat, or pick a model with a larger window ` +
-          `(e.g. hy4-preview).`,
+        401,
+        'not_signed_in',
+        'no WorkBuddy credential found; sign in on the desktop app (or set WORKBUDDY_AUTH_FILE)',
       )
       return
     }
-    // A refusal aimed at the caller's identity is not something rotation can
-    // clear, so it is answered with the cause and the way forward rather than
-    // the vendor's block of tips.
-    const unapproved = unapprovedChannelRefusal(last.message)
-    if (unapproved !== undefined) {
-      writeOpenAIError(res, 400, 'upstream_channel_check', unapproved)
+    const live = accounts.filter(account => !pool.isDisabled(account.id))
+    if (live.length === 0) {
+      writeOpenAIError(
+        res,
+        403,
+        'accounts_switched_off',
+        'every account for this gateway is switched off in the plugin panel; switch one back on',
+      )
       return
     }
-    writeOpenAIError(
-      res,
-      KIND_STATUS[last.kind],
-      last.kind,
-      `workbuddy upstream ${last.kind} (http ${last.status}); accounts tried: ${tried}; ${last.message.slice(0, 400)}`,
-    )
+    const answer = unavailableAnswer(pool, live, Date.now(), modelId, failures)
+    if (answer.retryAfterSeconds !== undefined) res.setHeader('Retry-After', String(answer.retryAfterSeconds))
+    writeOpenAIError(res, answer.status, answer.code, answer.detail)
   }
 
   return {

@@ -192,6 +192,18 @@ function qoderFrameParts(
   return inner === undefined ? { envelope: undefined, content: outer } : { envelope: outer, content: inner }
 }
 
+/** Content that commits the gateway to streaming this response. */
+export function qoderChunkHasOutput(chunk: Record<string, unknown>): boolean {
+  const choices = chunk['choices']
+  if (!Array.isArray(choices)) return false
+  return choices.some(choice => {
+    const delta = choice?.delta
+    return typeof delta?.content === 'string' && delta.content !== ''
+      || typeof delta?.reasoning_content === 'string' && delta.reasoning_content !== ''
+      || Array.isArray(delta?.tool_calls) && delta.tool_calls.length > 0
+  })
+}
+
 /**
  * Classify one data payload. A token-accounting frame carries `choices: []`
  * with a top-level `usage`; it must be forwarded as a chunk, not read as a
@@ -206,40 +218,16 @@ export function decodeQoderFrame(payload: string): QoderFrame {
   if (parts === undefined) return { type: 'unknown', reason: 'unparseable', data: payload }
   const { envelope, content } = parts
   const choices = content['choices']
-  const hasOutput = Array.isArray(choices) && choices.length > 0
-  const hasUsage = content['usage'] !== undefined && content['usage'] !== null
-  if (hasOutput || hasUsage) {
-    // A refusal wrapped around real output still counts: a final frame carrying
-    // both a finish reason and a daily-limit code was forwarded as a chunk, so
-    // the refusal vanished and the request never rotated to another account.
-    // Only the envelope is read here, because a refusal inside the content would
-    // be part of the answer itself.
-    if (envelope !== undefined) {
-      const outer = unwrapFailure(envelope)
-      if (outer.code !== '' || outer.detail !== '') {
-        return {
-          type: 'failure',
-          code: outer.code,
-          detail: outer.detail,
-          signals: outer.signals,
-          retryAfterSeconds: retryAfterSecondsOf(envelope),
-        }
-      }
-    }
-    return { type: 'chunk', chunk: content }
-  }
-  // Decide on what the walk actually found rather than on top-level fields
-  // alone: a frame whose only code sits under `error`/`details`, or inside a
-  // JSON document in `message`, would otherwise read as an unnamed frame and
-  // be dropped — presenting the user with an empty turn.
-  //
-  // The envelope is read first: a `body` wrapper keeps its refusal there, and
-  // reading only the inner object turned a 401 into an empty 200 turn.
+  const chunk = (Array.isArray(choices) && choices.length > 0) || content['usage'] != null
+  // An empty finish or a usage frame can carry the refusal inside body.
+  // Preserve actual answer deltas and still check their outer envelope.
   for (const layer of envelope === undefined ? [content] : [envelope, content]) {
+    if (layer === content && qoderChunkHasOutput(content)) break
     const { code, detail, signals } = unwrapFailure(layer)
-    if (code === '' && detail === '') continue
+    if (code === '' && (detail === '' || (chunk && /^(ok|success)$/i.test(detail.trim())))) continue
     return { type: 'failure', code, detail, signals, retryAfterSeconds: retryAfterSecondsOf(layer) }
   }
+  if (chunk) return { type: 'chunk', chunk: content }
   return { type: 'unknown', reason: 'unnamed', data: content }
 }
 
@@ -295,12 +283,6 @@ export class QoderFrameDecoder {
 
   /** Flush a final payload the upstream left without a trailing newline. */
   finish(): string[] {
-    if (this.done) return []
-    this.done = true
-    const line = this.buffer.trim()
-    this.buffer = ''
-    if (!line.startsWith('data:')) return []
-    const payload = line.slice(5).trim()
-    return payload.length === 0 || payload === '[DONE]' ? [] : [payload]
+    return this.push('\n')
   }
 }

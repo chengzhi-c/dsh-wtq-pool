@@ -1,5 +1,6 @@
 /** Shared HTTP guards, response handling and error redaction for the gateways and DSH panel. */
 
+import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer } from 'node:http'
 import { LOG_PREFIX } from './log'
@@ -504,48 +505,45 @@ export function readRequestBody(req: IncomingMessage, limitBytes: number = REQUE
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
-    let refused = false
-    // A client that names a body past the limit is refused before the first
-    // byte is read. Waiting for the bytes to arrive held the request for as
-    // long as the client chose to send them - a declared 100 MiB with nothing
-    // behind it hung until Node's own request timeout.
-    const declared = Number(req.headers?.['content-length'])
-    if (Number.isFinite(declared) && declared > limitBytes) {
-      reject(new BodyTooLargeError('request body too large'))
-      // Armed before the listeners that clear it: a request that ends on its
-      // own must not leave the timer holding the closure for the full grace.
-      const grace = setTimeout(() => { if (!req.destroyed) req.destroy() }, BODY_DRAIN_GRACE_MS)
-      grace.unref()
-      const done = (): void => { clearTimeout(grace); if (!req.destroyed) req.destroy() }
-      req.on('end', done)
-      req.on('error', done)
-      return
+    function finish() {
+      resolve(Buffer.concat(chunks))
     }
-    req.on('data', (chunk: Buffer) => {
+    function collect(chunk: Buffer) {
       size += chunk.length
-      if (size > limitBytes) {
-        // Once: the rest of the upload keeps arriving chunk by chunk, and
-        // re-running this branch attached a fresh pair of listeners per chunk.
-        if (!refused) {
-          refused = true
-          reject(new BodyTooLargeError('request body too large'))
-          // Drained, not destroyed: with a large upload mid-stream the OS answers
-          // a destroy with RST, and the 413 the caller is about to write is
-          // discarded with the socket. Letting the body finish (or the grace
-          // timer below fire for a client that never ends) closes cleanly.
-          const grace = setTimeout(() => { if (!req.destroyed) req.destroy() }, BODY_DRAIN_GRACE_MS)
-          grace.unref()
-          const done = (): void => { clearTimeout(grace); if (!req.destroyed) req.destroy() }
-          req.on('end', done)
-          req.on('error', done)
-        }
-        return
-      }
+      if (size > limitBytes) return refuse()
       chunks.push(chunk)
-    })
-    req.on('end', () => resolve(Buffer.concat(chunks)))
-    req.on('error', reject)
+    }
+    function refuse() {
+      req.off('data', collect)
+      req.off('end', finish)
+      req.off('error', reject)
+      chunks.length = 0
+      reject(new BodyTooLargeError('request body too large'))
+      // Drain the upload so a socket reset can't discard the caller's 413.
+      const grace = setTimeout(() => req.destroy(), BODY_DRAIN_GRACE_MS)
+      grace.unref()
+      const done = () => {
+        clearTimeout(grace)
+        if (!req.destroyed) req.destroy()
+      }
+      req.once('end', done)
+      req.once('error', done)
+      req.once('close', () => clearTimeout(grace))
+      req.resume()
+    }
+
+    const declared = Number(req.headers?.['content-length'])
+    if (Number.isFinite(declared) && declared > limitBytes) return refuse()
+    req.once('end', finish)
+    req.once('error', reject)
+    req.on('data', collect)
   })
+}
+
+/** Validate the message list before a gateway reads a directory or selects an account. */
+export function chatMessagesError(value: unknown): string | undefined {
+  if (!Array.isArray(value) || value.length === 0) return 'messages must be a non-empty array'
+  return undefined
 }
 /**
  * Answer one request, absorbing everything the handler can throw.
@@ -586,32 +584,6 @@ export async function answerRequest(
     } catch (writeError: unknown) {
       log?.warn?.(LOG_PREFIX + ': could not answer a failed request', writeError)
     }
-  }
-}
-
-/**
- * Read a bounded JSON body; an empty or malformed body reads as `{}`.
- *
- * The bound and the drain grace come from {@link readRequestBody}'s, because a
- * panel POST is a request like any other and a second size policy is a second
- * policy to keep in step. The parse is lenient on purpose: a panel call that
- * carries no body is a read, not a malformed write.
- *
- * The limit is a parameter rather than a constant because the panel's requests
- * are a channel name and a handful of settings, and it accepts a thousand times
- * less than a chat body does.
- */
-export async function readJsonBody(
-  req: IncomingMessage,
-  limitBytes: number = REQUEST_BODY_LIMIT,
-): Promise<Record<string, unknown>> {
-  const raw = (await readRequestBody(req, limitBytes)).toString('utf8')
-  if (raw.trim() === '') return {}
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return parsed !== null && typeof parsed === 'object' ? parsed as Record<string, unknown> : {}
-  } catch {
-    return {}
   }
 }
 
@@ -725,46 +697,199 @@ export type ReplayReadResult =
   | { done: false; value: Uint8Array }
   | { done: true; value: Uint8Array | undefined }
 
-export interface ReplayReader {
-  read(): Promise<ReplayReadResult>
-  cancel(reason?: unknown): Promise<void>
+/** A capture clone may keep cancellation pending until EOF. */
+export function cancelReader(reader: ReadableStreamDefaultReader<Uint8Array>, reason?: unknown): void {
+  void reader.cancel(reason).catch(() => {})
+  reader.releaseLock()
 }
 
-/**
- * Replay the bytes a peek consumed, then drain the rest of the upstream.
- *
- * The relay hands the client a stream it already read the head of, so the bytes
- * that were buffered while looking for a failure have to be put back in front of
- * the reader's remainder. Cancelling has to reach the upstream reader: a caller
- * that hangs up otherwise leaves the upstream socket open until it ends on its
- * own, which for a long turn is the whole conversation.
- */
+/** Replay the peek, including a read still in flight when its grace expired. */
 export function replaySource(
   buffered: readonly Uint8Array[],
-  reader: ReplayReader,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
   ended: boolean,
+  pendingRead?: Promise<ReplayReadResult>,
 ): ReadableStream<Uint8Array> {
   let index = 0
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const bytes = buffered[index]
+      const bytes = buffered[index++]
       if (bytes !== undefined) {
-        index += 1
         controller.enqueue(bytes)
         return
       }
-      if (ended) {
+      try {
+        const next = ended ? undefined : await (pendingRead ?? reader.read())
+        pendingRead = undefined
+        if (next && !next.done) {
+          controller.enqueue(next.value)
+          return
+        }
         controller.close()
-        return
+      } catch (error) {
+        controller.error(error)
       }
-      const next = await reader.read()
-      if (next.done) {
-        controller.close()
-        return
-      }
-      controller.enqueue(next.value)
+      reader.releaseLock()
     },
-    async cancel(reason) { await reader.cancel(reason).catch(() => {}) },
+    cancel(reason) { cancelReader(reader, reason) },
+  })
+}
+
+const OPENAI_ENCODER = new TextEncoder()
+
+/** Wake a producer when the downstream queue has room again. */
+function createBackpressureGate(): { wait(): Promise<void>; wake(): void } {
+  let wakeRoom: (() => void) | undefined
+  const wake = (): void => wakeRoom?.()
+  return {
+    wait: () => new Promise<void>((resolve) => {
+      // Some plugin hosts miss pull notifications on long answers.
+      const timer = setTimeout(wake, 50)
+      wakeRoom = () => {
+        clearTimeout(timer)
+        wakeRoom = undefined
+        resolve()
+      }
+    }),
+    wake,
+  }
+}
+
+/** Write a keepalive at most once per ten seconds while upstream is quiet. */
+function createKeepaliveWriter(): (controller: ReadableStreamDefaultController<Uint8Array>) => void {
+  let lastKeepaliveAt = 0
+  return (controller) => {
+    const now = Date.now()
+    if (now - lastKeepaliveAt < 10_000) return
+    lastKeepaliveAt = now
+    controller.enqueue(OPENAI_ENCODER.encode(': keepalive\n\n'))
+  }
+}
+
+type RelayFrame = 'done' | 'unreadable' | 'keepalive'
+  | { delta: Record<string, unknown> }
+  | { finish: string }
+  | { usage: object }
+
+const TAIL_GRACE_MS = 1_000
+
+/** Both vendors can leave the socket open after finish while usage is still in flight. */
+export function bridgeOpenAIStream(
+  source: ReadableStream<Uint8Array>,
+  model: string,
+  options: { id?: string; created?: number; onFailure?: (error: unknown) => void },
+  decode: (text: string, eof: boolean) => Iterable<RelayFrame>,
+): ReadableStream<Uint8Array> {
+  const context = {
+    id: options.id ?? `chatcmpl-${randomUUID().replaceAll('-', '').slice(0, 24)}`,
+    object: 'chat.completion.chunk',
+    created: options.created ?? Math.floor(Date.now() / 1000),
+    model,
+  }
+  const reader = source.getReader()
+  const decoder = new TextDecoder()
+  const backpressure = createBackpressureGate()
+  const keepalive = createKeepaliveWriter()
+  const tools = new ToolArgumentProgress()
+  const pending: Record<string, unknown>[] = []
+  let started = false
+  let output = false
+  let unreadableFrame = false
+  let finish: string | undefined
+  let usage: object | undefined
+  let tail: ReturnType<typeof setTimeout> | undefined
+  let closed = false
+
+  const stop = (reason?: unknown): void => {
+    closed = true
+    clearTimeout(tail)
+    backpressure.wake()
+    cancelReader(reader, reason)
+  }
+
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      const emit = (choices: object[], extra?: object): void => {
+        const frame = JSON.stringify({ ...context, choices, ...extra })
+        controller.enqueue(OPENAI_ENCODER.encode(`data: ${frame}\n\n`))
+      }
+      const chunk = (delta: Record<string, unknown>, finishReason: string | null = null): void => {
+        emit([{ index: 0, delta, finish_reason: finishReason }])
+      }
+      const write = (delta: Record<string, unknown>): void => {
+        if (!started) {
+          started = true
+          chunk({ role: 'assistant', content: '' })
+        }
+        chunk(delta)
+      }
+
+      // EOF, [DONE], trailing usage and the grace timer all validate before
+      // releasing a tool delta or advertising a successful finish.
+      const end = (message?: string): void => {
+        if (closed) return
+        stop()
+        const error = message ?? truncatedStreamReason({
+          output, completed: finish !== undefined, unreadableFrame, openToolArguments: tools.incomplete(finish === 'tool_calls'),
+        })
+        if (error !== undefined) {
+          emit([], { error: { message: redactSecrets(error), type: 'upstream_error' } })
+        } else {
+          for (const delta of pending) write(delta)
+        }
+        const reason = error === undefined ? openAIFinishReason(finish, pending.length > 0) : 'stop'
+        chunk({}, reason)
+        if (usage !== undefined) emit([], { usage })
+        controller.enqueue(OPENAI_ENCODER.encode('data: [DONE]\n\n'))
+        controller.close()
+      }
+
+      // Keep one push loop. Some hosts stop calling pull on plugin streams.
+      void (async () => {
+        try {
+          while (!closed) {
+            const { value, done } = await reader.read()
+            if (closed) return
+            for (const frame of decode(decoder.decode(value, { stream: !done }), done)) {
+              if (frame === 'done') {
+                finish ??= 'stop'
+                return end()
+              }
+              if (frame === 'unreadable') unreadableFrame = true
+              else if (frame === 'keepalive') keepalive(controller)
+              else if ('usage' in frame) usage = frame.usage
+              else if ('finish' in frame) finish ??= frame.finish
+              else if (finish === undefined) {
+                const { delta } = frame
+                if (tools.add(delta['tool_calls'])) {
+                  const { tool_calls, ...immediate } = delta
+                  pending.push({ tool_calls })
+                  output = true
+                  if (Object.keys(immediate).length > 0) write(immediate)
+                } else {
+                  if (typeof delta['content'] === 'string' && delta['content'] !== '') output = true
+                  write(delta)
+                }
+              }
+            }
+            if (done || (finish !== undefined && usage !== undefined)) return end()
+            if (finish !== undefined) {
+              tail ??= setTimeout(end, TAIL_GRACE_MS)
+              continue
+            }
+            while (!closed && (controller.desiredSize ?? 1) <= 0) await backpressure.wait()
+          }
+        } catch (error) {
+          if (closed) return
+          if (!(error instanceof Error && error.name === 'AbortError')) {
+            try { options.onFailure?.(error) } catch { /* still deliver the failure */ }
+          }
+          end(error instanceof Error ? error.message : String(error))
+        }
+      })()
+    },
+    pull() { backpressure.wake() },
+    cancel: stop,
   })
 }
 
@@ -877,4 +1002,73 @@ export function createLoopbackServer(options: {
       await new Promise<void>(resolve => server.close(() => resolve()))
     },
   }
+}
+
+/** A payload that reads as a JSON document but does not parse. */
+export function brokenFrameData(data: unknown): boolean {
+  if (typeof data !== 'string') return false
+  const trimmed = data.trim()
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return false
+  try { JSON.parse(trimmed); return false } catch { return true }
+}
+
+/** Fragments share an index until their tool call is complete. */
+export class ToolArgumentProgress {
+  private readonly parts = new Map<number, { named: boolean; text: string }>()
+  private malformed = false
+
+  add(toolCalls: unknown): boolean {
+    if (toolCalls == null) return false
+    if (!Array.isArray(toolCalls)) {
+      this.malformed = true
+      return true
+    }
+    for (const [position, raw] of toolCalls.entries()) {
+      const call = raw as { index?: unknown; function?: { name?: unknown; arguments?: unknown } } | null
+      if (!call || typeof call !== 'object') {
+        this.malformed = true
+        continue
+      }
+      const index = typeof call.index === 'number' && Number.isInteger(call.index) ? call.index : position
+      const part = this.parts.get(index) ?? { named: false, text: '' }
+      const fn = call.function
+      if (typeof fn?.name === 'string' && fn.name.trim() !== '') part.named = true
+      if (typeof fn?.arguments === 'string') part.text += fn.arguments
+      else if (fn?.arguments !== undefined) this.malformed = true
+      this.parts.set(index, part)
+    }
+    return toolCalls.length > 0
+  }
+
+  incomplete(expectsTool: boolean): boolean {
+    if (this.malformed || (expectsTool && this.parts.size === 0)) return true
+    for (const { named, text } of this.parts.values()) {
+      if (!named) return true
+      try {
+        const args: unknown = JSON.parse(text)
+        if (args === null || typeof args !== 'object' || Array.isArray(args)) return true
+      } catch { return true }
+    }
+    return false
+  }
+}
+
+/** What a relayed answer had proved when its stream closed. */
+export interface StreamEnding {
+  /** Text or a tool call arrived from upstream. */
+  output: boolean
+  /** The upstream sent its own finish reason or terminator. */
+  completed: boolean
+  /** A frame the relay could not parse arrived. */
+  unreadableFrame: boolean
+  /** Tool-call arguments stopped mid-document. */
+  openToolArguments: boolean
+}
+
+/** Even complete tool arguments can be followed by more calls in the same turn. */
+export function truncatedStreamReason(ending: StreamEnding): string | undefined {
+  if (ending.openToolArguments) return '上游回答在工具参数写完前中断。'
+  if (ending.unreadableFrame) return '上游回答在传输中损坏。'
+  if (ending.completed) return undefined
+  return ending.output ? '上游回答中断，未收到结束标记。' : '上游回答在输出内容前中断。'
 }

@@ -6,10 +6,13 @@ import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+import { MAX_CATALOG_MODELS, object } from './doubao-dock/validation.ts'
 import { PANEL_BASE } from './panel-route.ts'
-import { BodyTooLargeError, answerRequest, hostIsLoopback, isJsonContentType, originIsLoopback, readJsonBody, safeMessage, writeJson } from './loopback.ts'
+import { BodyTooLargeError, answerRequest, hostIsLoopback, isJsonContentType, originIsLoopback, readRequestBody, safeMessage, writeJson } from './loopback.ts'
 
 export { PANEL_BASE }
+
+const DOUBAO_SAVE_MODELS = 'xd.doubao.saveModels'
 
 /** Only the panel and composer channels are exposed over HTTP. */
 const CHANNELS = new Set([
@@ -44,6 +47,15 @@ const CHANNELS = new Set([
   'xd.pollQoderLogin',
   'xd.saveSourceAccounts',
   'xd.deleteSourceAccount',
+  'xd.doubao.startLogin',
+  'xd.doubao.pollLogin',
+  'xd.doubao.cancelLogin',
+  'xd.doubao.selectAccount',
+  'xd.doubao.deleteAccount',
+  'xd.doubao.refreshModels',
+  'xd.doubao.refreshQuota',
+  'xd.doubao.checkin',
+  DOUBAO_SAVE_MODELS,
   // Growth centre status, account details and explicit reward actions.
   'xd.growthState',
   'xd.growthRun',
@@ -53,8 +65,10 @@ const CHANNELS = new Set([
   'xd.keepAlive',
 ])
 
-/** Largest panel request body accepted, so a hung or oversized body cannot pin memory. */
-const MAX_BODY_BYTES = 65_536
+const MAX_BODY_BYTES = 64 * 1024
+// Each row repeats a 256-byte ID three times and can include a 120-character
+// JSON-escaped alias and all overrides. Include the built-in image entry.
+const MAX_DOUBAO_SAVE_BYTES = (MAX_CATALOG_MODELS + 1) * 2 * 1024
 
 /** Replaces the page's meta policy to admit the nonce-bearing bridge and host iframe. */
 const PANEL_CSP = [
@@ -231,18 +245,14 @@ function panelHtml(pluginRoot: string, base: string, lang: string, nonce: string
   const safeLang = lang.toLowerCase().startsWith('en') ? 'en' : 'zh-CN'
   const bridge = `<script nonce="${nonce}">
 document.documentElement.dataset.base = ${JSON.stringify(safeBase)};
+document.documentElement.lang = ${JSON.stringify(safeLang)};
 window.pluginBridge = {
   invoke: function (channel, payload) {
     return fetch(${JSON.stringify(PANEL_BASE + '/invoke')}, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({
-        channel: channel,
-        payload: payload || {},
-        base: ${JSON.stringify(safeBase)},
-        lang: ${JSON.stringify(safeLang)}
-      })
+      body: JSON.stringify({ channel, payload })
     }).then(function (response) {
       return response.json().catch(function (error) {
         if (response.ok) throw error;
@@ -252,10 +262,7 @@ window.pluginBridge = {
         throw new Error((body && body.error) || ('HTTP ' + response.status));
       });
     });
-  },
-  // This host gives the page no event channel; the panel's own poll keeps it
-  // current, which is why this listener is an accepted no-op.
-  on: function () { return function () {}; }
+  }
 };
 </script>`
   return fs.readFileSync(file, 'utf8')
@@ -268,7 +275,9 @@ export function registerPanelRoutes(ctx: { webServer: WebServerSeam }, deps: Pan
   try {
     deps.effect(() => {
       const disposers: Array<() => void> = []
+      let released = false
       const release = (): void => {
+        released = true
         for (const dispose of disposers) {
           try {
             dispose()
@@ -323,25 +332,24 @@ export function registerPanelRoutes(ctx: { webServer: WebServerSeam }, deps: Pan
           path: `${PANEL_BASE}/invoke`,
           handler: (req, res) => guarded(req, res, 'POST', async () => {
             if (!isJsonContentType(req)) return writeJson(res, 415, { error: 'Content-Type must be application/json' })
-            const body = await readJsonBody(req, MAX_BODY_BYTES)
-            const channel = typeof body['channel'] === 'string' ? body['channel'] : ''
-            if (channel === '') return writeJson(res, 400, { error: 'channel is required' })
-            // The two channels the panel reads before anything is served: the
-            // host's own appearance, answered from what the page asked for.
-            if (channel === 'app.getAppearance') {
-              return writeJson(res, 200, {
-                result: {
-                  base: body['base'] === 'dark' ? 'dark' : 'light',
-                  locale: typeof body['lang'] === 'string' ? body['lang'] : 'zh-CN',
-                },
-              })
+            const raw = await readRequestBody(req, MAX_DOUBAO_SAVE_BYTES)
+            if (released) return writeJson(res, 503, { error: 'panel unavailable' })
+            let channel: unknown
+            let payload: Record<string, unknown>
+            try {
+              const body = object(JSON.parse(raw.toString('utf8')))
+              channel = body.channel
+              payload = body.payload === undefined ? {} : object(body.payload)
+            } catch {
+              return writeJson(res, 400, { error: 'invalid panel request' })
             }
+            if (raw.length > MAX_BODY_BYTES && channel !== DOUBAO_SAVE_MODELS) {
+              throw new BodyTooLargeError('request body too large')
+            }
+            if (typeof channel !== 'string' || channel === '') return writeJson(res, 400, { error: 'channel is required' })
             if (!CHANNELS.has(channel)) {
               return writeJson(res, 400, { error: `unsupported channel: ${channel}` })
             }
-            const payload = body['payload'] !== null && typeof body['payload'] === 'object'
-              ? body['payload'] as Record<string, unknown>
-              : {}
             const result = await deps.invoke(channel, payload)
             writeJson(res, 200, { result: result === undefined ? null : result })
           }, deps.logger),

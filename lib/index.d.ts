@@ -40,6 +40,7 @@ interface Config {
   sourceWorkbuddy?: boolean;
   sourceTrae?: boolean;
   sourceQoder?: boolean;
+  sourceDoubao?: boolean;
   /** Explicit WorkBuddy desktop auth-file path override. */
   authFile?: string;
   /** Daily check-in: whether it runs, and at which local hours. */
@@ -62,17 +63,17 @@ interface Config {
   modelSelection?: Record<string, unknown>;
   /** Picked WorkBuddy account per region. */
   preferredAccountIds?: Record<string, string>;
-  /** Picked Trae/Qoder account per region. */
+  /** Picked account per source region. */
   preferredSourceAccounts?: Record<string, string | {
     id: string;
   }>;
   /** Accounts removed from the pool, with their label and region kept so the panel can restore them. */
   removedAccounts?: unknown[];
-  /** Trae and Qoder account states keyed by source, region and account id. */
+  /** Per-source account states keyed by source, region and account id. */
   sourceAccountStates?: Record<string, unknown>;
   /** Whether the credits readout is shown beside the composer. */
   showComposerPoints?: boolean;
-  /** How each Trae/Qoder region spreads requests. */
+  /** How each source region spreads requests. */
   sourceDistributions?: Record<string, string>;
 }
 declare const Config: z<Config>;

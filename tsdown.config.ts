@@ -36,6 +36,7 @@ export default defineConfig([
     platform: 'node',
     target: 'node22',
     dts: true,
+    minify: true,
     outExtensions: () => ({ js: '.js' }),
     clean: false,
     sourcemap: false,
